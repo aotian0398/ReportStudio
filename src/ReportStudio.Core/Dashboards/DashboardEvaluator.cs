@@ -1,0 +1,343 @@
+using ReportStudio.Data;
+using ReportStudio.Metrics;
+using ReportStudio.Models;
+using ReportStudio.Storage;
+using ReportStudio.Tables;
+
+namespace ReportStudio.Dashboards;
+
+public sealed class DashboardCardData
+{
+    public string CardId { get; set; } = "";
+    public string? Error { get; set; }
+    public DashboardMetricData? Metric { get; set; }
+    public DashboardTableData? Table { get; set; }
+    /// <summary>Resolved {{key}} values for text cards.</summary>
+    public Dictionary<string, string> Placeholders { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+}
+
+public sealed class DashboardPointData
+{
+    public string Label { get; set; } = "";
+    public double X { get; set; }
+    public double Y { get; set; }
+    /// <summary>Bubble size; 0 means a fixed radius.</summary>
+    public double Size { get; set; }
+}
+
+public sealed class DashboardMetricData
+{
+    public string? Display { get; set; }
+    public double? Value { get; set; }
+    public string? Unit { get; set; }
+    public bool IsSeries { get; set; }
+    public List<string> Categories { get; set; } = new();
+    public List<double> Values { get; set; } = new();
+    /// <summary>Values formatted with the card/metric format (used by charts).</summary>
+    public List<string> ValueLabels { get; set; } = new();
+    /// <summary>Scatter / bubble points (table-driven charts).</summary>
+    public List<DashboardPointData> Points { get; set; } = new();
+    public string? XAxis { get; set; }
+    public string? YAxis { get; set; }
+    public string? SizeAxis { get; set; }
+}
+
+public sealed class DashboardTableData
+{
+    public List<string> Columns { get; set; } = new();
+    public List<List<string>> Rows { get; set; } = new();
+    public int TotalRows { get; set; }
+    public bool Truncated { get; set; }
+    public List<string> Warnings { get; set; } = new();
+}
+
+/// <summary>Resolves every card on a canvas to display data.</summary>
+public sealed class DashboardEvaluator
+{
+    private readonly ReportStore _store;
+    private readonly MetricEngine _metrics;
+    private readonly TableEngine _tables;
+
+    public DashboardEvaluator(ReportStore store, MetricEngine metrics, TableEngine tables)
+    {
+        _store = store;
+        _metrics = metrics;
+        _tables = tables;
+    }
+
+    public Dictionary<string, DashboardCardData> Evaluate(DashboardDefinition dashboard, DashboardCanvas canvas,
+        DuckDbSession db)
+    {
+        var parameters = dashboard.Params is null || dashboard.Params.Count == 0
+            ? null
+            : dashboard.Params.ToDictionary(kv => kv.Key, kv => kv.Value);
+        var result = new Dictionary<string, DashboardCardData>(StringComparer.OrdinalIgnoreCase);
+        foreach (var card in canvas.Cards ?? new List<DashboardCard>())
+            result[card.Id] = EvaluateCard(card, parameters, db);
+        return result;
+    }
+
+    private DashboardCardData EvaluateCard(DashboardCard card, IReadOnlyDictionary<string, string>? parameters,
+        DuckDbSession db)
+    {
+        var data = new DashboardCardData { CardId = card.Id };
+        try
+        {
+            switch ((card.Type ?? "metric").ToLowerInvariant())
+            {
+                case "metric":
+                    data.Metric = EvaluateMetric(card, parameters, db, requireSeries: false);
+                    break;
+                case "chart":
+                    if (IsPointChart(card.ChartType))
+                    {
+                        data.Metric = EvaluatePoints(card, parameters, db, out var tableInfo);
+                        data.Table = tableInfo;
+                    }
+                    else
+                    {
+                        data.Metric = EvaluateMetric(card, parameters, db, requireSeries: true);
+                    }
+                    break;
+                case "table":
+                    data.Table = EvaluateTable(card, parameters, db);
+                    break;
+                case "text":
+                    data.Placeholders = EvaluatePlaceholders(card, parameters, db);
+                    break;
+            }
+        }
+        catch (Exception ex)
+        {
+            data.Error = ex.Message;
+        }
+        return data;
+    }
+
+    private DashboardMetricData EvaluateMetric(DashboardCard card, IReadOnlyDictionary<string, string>? parameters,
+        DuckDbSession db, bool requireSeries)
+    {
+        var id = (card.MetricId ?? "").Trim();
+        if (id.Length == 0) throw new InvalidOperationException("未选择度量值。");
+        var metric = _store.Metrics.FirstOrDefault(m =>
+            string.Equals(m.Id, id, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(m.Name, id, StringComparison.OrdinalIgnoreCase))
+            ?? throw new InvalidOperationException($"度量值不存在：{id}");
+
+        var result = _metrics.EvaluateDefinition(metric, db, parameters);
+        var format = string.IsNullOrWhiteSpace(card.Format) ? metric.Format : card.Format.Trim();
+
+        if (requireSeries && !result.IsSeries)
+            throw new InvalidOperationException($"度量值「{metric.Name}」不是序列类型，请为它设置分组字段。");
+        if (!requireSeries && result.IsSeries)
+            throw new InvalidOperationException($"度量值「{metric.Name}」是序列类型，请改用图表卡片。");
+
+        var data = new DashboardMetricData
+        {
+            IsSeries = result.IsSeries,
+            Unit = metric.Unit,
+            Display = result.IsSeries ? null : (string.IsNullOrWhiteSpace(format)
+                ? result.Display
+                : ValueFormatter.Format(result.Value, format)),
+            Value = result.IsSeries || result.Value is null
+                ? null
+                : Convert.ToDouble(result.Value, System.Globalization.CultureInfo.InvariantCulture)
+        };
+
+        if (result.IsSeries && result.Series is not null)
+        {
+            data.Categories = result.Series.Categories.ToList();
+            data.Values = result.Series.Values.ToList();
+            var labelFormat = string.IsNullOrWhiteSpace(format) ? "#,##0.##" : format;
+            data.ValueLabels = data.Values.Select(v => ValueFormatter.Format(v, labelFormat)).ToList();
+        }
+        return data;
+    }
+
+    private static bool IsPointChart(string? chartType) =>
+        (chartType ?? "").Trim().ToLowerInvariant() is "scatter" or "bubble";
+
+    /// <summary>Resolves each text placeholder to a display string; failures render as a dash.</summary>
+    private Dictionary<string, string> EvaluatePlaceholders(DashboardCard card,
+        IReadOnlyDictionary<string, string>? parameters, DuckDbSession db)
+    {
+        var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var placeholder in card.Placeholders ?? new List<DashboardTextPlaceholder>())
+        {
+            var key = (placeholder.Key ?? "").Trim();
+            if (key.Length == 0) continue;
+
+            var id = (placeholder.MetricId ?? "").Trim();
+            if (id.Length == 0)
+            {
+                map[key] = "—";
+                continue;
+            }
+
+            try
+            {
+                var metric = _store.Metrics.FirstOrDefault(m =>
+                    string.Equals(m.Id, id, StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(m.Name, id, StringComparison.OrdinalIgnoreCase))
+                    ?? throw new InvalidOperationException($"度量值不存在：{id}");
+
+                var result = _metrics.EvaluateDefinition(metric, db, parameters);
+                if (result.IsSeries)
+                    throw new InvalidOperationException($"度量值「{metric.Name}」是序列类型，文本占位符只能使用标量度量值。");
+
+                var format = !string.IsNullOrWhiteSpace(placeholder.Format)
+                    ? placeholder.Format!.Trim()
+                    : (string.IsNullOrWhiteSpace(card.Format) ? metric.Format : card.Format.Trim());
+                var display = result.Value is null
+                    ? "—"
+                    : (string.IsNullOrWhiteSpace(format)
+                        ? result.Display
+                        : ValueFormatter.Format(result.Value, format));
+
+                map[key] = (placeholder.Prefix ?? "") + display + (placeholder.Suffix ?? "");
+            }
+            catch
+            {
+                map[key] = "—";
+            }
+        }
+        return map;
+    }
+
+    /// <summary>Scatter / bubble charts read x, y (and size) points from a table.</summary>
+    private DashboardMetricData EvaluatePoints(DashboardCard card, IReadOnlyDictionary<string, string>? parameters,
+        DuckDbSession db, out DashboardTableData tableInfo)
+    {
+        var id = (card.TableId ?? "").Trim();
+        if (id.Length == 0)
+            throw new InvalidOperationException("散点图 / 气泡图需要选择一个表格作为数据源。");
+
+        var definition = _store.Tables.FirstOrDefault(t =>
+            string.Equals(t.Id, id, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(t.Name, id, StringComparison.OrdinalIgnoreCase))
+            ?? throw new InvalidOperationException($"表格不存在：{id}");
+
+        var table = _tables.Build(definition, db, parameters);
+
+        tableInfo = new DashboardTableData
+        {
+            Columns = table.Columns.Select(c => c.Name).ToList(),
+            TotalRows = table.Rows.Count
+        };
+
+        var numeric = new List<int>();
+        for (var i = 0; i < table.Columns.Count; i++)
+        {
+            if (string.Equals(table.Columns[i].Type, "Number", StringComparison.OrdinalIgnoreCase))
+                numeric.Add(i);
+        }
+
+        var xIndex = ColumnIndex(table, card.XColumn);
+        if (xIndex < 0) xIndex = numeric.Count > 0 ? numeric[0] : -1;
+
+        var yIndex = ColumnIndex(table, card.YColumn);
+        if (yIndex < 0) yIndex = numeric.FirstOrDefault(i => i != xIndex, -1);
+
+        if (xIndex < 0 || yIndex < 0 || xIndex == yIndex)
+            throw new InvalidOperationException("表格至少需要两个数值列才能绘制散点图 / 气泡图。");
+
+        var bubble = (card.ChartType ?? "").Trim().ToLowerInvariant() == "bubble";
+        var sizeIndex = bubble ? ColumnIndex(table, card.SizeColumn) : -1;
+        if (bubble && sizeIndex < 0)
+            sizeIndex = numeric.FirstOrDefault(i => i != xIndex && i != yIndex, -1);
+
+        var labelIndex = ColumnIndex(table, card.LabelColumn);
+        if (labelIndex < 0)
+        {
+            labelIndex = Enumerable.Range(0, table.Columns.Count)
+                .FirstOrDefault(i => !numeric.Contains(i), -1);
+        }
+
+        var labelFormat = string.IsNullOrWhiteSpace(card.Format) ? "#,##0.##" : card.Format!.Trim();
+        const int maxPoints = 600;
+        var points = new List<DashboardPointData>();
+        foreach (var row in table.Rows)
+        {
+            var x = ToNumber(row, xIndex);
+            var y = ToNumber(row, yIndex);
+            if (x is null || y is null) continue;
+
+            var label = labelIndex >= 0
+                ? Convert.ToString(row[labelIndex], System.Globalization.CultureInfo.InvariantCulture) ?? ""
+                : "";
+            var size = sizeIndex >= 0 ? ToNumber(row, sizeIndex) ?? 0 : 0;
+            points.Add(new DashboardPointData
+            {
+                Label = label.Length > 0 ? label : $"#{points.Count + 1}",
+                X = x.Value,
+                Y = y.Value,
+                Size = Math.Max(size, 0)
+            });
+            if (points.Count >= maxPoints) break;
+        }
+
+        var data = new DashboardMetricData
+        {
+            IsSeries = true,
+            XAxis = table.Columns[xIndex].Name,
+            YAxis = table.Columns[yIndex].Name,
+            SizeAxis = sizeIndex >= 0 ? table.Columns[sizeIndex].Name : null,
+            Points = points,
+            Categories = points.Select(p => p.Label).ToList(),
+            Values = points.Select(p => p.Y).ToList(),
+            ValueLabels = points.Select(p => ValueFormatter.Format(p.Y, labelFormat)).ToList()
+        };
+        return data;
+    }
+
+    private static int ColumnIndex(TableData table, string? column)
+    {
+        if (string.IsNullOrWhiteSpace(column)) return -1;
+        return table.IndexOf(column.Trim());
+    }
+
+    private static double? ToNumber(object?[] row, int index)
+    {
+        if (index < 0 || index >= row.Length) return null;
+        var value = row[index];
+        if (value is null or DBNull) return null;
+        if (value is double number) return double.IsFinite(number) ? number : null;
+        if (value is IConvertible)
+        {
+            try
+            {
+                var converted = Convert.ToDouble(value, System.Globalization.CultureInfo.InvariantCulture);
+                return double.IsFinite(converted) ? converted : null;
+            }
+            catch
+            {
+                return null;
+            }
+        }
+        return null;
+    }
+
+    private DashboardTableData EvaluateTable(DashboardCard card, IReadOnlyDictionary<string, string>? parameters,
+        DuckDbSession db)
+    {
+        var id = (card.TableId ?? "").Trim();
+        if (id.Length == 0) throw new InvalidOperationException("未选择表格。");
+        var definition = _store.Tables.FirstOrDefault(t =>
+            string.Equals(t.Id, id, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(t.Name, id, StringComparison.OrdinalIgnoreCase))
+            ?? throw new InvalidOperationException($"表格不存在：{id}");
+
+        var table = _tables.Build(definition, db, parameters);
+        var maxRows = Math.Clamp(card.MaxRows ?? 20, 1, 200);
+        var rows = table.Rows.Take(maxRows).ToList();
+
+        return new DashboardTableData
+        {
+            Columns = table.Columns.Select(c => c.Name).ToList(),
+            Rows = rows.Select(row => row.Select((cell, i) => TableFormatting.FormatCell(table, i, cell)).ToList()).ToList(),
+            TotalRows = table.Rows.Count,
+            Truncated = table.Rows.Count > maxRows,
+            Warnings = table.Warnings.ToList()
+        };
+    }
+}

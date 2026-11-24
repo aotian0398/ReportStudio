@@ -1,0 +1,25 @@
+# build outputs
+bin/
+obj/
+*.user
+.vs/
+
+# frontend
+frontend/node_modules/
+frontend/dist/
+frontend/*.tsbuildinfo
+
+# runtime data (seeded on first run; contains tenant keys and signing keys)
+data/
+
+# local previews
+samples/*.pdf
+
+# Seafile sync conflict copies ("file (SFConflict host date).ext")
+*SFConflict*
+
+# unrelated vendor template kept on disk for reference only
+Geeker-Admin-master/
+
+# one-off patch scripts left over from earlier ad-hoc edits
+/*.py

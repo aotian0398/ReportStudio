@@ -1,0 +1,73 @@
+import { createRouter, createWebHistory } from 'vue-router'
+import OverviewView from '../views/OverviewView.vue'
+import LoginView from '../views/LoginView.vue'
+import RegisterView from '../views/RegisterView.vue'
+import AdminUsersView from '../views/AdminUsersView.vue'
+import DatasourcesView from '../views/DatasourcesView.vue'
+import MetricsView from '../views/MetricsView.vue'
+import TablesView from '../views/TablesView.vue'
+import TemplatesView from '../views/TemplatesView.vue'
+import GenerateView from '../views/GenerateView.vue'
+import HelpView from '../views/HelpView.vue'
+import DashboardsView from '../views/DashboardsView.vue'
+import DashboardDesignerView from '../views/DashboardDesignerView.vue'
+import TenantMembersView from '../views/TenantMembersView.vue'
+import { useAuthStore } from '../stores/auth'
+
+const router = createRouter({
+  history: createWebHistory(),
+  routes: [
+    { path: '/', name: 'home', component: OverviewView, meta: { title: '概览', requiresAuth: true } },
+    { path: '/login', name: 'login', component: LoginView, meta: { title: '登录' } },
+    { path: '/register', name: 'register', component: RegisterView, meta: { title: '注册' } },
+    {
+      path: '/admin/users',
+      name: 'admin-users',
+      component: AdminUsersView,
+      meta: { requiresAdmin: true, requiresAuth: true, title: '用户管理' },
+    },
+    { path: '/datasources', name: 'datasources', component: DatasourcesView, meta: { title: '数据源', requiresAuth: true } },
+    { path: '/metrics', name: 'metrics', component: MetricsView, meta: { title: '度量值', requiresAuth: true } },
+    { path: '/tables', name: 'tables', component: TablesView, meta: { title: '表格', requiresAuth: true } },
+    { path: '/templates', name: 'templates', component: TemplatesView, meta: { title: '模板', requiresAuth: true } },
+    { path: '/generate', name: 'generate', component: GenerateView, meta: { title: '生成报告', requiresAuth: true } },
+    { path: '/dashboards', name: 'dashboards', component: DashboardsView, meta: { title: '看板', requiresAuth: true } },
+    {
+      path: '/dashboards/:id',
+      name: 'dashboard-designer',
+      component: DashboardDesignerView,
+      meta: { title: '看板设计', requiresAuth: true },
+    },
+    { path: '/help', name: 'help', component: HelpView, meta: { title: '使用帮助' } },
+    {
+      path: '/tenant/members',
+      name: 'tenant-members',
+      component: TenantMembersView,
+      meta: { title: '租户成员', requiresAuth: true },
+    },
+  ],
+})
+
+router.beforeEach(async (to) => {
+  const auth = useAuthStore()
+  // Wait for the session even when App.vue already started the same request,
+  // otherwise a deep link to an admin page can be rejected before the user loads.
+  if (auth.user === null) {
+    await auth.fetchMe()
+  }
+
+  // 未登录不要进入业务页面：否则 OverviewView 会请求 /api/state 并报 401。
+  if (to.meta.requiresAuth && !auth.isAuthenticated) {
+    return { path: '/login', query: to.fullPath === '/' ? {} : { redirect: to.fullPath } }
+  }
+
+  if ((to.name === 'login' || to.name === 'register') && auth.isAuthenticated) {
+    return { path: '/' }
+  }
+
+  if (to.meta.requiresAdmin && !auth.isPlatformAdmin) {
+    return { path: '/', query: { denied: '1' } }
+  }
+})
+
+export default router

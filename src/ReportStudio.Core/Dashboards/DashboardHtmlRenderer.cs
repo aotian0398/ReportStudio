@@ -1,0 +1,829 @@
+using System.Globalization;
+using System.Net;
+using System.Text;
+using System.Text.RegularExpressions;
+using ReportStudio.Metrics;
+using ReportStudio.Models;
+
+namespace ReportStudio.Dashboards;
+
+/// <summary>
+/// Renders a dashboard canvas to a standalone HTML document (inline CSS/SVG, base64 images).
+/// The same document is used for offline viewing and, through PdfService, PDF export.
+/// </summary>
+public static class DashboardHtmlRenderer
+{
+    private static readonly string[] Palette =
+    {
+        "#0d9488", "#3b82f6", "#f59e0b", "#ef4444", "#8b5cf6", "#10b981", "#ec4899", "#64748b"
+    };
+
+    public static string Render(
+        DashboardDefinition dashboard,
+        IReadOnlyList<DashboardCanvas> canvases,
+        Func<DashboardCanvas, DashboardCard, DashboardCardData?> data,
+        IReadOnlyDictionary<string, string> images,
+        bool navigation)
+    {
+        var list = canvases.Where(c => c is not null).ToList();
+        if (list.Count == 0) list.Add(new DashboardCanvas { Id = "empty", Name = "空白画布" });
+        var start = list.FirstOrDefault(c => c.IsStart) ?? list[0];
+
+        var sb = new StringBuilder();
+        sb.Append("<!DOCTYPE html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\">");
+        sb.Append("<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">");
+        sb.Append("<title>").Append(E(dashboard.Name)).Append("</title>");
+        sb.Append("<style>").Append(Css).Append("</style>");
+        if (!navigation)
+        {
+            // Match the PDF page to the canvas so headless Chromium prints 1:1.
+            sb.Append("<style>@page{size:").Append(Px(dashboard.Width)).Append(' ').Append(Px(dashboard.Height))
+                .Append(";margin:0}</style>");
+        }
+        sb.Append("</head><body>");
+        sb.Append("<div class=\"stage\">");
+
+        if (navigation && list.Count > 1)
+        {
+            sb.Append("<nav class=\"dash-nav\">");
+            foreach (var canvas in list)
+            {
+                sb.Append("<button type=\"button\" data-target=\"").Append(E(canvas.Id)).Append('"');
+                if (canvas.Id == start.Id) sb.Append(" class=\"active\"");
+                sb.Append('>').Append(E(DisplayName(canvas))).Append("</button>");
+            }
+            sb.Append("</nav>");
+        }
+
+        foreach (var canvas in list)
+        {
+            var active = canvas.Id == start.Id;
+            sb.Append("<section class=\"canvas").Append(active ? " active" : "").Append('"')
+                .Append(" id=\"c-").Append(E(canvas.Id)).Append('"')
+                .Append(" data-canvas=\"").Append(E(canvas.Id)).Append('"')
+                .Append(" style=\"width:").Append(Px(dashboard.Width))
+                .Append(";height:").Append(Px(dashboard.Height))
+                .Append(";background:").Append(Color(dashboard.Background, "#eef2f6")).Append("\">");
+
+            foreach (var card in canvas.Cards.OrderBy(c => c.Z).ThenBy(c => c.Y))
+            {
+                var cardData = data(canvas, card);
+                var linked = navigation && !string.IsNullOrWhiteSpace(card.LinkCanvasId) &&
+                             list.Any(c => string.Equals(c.Id, card.LinkCanvasId, StringComparison.OrdinalIgnoreCase));
+                sb.Append(CardHtml(card, cardData, images, linked));
+            }
+
+            sb.Append("</section>");
+        }
+
+        sb.Append("</div>");
+        if (navigation && list.Count > 1) sb.Append(NavScript);
+        sb.Append("</body></html>");
+        return sb.ToString();
+    }
+
+    // ---------------------------------------------------------------- cards
+
+    private static string CardHtml(DashboardCard card, DashboardCardData? data,
+        IReadOnlyDictionary<string, string> images, bool linked)
+    {
+        var sb = new StringBuilder();
+        var padding = Math.Clamp(card.Padding, 0, 64);
+        var style = new StringBuilder();
+        style.Append("left:").Append(Px(card.X)).Append(';');
+        style.Append("top:").Append(Px(card.Y)).Append(';');
+        style.Append("width:").Append(Px(Math.Max(card.W, 40))).Append(';');
+        style.Append("height:").Append(Px(Math.Max(card.H, 30))).Append(';');
+        style.Append("z-index:").Append(card.Z.ToString(CultureInfo.InvariantCulture)).Append(';');
+        if (card.Transparent) style.Append("background:transparent;");
+        else style.Append("background:").Append(Color(card.Background, "#ffffff")).Append(';');
+        if (!string.IsNullOrWhiteSpace(card.BorderColor))
+            style.Append("border:1px solid ").Append(Color(card.BorderColor, "#e5e7eb")).Append(';');
+        style.Append("border-radius:").Append(Px(Math.Clamp(card.CornerRadius, 0, 48))).Append(';');
+        if (card.Shadow) style.Append("box-shadow:0 6px 18px rgba(15,23,42,.08);");
+        if (linked) style.Append("cursor:pointer;");
+
+        sb.Append("<div class=\"card").Append(linked ? " linked" : "").Append('"');
+        sb.Append(" style=\"").Append(style).Append('"');
+        if (linked)
+        {
+            sb.Append(" onclick=\"showCanvas('").Append(E(card.LinkCanvasId)).Append("')\"");
+            sb.Append(" title=\"点击查看下一张画布\"");
+        }
+        sb.Append('>');
+
+        sb.Append("<div class=\"card-inner\" style=\"padding:").Append(Px(padding)).Append("\">");
+        if (!string.IsNullOrWhiteSpace(card.Title))
+            sb.Append("<div class=\"card-title\">").Append(E(card.Title)).Append("</div>");
+
+        var bodyHeight = card.H - padding * 2 - (string.IsNullOrWhiteSpace(card.Title) ? 0 : 30);
+        var bodyWidth = card.W - padding * 2;
+        sb.Append("<div class=\"card-body\">");
+        sb.Append(CardBody(card, data, images, bodyWidth, bodyHeight));
+        sb.Append("</div></div></div>");
+        return sb.ToString();
+    }
+
+    private static string CardBody(DashboardCard card, DashboardCardData? data,
+        IReadOnlyDictionary<string, string> images, double width, double height)
+    {
+        if (!string.IsNullOrWhiteSpace(data?.Error))
+            return "<div class=\"card-error\">" + E(data!.Error) + "</div>";
+
+        switch ((card.Type ?? "metric").ToLowerInvariant())
+        {
+            case "metric":
+                return MetricBody(card, data?.Metric);
+            case "chart":
+                return ChartSvg(card, data?.Metric, width, height);
+            case "table":
+                return TableBody(card, data?.Table);
+            case "text":
+                return TextBody(card, data?.Placeholders);
+            case "image":
+                return ImageBody(card, images);
+            default:
+                return "<div class=\"card-error\">未知卡片类型</div>";
+        }
+    }
+
+    private static string MetricBody(DashboardCard card, DashboardMetricData? data)
+    {
+        var value = data?.Display;
+        if (string.IsNullOrWhiteSpace(value)) value = "—";
+        var align = (card.Align ?? "left").ToLowerInvariant() is "center" or "right" ? card.Align!.ToLowerInvariant() : "left";
+        var sb = new StringBuilder();
+        sb.Append("<div class=\"metric\" style=\"align-items:").Append(align switch
+        {
+            "center" => "center",
+            "right" => "flex-end",
+            _ => "flex-start"
+        }).Append(";text-align:").Append(align).Append("\">");
+        sb.Append("<div class=\"metric-value\" style=\"font-size:").Append(Px(Math.Clamp(card.ValueSize, 16, 160)))
+            .Append(";color:").Append(Color(card.Color, "#0f172a")).Append("\">")
+            .Append(E(card.Prefix)).Append(E(value)).Append(E(card.Suffix)).Append("</div>");
+        if (!string.IsNullOrWhiteSpace(data?.Unit))
+            sb.Append("<div class=\"metric-unit\">").Append(E(data!.Unit)).Append("</div>");
+        sb.Append("</div>");
+        return sb.ToString();
+    }
+
+    private static readonly Regex PlaceholderPattern =
+        new(@"\{\{\s*([A-Za-z0-9_.\-]{1,40})\s*\}\}", RegexOptions.Compiled);
+
+    private static string TextBody(DashboardCard card, IReadOnlyDictionary<string, string>? placeholders)
+    {
+        var align = (card.Align ?? "left").ToLowerInvariant() is "center" or "right" ? card.Align!.ToLowerInvariant() : "left";
+        var text = PlaceholderPattern.Replace(card.Text ?? "",
+            m => placeholders is not null && placeholders.TryGetValue(m.Groups[1].Value, out var value)
+                ? value
+                : m.Value);
+
+        var sb = new StringBuilder();
+        sb.Append("<div class=\"text-card\" style=\"font-size:").Append(Px(Math.Clamp(card.FontSize, 9, 96)))
+            .Append(";color:").Append(Color(card.Color, "#111827"))
+            .Append(";text-align:").Append(align)
+            .Append(";font-weight:").Append(card.Bold ? "700" : "400")
+            .Append(";font-style:").Append(card.Italic ? "italic" : "normal")
+            .Append("\">").Append(E(text)).Append("</div>");
+        return sb.ToString();
+    }
+
+    private static string ImageBody(DashboardCard card, IReadOnlyDictionary<string, string> images)
+    {
+        var name = card.ImageName ?? "";
+        if (name.Length == 0 || !images.TryGetValue(name, out var uri) || string.IsNullOrWhiteSpace(uri))
+            return "<div class=\"image-empty\">未选择图片</div>";
+        var fit = card.Fit?.ToLowerInvariant() == "contain" ? "contain" : "cover";
+        return "<img class=\"card-image\" style=\"object-fit:" + fit + "\" src=\"" + E(uri) + "\" alt=\"" + E(card.Title) + "\">";
+    }
+
+    private static string TableBody(DashboardCard card, DashboardTableData? data)
+    {
+        if (data is null || data.Columns.Count == 0) return "<div class=\"card-empty\">暂无数据</div>";
+        var sb = new StringBuilder();
+        sb.Append("<div class=\"table-wrap\"><table style=\"font-size:").Append(Px(Math.Clamp(card.FontSize, 9, 24))).Append("\">");
+        sb.Append("<thead><tr>");
+        foreach (var column in data.Columns) sb.Append("<th>").Append(E(column)).Append("</th>");
+        sb.Append("</tr></thead><tbody>");
+        foreach (var row in data.Rows)
+        {
+            sb.Append("<tr>");
+            foreach (var cell in row) sb.Append("<td>").Append(E(cell)).Append("</td>");
+            sb.Append("</tr>");
+        }
+        sb.Append("</tbody></table></div>");
+        if (data.Truncated)
+            sb.Append("<div class=\"table-note\">共 ").Append(data.TotalRows).Append(" 行，显示前 ")
+                .Append(data.Rows.Count).Append(" 行</div>");
+        return sb.ToString();
+    }
+
+    // ---------------------------------------------------------------- charts
+
+    private static string ChartSvg(DashboardCard card, DashboardMetricData? data, double width, double height)
+    {
+        if (data is null || data.Values.Count == 0)
+            return "<div class=\"card-empty\">暂无数据</div>";
+        if (width < 60 || height < 50)
+            return "<div class=\"card-empty\">卡片太小</div>";
+
+        var type = (card.ChartType ?? "bar").ToLowerInvariant();
+        return type switch
+        {
+            "pie" => PieSvg(card, data, width, height, 0),
+            "donut" => PieSvg(card, data, width, height, 0.56),
+            "line" => LineSvg(card, data, width, height, false),
+            "area" => LineSvg(card, data, width, height, true),
+            "barh" => BarHSvg(card, data, width, height),
+            "scatter" => PointSvg(card, data, width, height, false),
+            "bubble" => PointSvg(card, data, width, height, true),
+            _ => BarSvg(card, data, width, height)
+        };
+    }
+
+    private static string BarSvg(DashboardCard card, DashboardMetricData data, double width, double height)
+    {
+        var (left, top, plotW, plotH) = PlotArea(width, height);
+        if (plotW <= 10 || plotH <= 10) return "";
+
+        var values = data.Values;
+        var max = Math.Max(values.Max(), 0);
+        if (max <= 0) max = 1;
+        var sb = new StringBuilder();
+        sb.Append("<svg class=\"chart\" viewBox=\"0 0 ").Append(N(width)).Append(' ').Append(N(height))
+            .Append("\" preserveAspectRatio=\"none\" xmlns=\"http://www.w3.org/2000/svg\">");
+
+        AppendGrid(sb, left, top, plotW, plotH, max);
+
+        var n = values.Count;
+        var slot = plotW / n;
+        var barWidth = Math.Max(2, slot * 0.62);
+        var color = ChartColor(card);
+        for (var i = 0; i < n; i++)
+        {
+            var value = Math.Max(values[i], 0);
+            var barHeight = max <= 0 ? 0 : value / max * plotH;
+            var x = left + slot * i + (slot - barWidth) / 2;
+            var y = top + plotH - barHeight;
+            sb.Append("<rect x=\"").Append(N(x)).Append("\" y=\"").Append(N(y))
+                .Append("\" width=\"").Append(N(barWidth)).Append("\" height=\"").Append(N(Math.Max(barHeight, 0)))
+                .Append("\" rx=\"3\" fill=\"").Append(color).Append("\"><title>")
+                .Append(E(data.Categories.ElementAtOrDefault(i))).Append(": ")
+                .Append(E(data.ValueLabels.ElementAtOrDefault(i))).Append("</title></rect>");
+            if (card.ShowValues)
+            {
+                sb.Append("<text x=\"").Append(N(x + barWidth / 2)).Append("\" y=\"").Append(N(y - 4))
+                    .Append("\" class=\"chart-value\" text-anchor=\"middle\">")
+                    .Append(E(data.ValueLabels.ElementAtOrDefault(i))).Append("</text>");
+            }
+        }
+
+        AppendXLabels(sb, data.Categories, left, top + plotH + 16, plotW, n);
+        sb.Append("</svg>");
+        return sb.ToString();
+    }
+
+    /// <summary>Horizontal bars: category labels sit on the left, values grow to the right.</summary>
+    private static string BarHSvg(DashboardCard card, DashboardMetricData data, double width, double height)
+    {
+        var values = data.Values;
+        var n = values.Count;
+        if (n == 0) return "";
+        var max = Math.Max(values.Max(), 0);
+        if (max <= 0) max = 1;
+
+        const double left = 78;
+        const double right = 44;
+        const double top = 8;
+        const double bottom = 8;
+        var plotW = width - left - right;
+        var plotH = height - top - bottom;
+        if (plotW <= 10 || plotH <= 10) return "";
+
+        var sb = new StringBuilder();
+        sb.Append("<svg class=\"chart\" viewBox=\"0 0 ").Append(N(width)).Append(' ').Append(N(height))
+            .Append("\" preserveAspectRatio=\"none\" xmlns=\"http://www.w3.org/2000/svg\">");
+
+        for (var i = 0; i <= 4; i++)
+        {
+            var x = left + plotW * i / 4;
+            sb.Append("<line x1=\"").Append(N(x)).Append("\" y1=\"").Append(N(top))
+                .Append("\" x2=\"").Append(N(x)).Append("\" y2=\"").Append(N(top + plotH))
+                .Append("\" stroke=\"#e5e7eb\" stroke-width=\"1\"></line>");
+        }
+
+        var slot = plotH / n;
+        var barHeight = Math.Max(4, slot * 0.62);
+        var color = ChartColor(card);
+        for (var i = 0; i < n; i++)
+        {
+            var value = Math.Max(values[i], 0);
+            var barWidth = value / max * plotW;
+            var y = top + slot * i + (slot - barHeight) / 2;
+            sb.Append("<rect x=\"").Append(N(left)).Append("\" y=\"").Append(N(y))
+                .Append("\" width=\"").Append(N(Math.Max(barWidth, 0))).Append("\" height=\"").Append(N(barHeight))
+                .Append("\" rx=\"3\" fill=\"").Append(color).Append("\"><title>")
+                .Append(E(data.Categories.ElementAtOrDefault(i))).Append(": ")
+                .Append(E(data.ValueLabels.ElementAtOrDefault(i))).Append("</title></rect>");
+
+            sb.Append("<text x=\"").Append(N(left - 6)).Append("\" y=\"").Append(N(y + barHeight / 2 + 3.5))
+                .Append("\" class=\"chart-axis\" text-anchor=\"end\">")
+                .Append(E(Trim(data.Categories.ElementAtOrDefault(i) ?? "", 10))).Append("</text>");
+
+            if (card.ShowValues)
+            {
+                sb.Append("<text x=\"").Append(N(left + barWidth + 5)).Append("\" y=\"").Append(N(y + barHeight / 2 + 3.5))
+                    .Append("\" class=\"chart-value\">")
+                    .Append(E(data.ValueLabels.ElementAtOrDefault(i))).Append("</text>");
+            }
+        }
+
+        sb.Append("</svg>");
+        return sb.ToString();
+    }
+
+    /// <summary>Scatter / bubble plot: points come from the card's table columns.</summary>
+    private static string PointSvg(DashboardCard card, DashboardMetricData data, double width, double height,
+        bool bubble)
+    {
+        var points = data.Points ?? new List<DashboardPointData>();
+        if (points.Count == 0) return "<div class=\"card-empty\">暂无数据</div>";
+
+        var (left, top, plotW, plotH) = PlotArea(width, height);
+        if (plotW <= 20 || plotH <= 20) return "";
+
+        var minX = points.Min(p => p.X);
+        var maxX = points.Max(p => p.X);
+        var minY = Math.Min(points.Min(p => p.Y), 0);
+        var maxY = Math.Max(points.Max(p => p.Y), 0);
+        if (maxX - minX < 1e-9) maxX = minX + 1;
+        if (maxY - minY < 1e-9) maxY = minY + 1;
+
+        var maxSize = bubble ? points.Max(p => p.Size) : 0;
+        var minSize = bubble ? points.Where(p => p.Size > 0).Select(p => p.Size).DefaultIfEmpty(0).Min() : 0;
+
+        var color = ChartColor(card);
+        var sb = new StringBuilder();
+        sb.Append("<svg class=\"chart\" viewBox=\"0 0 ").Append(N(width)).Append(' ').Append(N(height))
+            .Append("\" preserveAspectRatio=\"none\" xmlns=\"http://www.w3.org/2000/svg\">");
+
+        for (var i = 0; i <= 4; i++)
+        {
+            var y = top + plotH * i / 4;
+            var value = maxY - (maxY - minY) * i / 4;
+            sb.Append("<line x1=\"").Append(N(left)).Append("\" y1=\"").Append(N(y))
+                .Append("\" x2=\"").Append(N(left + plotW)).Append("\" y2=\"").Append(N(y))
+                .Append("\" stroke=\"#e5e7eb\" stroke-width=\"1\"></line>");
+            sb.Append("<text x=\"").Append(N(left - 6)).Append("\" y=\"").Append(N(y + 4))
+                .Append("\" class=\"chart-axis\" text-anchor=\"end\">").Append(E(FormatValue(value))).Append("</text>");
+        }
+
+        for (var i = 0; i <= 4; i++)
+        {
+            var x = left + plotW * i / 4;
+            var value = minX + (maxX - minX) * i / 4;
+            sb.Append("<text x=\"").Append(N(x)).Append("\" y=\"").Append(N(top + plotH + 16))
+                .Append("\" class=\"chart-axis\" text-anchor=\"middle\">").Append(E(FormatValue(value))).Append("</text>");
+        }
+
+        foreach (var point in points)
+        {
+            var cx = left + (point.X - minX) / (maxX - minX) * plotW;
+            var cy = top + plotH - (point.Y - minY) / (maxY - minY) * plotH;
+            var radius = 4.0;
+            if (bubble)
+            {
+                var range = Math.Max(maxSize - minSize, 1e-9);
+                radius = point.Size <= 0 ? 4 : 5 + 15 * Math.Sqrt((point.Size - minSize) / range);
+            }
+            sb.Append("<circle cx=\"").Append(N(cx)).Append("\" cy=\"").Append(N(cy))
+                .Append("\" r=\"").Append(N(radius)).Append("\" fill=\"").Append(color)
+                .Append("\" fill-opacity=\"0.68\" stroke=\"").Append(color).Append("\" stroke-width=\"1\">")
+                .Append("<title>").Append(E(point.Label)).Append(" — ")
+                .Append(E(data.XAxis ?? "X")).Append(": ").Append(E(FormatValue(point.X)))
+                .Append(", ").Append(E(data.YAxis ?? "Y")).Append(": ").Append(E(FormatValue(point.Y)));
+            if (bubble && !string.IsNullOrWhiteSpace(data.SizeAxis))
+                sb.Append(", ").Append(E(data.SizeAxis!)).Append(": ").Append(E(FormatValue(point.Size)));
+            sb.Append("</title></circle>");
+        }
+
+        sb.Append("</svg>");
+        return sb.ToString();
+    }
+
+    private static string LineSvg(DashboardCard card, DashboardMetricData data, double width, double height, bool area)
+    {
+        var (left, top, plotW, plotH) = PlotArea(width, height);
+        if (plotW <= 10 || plotH <= 10) return "";
+
+        var values = data.Values;
+        var max = Math.Max(values.Max(), 0);
+        if (max <= 0) max = 1;
+        var n = values.Count;
+        var color = ChartColor(card);
+
+        var points = new List<(double X, double Y)>();
+        for (var i = 0; i < n; i++)
+        {
+            var x = left + (n == 1 ? plotW / 2 : plotW * i / (n - 1));
+            var y = top + plotH - Math.Max(values[i], 0) / max * plotH;
+            points.Add((x, y));
+        }
+
+        var sb = new StringBuilder();
+        sb.Append("<svg class=\"chart\" viewBox=\"0 0 ").Append(N(width)).Append(' ').Append(N(height))
+            .Append("\" preserveAspectRatio=\"none\" xmlns=\"http://www.w3.org/2000/svg\">");
+        AppendGrid(sb, left, top, plotW, plotH, max);
+
+        var poly = string.Join(" ", points.Select(p => N(p.X) + "," + N(p.Y)));
+        if (area)
+        {
+            var baseline = top + plotH;
+            sb.Append("<polygon points=\"").Append(N(points[0].X)).Append(',').Append(N(baseline))
+                .Append(' ').Append(poly)
+                .Append(' ').Append(N(points[^1].X)).Append(',').Append(N(baseline))
+                .Append("\" fill=\"").Append(color).Append("\" fill-opacity=\".18\"></polygon>");
+        }
+        sb.Append("<polyline points=\"").Append(poly).Append("\" fill=\"none\" stroke=\"")
+            .Append(color).Append("\" stroke-width=\"2.4\" stroke-linejoin=\"round\" stroke-linecap=\"round\"></polyline>");
+
+        for (var i = 0; i < points.Count; i++)
+        {
+            sb.Append("<circle cx=\"").Append(N(points[i].X)).Append("\" cy=\"").Append(N(points[i].Y))
+                .Append("\" r=\"3.2\" fill=\"#fff\" stroke=\"").Append(color).Append("\" stroke-width=\"2\"><title>")
+                .Append(E(data.Categories.ElementAtOrDefault(i))).Append(": ")
+                .Append(E(data.ValueLabels.ElementAtOrDefault(i))).Append("</title></circle>");
+            if (card.ShowValues)
+            {
+                sb.Append("<text x=\"").Append(N(points[i].X)).Append("\" y=\"").Append(N(points[i].Y - 8))
+                    .Append("\" class=\"chart-value\" text-anchor=\"middle\">")
+                    .Append(E(data.ValueLabels.ElementAtOrDefault(i))).Append("</text>");
+            }
+        }
+
+        AppendXLabels(sb, data.Categories, left, top + plotH + 16, plotW, n);
+        sb.Append("</svg>");
+        return sb.ToString();
+    }
+
+    private static string PieSvg(DashboardCard card, DashboardMetricData data, double width, double height,
+        double innerRatio)
+    {
+        var items = new List<(string Label, double Value)>();
+        for (var i = 0; i < data.Values.Count; i++)
+        {
+            if (data.Values[i] > 0)
+                items.Add((data.Categories.ElementAtOrDefault(i) ?? $"项{i + 1}", data.Values[i]));
+        }
+        if (items.Count == 0) return "<div class=\"card-empty\">暂无数据</div>";
+
+        if (items.Count > 8)
+        {
+            var head = items.Take(7).ToList();
+            head.Add(("其他", items.Skip(7).Sum(i => i.Value)));
+            items = head;
+        }
+
+        var total = items.Sum(i => i.Value);
+        var legendRight = width >= 340;
+        var legendWidth = legendRight ? Math.Min(150, width * 0.38) : 0;
+        var chartWidth = legendRight ? width - legendWidth : width;
+        var chartHeight = legendRight ? height : height - Math.Min(56, height * 0.24);
+
+        var cx = chartWidth / 2;
+        var cy = chartHeight / 2;
+        var radius = Math.Max(10, Math.Min(chartWidth, chartHeight) / 2 - 6);
+        var inner = radius * innerRatio;
+
+        var sb = new StringBuilder();
+        sb.Append("<svg class=\"chart\" viewBox=\"0 0 ").Append(N(width)).Append(' ').Append(N(height))
+            .Append("\" xmlns=\"http://www.w3.org/2000/svg\">");
+
+        var angle = -Math.PI / 2;
+        for (var i = 0; i < items.Count; i++)
+        {
+            var slice = items[i].Value / total * Math.PI * 2;
+            var outerStart = Point(cx, cy, radius, angle);
+            var outerEnd = Point(cx, cy, radius, angle + slice);
+            var large = slice > Math.PI ? 1 : 0;
+            var color = Palette[i % Palette.Length];
+
+            var path = new StringBuilder();
+            path.Append('M').Append(N(outerStart.X)).Append(',').Append(N(outerStart.Y));
+            path.Append(" A").Append(N(radius)).Append(',').Append(N(radius)).Append(" 0 ").Append(large).Append(" 1 ")
+                .Append(N(outerEnd.X)).Append(',').Append(N(outerEnd.Y));
+            if (inner > 0)
+            {
+                var innerEnd = Point(cx, cy, inner, angle + slice);
+                var innerStart = Point(cx, cy, inner, angle);
+                path.Append(" L").Append(N(innerEnd.X)).Append(',').Append(N(innerEnd.Y));
+                path.Append(" A").Append(N(inner)).Append(',').Append(N(inner)).Append(" 0 ").Append(large).Append(" 0 ")
+                    .Append(N(innerStart.X)).Append(',').Append(N(innerStart.Y));
+            }
+            else
+            {
+                path.Append(" L").Append(N(cx)).Append(',').Append(N(cy));
+            }
+            path.Append('Z');
+
+            sb.Append("<path d=\"").Append(path).Append("\" fill=\"").Append(color)
+                .Append("\" stroke=\"#fff\" stroke-width=\"1\"><title>")
+                .Append(E(items[i].Label)).Append(": ").Append(E(FormatValue(items[i].Value)))
+                .Append(" (").Append(Pct(items[i].Value, total)).Append(")</title></path>");
+            angle += slice;
+        }
+
+        if (card.ShowLegend)
+        {
+            var ly = legendRight ? 6.0 : chartHeight + 4;
+            var lx = legendRight ? chartWidth + 4 : 0;
+            var rowHeight = legendRight ? Math.Min(20, (height - 8) / Math.Max(items.Count, 1)) : 16;
+            for (var i = 0; i < items.Count; i++)
+            {
+                if (!legendRight && i >= 3) break;
+                var x = legendRight ? lx : 4 + (i % 3) * (width / 3);
+                var y = legendRight ? ly + i * rowHeight : ly + (i / 3) * rowHeight;
+                sb.Append("<rect x=\"").Append(N(x)).Append("\" y=\"").Append(N(y + 3))
+                    .Append("\" width=\"9\" height=\"9\" rx=\"2\" fill=\"").Append(Palette[i % Palette.Length]).Append("\"></rect>");
+                sb.Append("<text x=\"").Append(N(x + 14)).Append("\" y=\"").Append(N(y + 11))
+                    .Append("\" class=\"chart-legend\">")
+                    .Append(E(Trim(items[i].Label, legendRight ? 10 : 8))).Append(' ').Append(Pct(items[i].Value, total))
+                    .Append("</text>");
+            }
+        }
+
+        sb.Append("</svg>");
+        return sb.ToString();
+    }
+
+    private static void AppendGrid(StringBuilder sb, double left, double top, double plotW, double plotH, double max)
+    {
+        for (var i = 0; i <= 4; i++)
+        {
+            var y = top + plotH * i / 4;
+            var value = max * (4 - i) / 4;
+            sb.Append("<line x1=\"").Append(N(left)).Append("\" y1=\"").Append(N(y))
+                .Append("\" x2=\"").Append(N(left + plotW)).Append("\" y2=\"").Append(N(y))
+                .Append("\" stroke=\"#e5e7eb\" stroke-width=\"1\"></line>");
+            sb.Append("<text x=\"").Append(N(left - 6)).Append("\" y=\"").Append(N(y + 4))
+                .Append("\" class=\"chart-axis\" text-anchor=\"end\">")
+                .Append(E(FormatValue(value)))
+                .Append("</text>");
+        }
+    }
+
+    private static void AppendXLabels(StringBuilder sb, List<string> categories, double left, double y,
+        double plotW, int count)
+    {
+        if (count == 0) return;
+        var step = Math.Max(1, (int)Math.Ceiling(count / 8.0));
+        for (var i = 0; i < count; i += step)
+        {
+            var x = left + (count == 1 ? plotW / 2 : plotW * i / (count - 1));
+            if (count > 1 && i == count - 1 && i % step != 0) continue;
+            sb.Append("<text x=\"").Append(N(x)).Append("\" y=\"").Append(N(y))
+                .Append("\" class=\"chart-axis\" text-anchor=\"middle\">")
+                .Append(E(Trim(categories.ElementAtOrDefault(i) ?? "", 8)))
+                .Append("</text>");
+        }
+    }
+
+    private static (double Left, double Top, double Width, double Height) PlotArea(double width, double height)
+    {
+        const double left = 48;
+        const double right = 12;
+        const double top = 10;
+        const double bottom = 30;
+        return (left, top, width - left - right, height - top - bottom);
+    }
+
+    private static string ChartColor(DashboardCard card) =>
+        string.IsNullOrWhiteSpace(card.ChartColor) ? Palette[0] : Color(card.ChartColor, Palette[0]);
+
+    private static (double X, double Y) Point(double cx, double cy, double radius, double angle) =>
+        (cx + radius * Math.Cos(angle), cy + radius * Math.Sin(angle));
+
+    private static string Pct(double value, double total) =>
+        total <= 0 ? "0%" : (value / total * 100).ToString("0.#", CultureInfo.InvariantCulture) + "%";
+
+    private static string FormatValue(double value)
+    {
+        var abs = Math.Abs(value);
+        if (abs >= 100_000_000) return (value / 100_000_000).ToString("0.##", CultureInfo.InvariantCulture) + "亿";
+        if (abs >= 10_000) return (value / 10_000).ToString("0.##", CultureInfo.InvariantCulture) + "万";
+        return ValueFormatter.Format(value, "#,##0.##");
+    }
+
+    // ---------------------------------------------------------------- helpers
+
+    private static string DisplayName(DashboardCanvas canvas) =>
+        string.IsNullOrWhiteSpace(canvas.Name) ? "未命名画布" : canvas.Name;
+
+    private static string Px(double value) => N(value) + "px";
+
+    private static string N(double value) =>
+        Math.Round(value, 2).ToString("0.##", CultureInfo.InvariantCulture);
+
+    private static string E(string? text) => WebUtility.HtmlEncode(text ?? "");
+
+    private static string Trim(string? text, int max)
+    {
+        var value = text ?? "";
+        return value.Length <= max ? value : value[..Math.Max(1, max - 1)] + "…";
+    }
+
+    /// <summary>Allows only simple CSS color values; everything else falls back.</summary>
+    private static string Color(string? value, string fallback)
+    {
+        var text = (value ?? "").Trim();
+        if (text.Length == 0 || text.Length > 40) return fallback;
+        foreach (var ch in text)
+        {
+            if (char.IsLetterOrDigit(ch) || ch is '#' or '(' or ')' or ',' or '.' or '%' or ' ' or '-' or '+')
+                continue;
+            return fallback;
+        }
+        return text;
+    }
+
+    private const string Css = """
+        * { box-sizing: border-box; }
+        body {
+            margin: 0;
+            padding: 0;
+            background: #eef1f5;
+            color: #0f172a;
+            -webkit-print-color-adjust: exact;
+            print-color-adjust: exact;
+            font-family: "Microsoft YaHei UI", "PingFang SC", "Noto Sans CJK SC", "Segoe UI", sans-serif;
+        }
+        .stage { padding: 24px; }
+        .canvas {
+            position: relative;
+            flex: 0 0 auto;
+            overflow: hidden;
+            display: none;
+            margin: 0 auto;
+            border-radius: 12px;
+            box-shadow: 0 10px 30px rgba(15, 23, 42, .10);
+        }
+        .canvas.active { display: block; }
+        .dash-nav {
+            position: fixed;
+            top: 12px;
+            left: 50%;
+            transform: translateX(-50%);
+            z-index: 999;
+            display: flex;
+            gap: 6px;
+            padding: 6px;
+            border-radius: 999px;
+            background: rgba(255, 255, 255, .92);
+            box-shadow: 0 4px 18px rgba(15, 23, 42, .12);
+            backdrop-filter: blur(8px);
+        }
+        .dash-nav button {
+            border: 0;
+            padding: 6px 14px;
+            border-radius: 999px;
+            background: transparent;
+            color: #475569;
+            font-size: 13px;
+            cursor: pointer;
+            font-family: inherit;
+        }
+        .dash-nav button.active { background: #0d9488; color: #fff; }
+        .card {
+            position: absolute;
+            overflow: hidden;
+            transition: transform .12s ease, box-shadow .12s ease;
+        }
+        .card.linked:hover { transform: translateY(-2px); box-shadow: 0 10px 26px rgba(15, 23, 42, .16); }
+        .card-inner {
+            position: absolute;
+            inset: 0;
+            padding: 16px;
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+            overflow: hidden;
+        }
+        .card-title {
+            font-size: 13px;
+            font-weight: 600;
+            color: #64748b;
+            letter-spacing: .02em;
+            flex: 0 0 auto;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+        .card-body { position: relative; flex: 1 1 auto; min-height: 0; }
+        .card-error {
+            height: 100%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 8px;
+            text-align: center;
+            font-size: 12px;
+            color: #b91c1c;
+            background: #fef2f2;
+            border-radius: 8px;
+            white-space: pre-wrap;
+        }
+        .card-empty {
+            height: 100%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            color: #94a3b8;
+            font-size: 13px;
+        }
+        .metric {
+            height: 100%;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            gap: 6px;
+        }
+        .metric-value {
+            font-weight: 700;
+            line-height: 1.12;
+            letter-spacing: -.02em;
+            word-break: break-all;
+        }
+        .metric-unit { font-size: 13px; color: #94a3b8; }
+        .text-card {
+            height: 100%;
+            overflow: hidden;
+            line-height: 1.55;
+            white-space: pre-wrap;
+            word-break: break-word;
+        }
+        .card-image {
+            width: 100%;
+            height: 100%;
+            display: block;
+            border-radius: 6px;
+        }
+        .image-empty {
+            height: 100%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            border: 1px dashed #cbd5e1;
+            border-radius: 6px;
+            color: #94a3b8;
+            font-size: 13px;
+        }
+        .table-wrap { height: 100%; overflow: auto; }
+        .table-wrap table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+        .table-wrap th {
+            position: sticky;
+            top: 0;
+            background: #f8fafc;
+            color: #475569;
+            font-weight: 600;
+            text-align: left;
+        }
+        .table-wrap th, .table-wrap td {
+            padding: 5px 8px;
+            border-bottom: 1px solid #eef2f7;
+            white-space: nowrap;
+        }
+        .table-wrap tbody tr:nth-child(even) { background: #fbfcfe; }
+        .table-note { flex: 0 0 auto; font-size: 11px; color: #94a3b8; padding-top: 4px; }
+        .chart { width: 100%; height: 100%; display: block; overflow: visible; }
+        .chart-axis, .chart-legend {
+            font-size: 10px;
+            fill: #94a3b8;
+            font-family: inherit;
+        }
+        .chart-value { font-size: 10px; fill: #475569; font-family: inherit; }
+        @media print {
+            body { background: #fff; }
+            .stage { padding: 0; display: block; }
+            .dash-nav { display: none; }
+            .canvas { display: block !important; box-shadow: none; border-radius: 0; page-break-after: always; }
+        }
+        """;
+
+    private const string NavScript = """
+        <script>
+        function showCanvas(id) {
+          document.querySelectorAll('.canvas').forEach(function (el) {
+            el.classList.toggle('active', el.getAttribute('data-canvas') === id);
+          });
+          document.querySelectorAll('.dash-nav button').forEach(function (btn) {
+            btn.classList.toggle('active', btn.getAttribute('data-target') === id);
+          });
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }
+        document.querySelectorAll('.dash-nav button').forEach(function (btn) {
+          btn.addEventListener('click', function () { showCanvas(btn.getAttribute('data-target')); });
+        });
+        </script>
+        """;
+}

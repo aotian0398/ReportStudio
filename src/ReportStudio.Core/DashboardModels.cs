@@ -1,0 +1,114 @@
+using System.Text.Json.Serialization;
+
+namespace ReportStudio.Models;
+
+/// <summary>
+/// A free-form dashboard: one or more pixel-sized canvases holding absolutely positioned cards.
+/// Cards bind to metrics / tables or hold static text and images.
+/// </summary>
+public sealed class DashboardDefinition
+{
+    public string Id { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string Project { get; set; } = ProjectDefaults.DefaultName;
+    public string? Description { get; set; }
+
+    /// <summary>Canvas size in CSS pixels.</summary>
+    public double Width { get; set; } = 1280;
+    public double Height { get; set; } = 800;
+
+    public string Background { get; set; } = "#eef2f6";
+
+    /// <summary>Parameters passed to every metric/table evaluation (e.g. period).</summary>
+    public Dictionary<string, string> Params { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
+    public List<DashboardCanvas> Canvases { get; set; } = new();
+    public DateTime UpdatedAt { get; set; } = DateTime.Now;
+
+    [JsonIgnore]
+    public DashboardCanvas? StartCanvas =>
+        Canvases?.FirstOrDefault(c => c.IsStart) ?? Canvases?.FirstOrDefault();
+}
+
+public sealed class DashboardCanvas
+{
+    public string Id { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string? Description { get; set; }
+    public bool IsStart { get; set; }
+    public List<DashboardCard> Cards { get; set; } = new();
+}
+
+/// <summary>One card on a canvas. <see cref="Type"/> is metric | chart | table | text | image.</summary>
+public sealed class DashboardCard
+{
+    public string Id { get; set; } = "";
+    public string Type { get; set; } = "metric";
+    public string Title { get; set; } = "";
+
+    public double X { get; set; }
+    public double Y { get; set; }
+    public double W { get; set; } = 300;
+    public double H { get; set; } = 180;
+    public int Z { get; set; }
+
+    // metric / chart / table bindings
+    public string? MetricId { get; set; }
+    public string? TableId { get; set; }
+    public string? ChartType { get; set; } = "bar";
+    public string? Format { get; set; }
+    public int? MaxRows { get; set; } = 20;
+
+    // metric card
+    public string? Prefix { get; set; }
+    public string? Suffix { get; set; }
+    public double ValueSize { get; set; } = 42;
+
+    // text card
+    public string? Text { get; set; }
+    public double FontSize { get; set; } = 15;
+    public string Color { get; set; } = "#111827";
+    public bool Bold { get; set; }
+    public bool Italic { get; set; }
+    public string Align { get; set; } = "left";
+
+    /// <summary>Placeholders usable as {{key}} inside the text; each one resolves a scalar metric.</summary>
+    public List<DashboardTextPlaceholder> Placeholders { get; set; } = new();
+
+    // image card
+    public string? ImageName { get; set; }
+    public string Fit { get; set; } = "cover";
+
+    // chart card
+    public bool ShowLegend { get; set; } = true;
+    public bool ShowValues { get; set; }
+    public string? ChartColor { get; set; }
+
+    // scatter / bubble cards read points from a table
+    public string? XColumn { get; set; }
+    public string? YColumn { get; set; }
+    public string? SizeColumn { get; set; }
+    public string? LabelColumn { get; set; }
+
+    // frame
+    public string Background { get; set; } = "#ffffff";
+    public bool Transparent { get; set; }
+    public string? BorderColor { get; set; } = "#e5e7eb";
+    public double CornerRadius { get; set; } = 10;
+    public double Padding { get; set; } = 16;
+    public bool Shadow { get; set; } = true;
+
+    /// <summary>Clicking this card in preview/export switches to another canvas.</summary>
+    public string? LinkCanvasId { get; set; }
+}
+
+/// <summary>One {{key}} placeholder inside a text card, bound to a scalar metric.</summary>
+public sealed class DashboardTextPlaceholder
+{
+    /// <summary>Token used in the text as {{Key}} (letters, digits, underscore).</summary>
+    public string Key { get; set; } = "";
+    public string? MetricId { get; set; }
+    public string? Format { get; set; }
+    public string? Prefix { get; set; }
+    public string? Suffix { get; set; }
+}

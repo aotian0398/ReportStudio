@@ -1,0 +1,364 @@
+<template>
+  <v-app>
+    <template v-if="!isAuthPage && !isBarePage">
+      <v-navigation-drawer
+        v-model="drawer"
+        :rail="rail && !isMobile"
+        :rail-width="64"
+        :width="220"
+        :permanent="!isMobile"
+        :temporary="isMobile"
+        class="app-sidebar"
+      >
+        <div class="sidebar-logo">
+          <div class="logo-mark">
+            <v-icon icon="mdi-file-document-outline" size="18" />
+          </div>
+          <div v-if="!rail || isMobile" class="logo-text">
+            <div class="logo-title">ReportStudio</div>
+            <div class="logo-sub">报告工坊</div>
+          </div>
+        </div>
+
+        <div class="sidebar-scroll">
+          <template v-for="section in navSections" :key="section.title">
+            <div class="nav-section-label">{{ section.title }}</div>
+            <v-list nav density="comfortable">
+              <v-list-item
+                v-for="item in section.items"
+                :key="item.to"
+                :to="item.to"
+                :prepend-icon="rail && !isMobile ? undefined : item.icon"
+                :title="rail && !isMobile ? undefined : item.title"
+                rounded="lg"
+                @click="isMobile && (drawer = false)"
+              >
+                <template v-if="rail && !isMobile" #prepend>
+                  <v-tooltip :text="item.title" location="end" open-delay="200">
+                    <template #activator="{ props }">
+                      <v-icon v-bind="props" :icon="item.icon" size="19" />
+                    </template>
+                  </v-tooltip>
+                </template>
+              </v-list-item>
+            </v-list>
+          </template>
+        </div>
+
+        <template v-if="!isMobile" #append>
+          <div class="sidebar-footer">
+            <v-list nav density="compact">
+              <v-list-item
+                :prepend-icon="rail ? 'mdi-chevron-right' : 'mdi-chevron-left'"
+                :title="rail ? '展开菜单' : '收起菜单'"
+                rounded="lg"
+                @click.stop="rail = !rail"
+              />
+            </v-list>
+          </div>
+        </template>
+      </v-navigation-drawer>
+
+      <v-main>
+        <header class="app-header">
+          <div class="app-header-left">
+            <v-btn
+              class="header-icon-btn"
+              variant="text"
+              :icon="isMobile ? 'mdi-menu' : rail ? 'mdi-menu' : 'mdi-menu-open'"
+              :ripple="false"
+              :title="isMobile ? '打开菜单' : rail ? '展开菜单' : '收起菜单'"
+              :aria-label="isMobile ? '打开菜单' : rail ? '展开菜单' : '收起菜单'"
+              @click="toggleSidebar"
+            />
+            <div class="app-breadcrumb">
+              <v-icon icon="mdi-home-outline" size="15" />
+              <span class="crumb">ReportStudio</span>
+              <v-icon icon="mdi-chevron-right" size="14" class="crumb-sep" />
+              <span class="crumb">{{ currentSection }}</span>
+              <v-icon icon="mdi-chevron-right" size="14" class="crumb-sep" />
+              <span class="crumb-current">{{ currentTitle }}</span>
+            </div>
+          </div>
+
+          <div class="app-header-right">
+            <v-menu v-if="auth.isAuthenticated" location="bottom end" offset="8">
+              <template #activator="{ props }">
+                <button
+                  v-bind="props"
+                  class="tenant-switch"
+                  type="button"
+                  :title="'当前租户：' + (auth.activeTenant?.name || '未绑定')"
+                >
+                  <v-icon icon="mdi-office-building-outline" size="17" />
+                  <span class="tenant-name">{{ auth.activeTenant?.name || '未绑定租户' }}</span>
+                  <span v-if="auth.activeTenant?.role" class="tenant-role">
+                    {{ auth.activeTenant.role === 'Owner' ? '所有者' : '成员' }}
+                  </span>
+                  <v-icon v-if="auth.tenants.length > 1" icon="mdi-chevron-down" size="16" />
+                </button>
+              </template>
+              <v-list density="compact" min-width="240">
+                <v-list-subheader>切换租户</v-list-subheader>
+                <v-list-item
+                  v-for="tenant in auth.tenants"
+                  :key="tenant.id"
+                  :active="tenant.id === auth.activeTenant?.id"
+                  @click="switchTenant(tenant.id)"
+                >
+                  <v-list-item-title>{{ tenant.name }}</v-list-item-title>
+                  <v-list-item-subtitle>{{ tenant.role === 'Owner' ? '所有者' : '成员' }}</v-list-item-subtitle>
+                  <template #append>
+                    <v-icon v-if="tenant.id === auth.activeTenant?.id" icon="mdi-check" size="16" />
+                  </template>
+                </v-list-item>
+                <v-divider v-if="auth.tenants.length" class="my-1" />
+                <v-list-item
+                  v-if="auth.canManageTenant"
+                  prepend-icon="mdi-account-multiple-outline"
+                  title="租户成员"
+                  to="/tenant/members"
+                />
+              </v-list>
+            </v-menu>
+
+            <v-btn
+              class="header-icon-btn"
+              variant="text"
+              :icon="ui.isDark ? 'mdi-white-balance-sunny' : 'mdi-weather-night'"
+              :ripple="false"
+              :title="ui.isDark ? '切换到浅色模式' : '切换到深色模式'"
+              :aria-label="ui.isDark ? '切换到浅色模式' : '切换到深色模式'"
+              @click="ui.toggleDark"
+            />
+            <v-btn
+              class="header-icon-btn"
+              variant="text"
+              icon="mdi-palette-outline"
+              :ripple="false"
+              title="主题设置"
+              aria-label="主题设置"
+              @click="ui.themeDrawer = true"
+            />
+            <v-btn
+              class="header-icon-btn"
+              variant="text"
+              icon="mdi-help-circle-outline"
+              :ripple="false"
+              title="使用帮助"
+              aria-label="使用帮助"
+              to="/help"
+            />
+            <v-btn
+              class="header-icon-btn"
+              variant="text"
+              :icon="isFullscreen ? 'mdi-fullscreen-exit' : 'mdi-fullscreen'"
+              :ripple="false"
+              :title="isFullscreen ? '退出全屏' : '全屏'"
+              :aria-label="isFullscreen ? '退出全屏' : '全屏'"
+              @click="toggleFullscreen"
+            />
+            <div class="header-divider" />
+
+            <v-menu v-if="auth.isAuthenticated" location="bottom end" offset="10">
+              <template #activator="{ props }">
+                <button v-bind="props" class="header-user" type="button">
+                  <v-avatar size="30" color="primary">
+                    <span class="text-caption font-weight-bold text-white">{{ initials }}</span>
+                  </v-avatar>
+                  <div class="user-meta">
+                    <span class="user-name">{{ auth.user?.email }}</span>
+                    <span class="user-role">{{ roleLabel }}</span>
+                  </div>
+                  <v-icon icon="mdi-chevron-down" size="16" class="text-medium-emphasis" />
+                </button>
+              </template>
+              <v-list density="compact" min-width="250" class="py-1">
+                <v-list-item
+                  :title="auth.user?.email"
+                  :subtitle="roleLabel"
+                  prepend-icon="mdi-account-circle-outline"
+                />
+                <v-divider class="my-1" />
+                <v-list-item
+                  v-if="auth.isPlatformAdmin"
+                  prepend-icon="mdi-account-cog-outline"
+                  title="用户管理"
+                  to="/admin/users"
+                />
+                <v-list-item prepend-icon="mdi-file-document-outline" title="生成报告" to="/generate" />
+                <v-divider class="my-1" />
+                <v-list-item prepend-icon="mdi-logout" title="退出登录" base-color="error" @click="onLogout" />
+              </v-list>
+            </v-menu>
+
+            <v-btn v-else color="primary" size="small" to="/login">登录</v-btn>
+          </div>
+        </header>
+
+        <div class="app-content">
+          <router-view v-slot="{ Component }">
+            <transition name="fade-transform" mode="out-in">
+              <component :is="Component" />
+            </transition>
+          </router-view>
+        </div>
+      </v-main>
+    </template>
+
+    <v-main v-else-if="isAuthPage" class="auth-main">
+      <router-view />
+    </v-main>
+
+    <router-view v-else />
+
+    <ThemeDrawer v-model="ui.themeDrawer" />
+  </v-app>
+</template>
+
+<script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { useDisplay, useTheme } from 'vuetify'
+import ThemeDrawer from './components/ThemeDrawer.vue'
+import { applyCssTheme, applyVuetifyTheme } from './lib/theme'
+import { useAuthStore } from './stores/auth'
+import { useUiStore } from './stores/ui'
+
+const auth = useAuthStore()
+const ui = useUiStore()
+const theme = useTheme()
+const route = useRoute()
+const router = useRouter()
+const { mobile: isMobile } = useDisplay()
+
+const drawer = ref(!isMobile.value)
+const rail = ref(false)
+const isFullscreen = ref(false)
+
+watch(
+  () => [ui.mode, ui.primary, ui.systemDark] as const,
+  () => {
+    theme.global.name.value = ui.isDark ? 'dark' : 'light'
+    applyVuetifyTheme(theme, ui.primary)
+    applyCssTheme(ui.primary, ui.isDark)
+  },
+  { immediate: true },
+)
+
+type NavItem = { title: string; to: string; icon: string; admin?: boolean; owner?: boolean }
+type NavSection = { title: string; items: NavItem[] }
+
+const allSections: NavSection[] = [
+  {
+    title: '工作台',
+    items: [
+      { title: '概览', to: '/', icon: 'mdi-view-dashboard-outline' },
+      { title: '看板', to: '/dashboards', icon: 'mdi-monitor-dashboard' },
+      { title: '生成报告', to: '/generate', icon: 'mdi-play-circle-outline' },
+    ],
+  },
+  {
+    title: '配置',
+    items: [
+      { title: '数据源', to: '/datasources', icon: 'mdi-database-outline' },
+      { title: '度量值', to: '/metrics', icon: 'mdi-chart-box-outline' },
+      { title: '表格', to: '/tables', icon: 'mdi-table-large' },
+      { title: '模板', to: '/templates', icon: 'mdi-file-word-outline' },
+      { title: '使用帮助', to: '/help', icon: 'mdi-help-circle-outline' },
+    ],
+  },
+  {
+    title: '系统',
+    items: [
+      { title: '租户成员', to: '/tenant/members', icon: 'mdi-account-multiple-outline', owner: true },
+      { title: '用户管理', to: '/admin/users', icon: 'mdi-account-cog-outline', admin: true },
+    ],
+  },
+]
+
+const navSections = computed(() =>
+  allSections
+    .map((section) => ({
+      ...section,
+      items: section.items.filter(
+        (item) => (!item.admin || auth.isPlatformAdmin) && (!item.owner || auth.canManageTenant),
+      ),
+    }))
+    .filter((section) => section.items.length > 0),
+)
+
+const isAuthPage = computed(() => route.name === 'login' || route.name === 'register')
+const isBarePage = computed(() => route.name === 'dashboard-designer')
+const currentTitle = computed(() => (route.meta.title as string) || '概览')
+const currentSection = computed(() => {
+  for (const section of allSections) {
+    if (section.items.some((item) => (item.to === '/' ? route.path === '/' : route.path.startsWith(item.to)))) {
+      return section.title
+    }
+  }
+  return '工作台'
+})
+
+const initials = computed(() => {
+  const email = auth.user?.email || ''
+  return email.slice(0, 1).toUpperCase() || 'U'
+})
+
+const roleLabel = computed(() => (auth.isPlatformAdmin ? '平台管理员' : '普通用户'))
+
+watch(isMobile, (value) => {
+  drawer.value = !value
+  if (value) rail.value = false
+})
+
+function toggleSidebar() {
+  if (isMobile.value) drawer.value = !drawer.value
+  else rail.value = !rail.value
+}
+
+function syncFullscreen() {
+  isFullscreen.value = !!document.fullscreenElement
+}
+
+async function toggleFullscreen() {
+  try {
+    if (!document.fullscreenElement) await document.documentElement.requestFullscreen?.()
+    else await document.exitFullscreen?.()
+  } catch {
+    /* fullscreen can be blocked by the browser */
+  }
+}
+
+const colorScheme = window.matchMedia('(prefers-color-scheme: dark)')
+
+function syncSystemTheme() {
+  ui.setSystemDark(colorScheme.matches)
+}
+
+onMounted(() => {
+  if (auth.user === null) auth.fetchMe()
+  document.addEventListener('fullscreenchange', syncFullscreen)
+  colorScheme.addEventListener('change', syncSystemTheme)
+  syncSystemTheme()
+})
+
+onBeforeUnmount(() => {
+  document.removeEventListener('fullscreenchange', syncFullscreen)
+  colorScheme.removeEventListener('change', syncSystemTheme)
+})
+
+async function switchTenant(tenantId: string) {
+  if (!tenantId || tenantId === auth.activeTenant?.id) return
+  try {
+    await auth.switchTenant(tenantId)
+  } catch (e: any) {
+    alert(e?.message || '切换租户失败')
+  }
+}
+
+async function onLogout() {
+  await auth.logout()
+  router.push('/login')
+}
+</script>

@@ -1,0 +1,12 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/ReportStudio.Core/ReportStudio.Core.csproj" />
+    <Project Path="src/ReportStudio.Web/ReportStudio.Web.csproj" />
+  </Folder>
+  <Folder Name="/tools/">
+    <Project Path="tools/TemplateSeed/TemplateSeed.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/ReportStudio.Tests/ReportStudio.Tests.csproj" />
+  </Folder>
+</Solution>

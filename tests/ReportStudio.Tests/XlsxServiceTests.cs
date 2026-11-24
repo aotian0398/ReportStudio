@@ -1,0 +1,296 @@
+using ClosedXML.Excel;
+using ReportStudio.Data;
+using ReportStudio.Models;
+using Xunit;
+
+namespace ReportStudio.Tests;
+
+public class XlsxServiceTests
+{
+    [Fact]
+    public void Reads_headers_types_and_stops_at_total_row()
+    {
+        using var env = new TestEnv();
+        var xlsx = new XlsxService(env.Paths);
+        var source = env.Store.DataSources.Single(d => d.Id == TestEnv.SourceId);
+
+        var table = xlsx.Read(source);
+
+        Assert.Equal(new[] { "名称", "类别", "数量", "日期" }, table.Columns.Select(c => c.Name));
+        Assert.Equal(new[] { "Text", "Text", "Number", "Date" }, table.Columns.Select(c => c.Type));
+        Assert.Equal(3, table.Rows.Count);
+        Assert.Equal(6d, table.Rows.Sum(r => (double)r[2]!));
+        Assert.Contains(table.Warnings, w => w.Contains("合计"));
+    }
+
+    [Fact]
+    public void Flattens_multi_row_headers_and_fills_merged_cells()
+    {
+        using var env = new TestEnv();
+        var path = env.PathOf("advanced.xlsx");
+
+        using (var wb = new XLWorkbook())
+        {
+            var ws = wb.AddWorksheet("数据");
+            // Multi-row header, flattened with "·".
+            ws.Cell(1, 1).Value = "基本信息";
+            ws.Cell(1, 2).Value = "基本信息";
+            ws.Cell(1, 3).Value = "指标";
+            ws.Cell(2, 1).Value = "名称";
+            ws.Cell(2, 2).Value = "类别";
+            ws.Cell(2, 3).Value = "数量";
+
+            ws.Cell(3, 1).Value = "X";
+            ws.Cell(3, 2).Value = "甲";
+            ws.Cell(3, 3).Value = 10;
+            ws.Cell(4, 1).Value = "Y";
+            // Vertically merged category value, filled down into row 4 on read.
+            ws.Range(3, 2, 4, 2).Merge();
+            ws.Cell(4, 3).Value = 20;
+            wb.SaveAs(path);
+        }
+
+        var source = new DataSourceDefinition
+        {
+            Id = "ds_multi",
+            Name = "多级表头",
+            FilePath = "advanced.xlsx",
+            Sheet = "数据",
+            HeaderRow = 1,
+            HeaderRowCount = 2,
+            ForwardFillMerged = true
+        };
+
+        var table = new XlsxService(env.Paths).Read(source);
+
+        Assert.Equal(new[] { "基本信息·名称", "基本信息·类别", "指标·数量" }, table.Columns.Select(c => c.Name));
+        Assert.Equal(2, table.Rows.Count);
+        Assert.Equal("Y", table.Rows[1][0]);
+        Assert.Equal("甲", table.Rows[1][1]);
+        Assert.Equal(20d, table.Rows[1][2]);
+    }
+
+    [Fact]
+    public void Type_overrides_win_over_inference()
+    {
+        using var env = new TestEnv();
+        var source = new DataSourceDefinition
+        {
+            Id = "ds_text",
+            Name = "文本数量",
+            FilePath = "samples/测试明细.xlsx",
+            Sheet = "明细",
+            HeaderRow = 1,
+            TypeOverrides = new Dictionary<string, string> { ["数量"] = "Text" }
+        };
+
+        var table = new XlsxService(env.Paths).Read(source);
+        var column = table.IndexOf("数量");
+
+        Assert.Equal("Text", table.Columns[column].Type);
+        Assert.Equal("3", table.Rows[2][column]);
+    }
+
+    [Fact]
+    public void Preview_limits_rows_but_reports_total()
+    {
+        using var env = new TestEnv();
+        var xlsx = new XlsxService(env.Paths);
+        var source = env.Store.DataSources.Single(d => d.Id == TestEnv.SourceId);
+
+        var preview = xlsx.Preview(source, limit: 2);
+
+        Assert.Equal(3, preview.TotalRows);
+        Assert.Equal(2, preview.Rows.Count);
+        Assert.Equal("A", preview.Rows[0][0]);
+    }
+
+    [Fact]
+    public void Custom_sql_does_not_leak_internal_row_column()
+    {
+        using var env = new TestEnv();
+        var source = new DataSourceDefinition
+        {
+            Id = "ds_custom",
+            Name = "自定义 SQL",
+            FilePath = "samples/测试明细.xlsx",
+            Sheet = "明细",
+            HeaderRow = 1,
+            CustomSql = "select * from __raw"
+        };
+
+        var table = new XlsxService(env.Paths).Read(source);
+
+        Assert.DoesNotContain(table.Columns, c => string.Equals(c.Name, DuckDbSession.RowColumn, StringComparison.OrdinalIgnoreCase));
+        Assert.Equal(new[] { "名称", "类别", "数量", "日期" }, table.Columns.Select(c => c.Name));
+        Assert.Equal(3, table.Rows.Count);
+        Assert.Equal("A", table.Rows[0][0]);
+    }
+
+    [Fact]
+    public void Row_filter_sql_does_not_leak_internal_row_column()
+    {
+        using var env = new TestEnv();
+        var source = new DataSourceDefinition
+        {
+            Id = "ds_filtered",
+            Name = "行筛选 SQL",
+            FilePath = "samples/测试明细.xlsx",
+            Sheet = "明细",
+            HeaderRow = 1,
+            RowFilterSql = "\"数量\" >= 2"
+        };
+
+        var table = new XlsxService(env.Paths).Read(source);
+
+        Assert.DoesNotContain(table.Columns, c => string.Equals(c.Name, DuckDbSession.RowColumn, StringComparison.OrdinalIgnoreCase));
+        Assert.Equal(2, table.Rows.Count);
+        Assert.Equal("B", table.Rows[0][0]);
+    }
+
+    [Fact]
+    public void Inspect_lists_sheets()
+    {
+        using var env = new TestEnv();
+        var info = new XlsxService(env.Paths).Inspect(env.WorkbookPath);
+        Assert.Contains("明细", info.Sheets);
+    }
+
+    // ------------------------------------------------------------ merged files
+
+    [Fact]
+    public void Merges_multiple_excel_files_in_order()
+    {
+        using var env = new TestEnv();
+        var first = env.PathOf("merge-1.xlsx");
+        var second = env.PathOf("merge-2.xlsx");
+        WriteBook(first, new[] { "名称", "类别", "数量" }, new object?[] { "A", "甲", 1d }, new object?[] { "B", "乙", 2d });
+        WriteBook(second, new[] { "名称", "类别", "数量" }, new object?[] { "C", "甲", 3d });
+
+        var source = Source("明细", first, second);
+        var table = new XlsxService(env.Paths).Read(source);
+
+        Assert.Equal(new[] { "名称", "类别", "数量" }, table.Columns.Select(c => c.Name));
+        Assert.Equal(new[] { "A", "B", "C" }, table.Rows.Select(r => r[0]));
+        Assert.Equal(6d, table.Rows.Sum(r => (double)r[2]!));
+        Assert.DoesNotContain(table.Warnings, w => w.Contains("缺少列") || w.Contains("不一致"));
+    }
+
+    [Fact]
+    public void Merge_aligns_columns_by_name()
+    {
+        using var env = new TestEnv();
+        var first = env.PathOf("merge-order-1.xlsx");
+        var second = env.PathOf("merge-order-2.xlsx");
+        WriteBook(first, new[] { "名称", "数量" }, new object?[] { "A", 1d });
+        WriteBook(second, new[] { "数量", "名称" }, new object?[] { 4d, "D" });
+
+        var table = new XlsxService(env.Paths).Read(Source("明细", first, second));
+
+        Assert.Equal(new[] { "名称", "数量" }, table.Columns.Select(c => c.Name));
+        Assert.Equal("D", table.Rows[1][0]);
+        Assert.Equal(4d, table.Rows[1][1]);
+    }
+
+    [Fact]
+    public void Merge_warns_about_missing_columns()
+    {
+        using var env = new TestEnv();
+        var first = env.PathOf("merge-miss-1.xlsx");
+        var second = env.PathOf("merge-miss-2.xlsx");
+        WriteBook(first, new[] { "名称", "数量" }, new object?[] { "A", 1d });
+        WriteBook(second, new[] { "名称" }, new object?[] { "B" });
+
+        var table = new XlsxService(env.Paths).Read(Source("明细", first, second));
+
+        Assert.Equal(2, table.Rows.Count);
+        Assert.Null(table.Rows[1][1]);
+        Assert.Contains(table.Warnings, w => w.Contains("缺少列") && w.Contains("数量"));
+        Assert.Contains(table.Warnings, w => w.Contains("merge-miss-2.xlsx"));
+    }
+
+    [Fact]
+    public void Merge_falls_back_to_text_when_types_differ()
+    {
+        using var env = new TestEnv();
+        var first = env.PathOf("merge-type-1.xlsx");
+        var second = env.PathOf("merge-type-2.xlsx");
+        WriteBook(first, new[] { "名称", "数量" }, new object?[] { "A", 1d });
+        WriteBook(second, new[] { "名称", "数量" }, new object?[] { "B", "n/a" });
+
+        var table = new XlsxService(env.Paths).Read(Source("明细", first, second));
+
+        Assert.Equal("Text", table.Columns[1].Type);
+        Assert.Contains(table.Warnings, w => w.Contains("类型不一致") && w.Contains("数量"));
+        Assert.Equal("n/a", table.Rows[1][1]);
+    }
+
+    [Fact]
+    public void Merge_can_add_a_source_file_column()
+    {
+        using var env = new TestEnv();
+        var first = env.PathOf("merge-src-1.xlsx");
+        var second = env.PathOf("merge-src-2.xlsx");
+        WriteBook(first, new[] { "名称" }, new object?[] { "A" });
+        WriteBook(second, new[] { "名称" }, new object?[] { "B" });
+
+        var source = Source("明细", first, second);
+        source.SourceFileNameColumn = "来源文件";
+        var table = new XlsxService(env.Paths).Read(source);
+
+        Assert.Equal("来源文件", table.Columns[^1].Name);
+        Assert.Equal("merge-src-1.xlsx", table.Rows[0][^1]);
+        Assert.Equal("merge-src-2.xlsx", table.Rows[1][^1]);
+    }
+
+    [Fact]
+    public void Merge_rejects_a_source_column_that_collides()
+    {
+        using var env = new TestEnv();
+        var first = env.PathOf("merge-dup-1.xlsx");
+        var second = env.PathOf("merge-dup-2.xlsx");
+        WriteBook(first, new[] { "名称" }, new object?[] { "A" });
+        WriteBook(second, new[] { "名称" }, new object?[] { "B" });
+
+        var source = Source("明细", first, second);
+        source.SourceFileNameColumn = "名称";
+
+        Assert.Throws<InvalidOperationException>(() => new XlsxService(env.Paths).Read(source));
+    }
+
+    // ------------------------------------------------------------ helpers
+
+    private static DataSourceDefinition Source(string sheet, params string[] files) => new()
+    {
+        Id = "ds_merge",
+        Name = "合并数据",
+        FilePath = files[0],
+        ExtraFiles = files.Skip(1).ToList(),
+        Sheet = sheet,
+        HeaderRow = 1
+    };
+
+    private static void WriteBook(string path, string[] headers, params object?[][] rows)
+    {
+        using var wb = new XLWorkbook();
+        var ws = wb.AddWorksheet("明细");
+        for (var c = 0; c < headers.Length; c++) ws.Cell(1, c + 1).Value = headers[c];
+        for (var r = 0; r < rows.Length; r++)
+            for (var c = 0; c < rows[r].Length; c++)
+                SetCell(ws.Cell(r + 2, c + 1), rows[r][c]);
+        wb.SaveAs(path);
+    }
+
+    private static void SetCell(IXLCell cell, object? value)
+    {
+        switch (value)
+        {
+            case null: break;
+            case string text: cell.Value = text; break;
+            case double number: cell.Value = number; break;
+            case int integer: cell.Value = integer; break;
+            case DateTime date: cell.Value = date; break;
+            default: cell.Value = value.ToString(); break;
+        }
+    }
+}

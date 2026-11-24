@@ -1,0 +1,772 @@
+using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using DocumentFormat.OpenXml.Packaging;
+using ReportStudio.Data;
+using ReportStudio.Docx;
+using ReportStudio.Metrics;
+using ReportStudio.Models;
+using ReportStudio.Rendering;
+using ReportStudio.Storage;
+using ReportStudio.Tables;
+using ReportStudio.Tenancy;
+
+namespace ReportStudio;
+
+public sealed class PreviewRequest
+{
+    public DataSourceDefinition Definition { get; set; } = new();
+    public int Limit { get; set; } = 30;
+}
+
+public sealed class InspectRequest
+{
+    public string FilePath { get; set; } = "";
+    public DataSourceDefinition? Definition { get; set; }
+}
+
+public sealed class MetricTestRequest
+{
+    public MetricDefinition Metric { get; set; } = new();
+    public Dictionary<string, string> Params { get; set; } = new();
+}
+
+public sealed class MetricValueResponse
+{
+    public string Id { get; set; } = "";
+    public string Display { get; set; } = "";
+    public string? Unit { get; set; }
+    public object? Value { get; set; }
+    public bool IsSeries { get; set; }
+    public int SeriesCount { get; set; }
+    public string? Error { get; set; }
+}
+
+public sealed class TemplateUpdateRequest
+{
+    public string? Name { get; set; }
+    public string? Project { get; set; }
+}
+
+public sealed class TableTestRequest
+{
+    public TableDefinition Table { get; set; } = new();
+    public Dictionary<string, string> Params { get; set; } = new();
+}
+
+public static class ApiEndpoints
+{
+    private static readonly Regex IdPattern = new("^[A-Za-z0-9_-]{1,64}$", RegexOptions.Compiled);
+
+    public static void MapReportApi(this WebApplication app)
+    {
+        var api = app.MapGroup("/api");
+
+        api.MapGet("/state", (TenantContext context, FileLinkService links, IConfiguration config) =>
+        {
+            var paths = context.Paths;
+            var minutes = Math.Clamp(config.GetValue("Files:UrlTtlMinutes", 60), 1, 24 * 60);
+            var reports = Directory.Exists(paths.ReportsDir)
+                ? Directory.EnumerateFiles(paths.ReportsDir, "*.docx")
+                    .Select(f => new FileInfo(f))
+                    .OrderByDescending(f => f.LastWriteTime)
+                    .Take(8)
+                    .Select(f => new
+                    {
+                        name = f.Name,
+                        size = f.Length,
+                        time = f.LastWriteTime,
+                        url = "/api/files/" + links.Create(context.Tenant!.Id, "reports", f.Name, TimeSpan.FromMinutes(minutes))
+                    })
+                    .ToList()
+                : new();
+            return Results.Ok(new
+            {
+                tenant = new { id = context.Tenant!.Id, name = context.Tenant.Name },
+                datasources = context.Store.DataSources,
+                metrics = context.Store.Metrics,
+                tables = context.Store.Tables,
+                templates = context.Store.Templates,
+                projects = context.Store.ProjectNames(),
+                reports,
+                wordAvailable = PdfService.WordAvailable,
+                pdfAvailable = PdfService.Available
+            });
+        });
+
+        // ------------------------------------------------------------ data sources
+
+        api.MapGet("/datasources", (ReportStore store) => Results.Ok(store.DataSources));
+
+        api.MapPost("/datasources", async (DataSourceDefinition input, ReportStore store, AppPaths paths) =>
+        {
+            input.Type = NormalizeSourceType(input.Type);
+            input.ConnectionString = string.IsNullOrWhiteSpace(input.ConnectionString) ? null : input.ConnectionString.Trim();
+            input.Table = string.IsNullOrWhiteSpace(input.Table) ? null : input.Table.Trim();
+            input.MaxRows = input.MaxRows is > 0 ? input.MaxRows : null;
+            input.DbSql = string.IsNullOrWhiteSpace(input.DbSql) ? null : input.DbSql.Trim();
+            input.SourceFileNameColumn = string.IsNullOrWhiteSpace(input.SourceFileNameColumn) ? null : input.SourceFileNameColumn.Trim();
+            input.ExtraFiles = input.Type == "excel"
+                ? NormalizeFileList(input.ExtraFiles, input.FilePath)
+                : new List<string>();
+            var error = ValidateDataSource(input, paths);
+            if (error is not null) return Results.BadRequest(new { error });
+            input.Project = ProjectDefaults.Normalize(input.Project);
+            input.SelectedColumns = input.SelectedColumns ?? new List<string>();
+            input.Filters = input.Filters ?? new List<FilterDefinition>();
+            input.RowFilterSql = string.IsNullOrWhiteSpace(input.RowFilterSql) ? null : input.RowFilterSql.Trim();
+            if (!string.IsNullOrWhiteSpace(input.CustomSql))
+            {
+                try { input.CustomSql = SqlGuard.Validate(input.CustomSql, "数据源自定义SQL"); }
+                catch (Exception ex) { return Results.BadRequest(new { error = ex.Message }); }
+            }
+            else input.CustomSql = null;
+            input.UpdatedAt = DateTime.Now;
+            await store.MutateAsync(() =>
+            {
+                var existing = store.DataSources.FirstOrDefault(d => d.Id == input.Id);
+                if (existing is null) store.DataSources.Add(input);
+                else
+                {
+                    existing.Name = input.Name;
+                    existing.Project = input.Project;
+                    existing.Type = input.Type;
+                    existing.FilePath = input.FilePath;
+                    existing.ExtraFiles = input.ExtraFiles;
+                    existing.SourceFileNameColumn = input.SourceFileNameColumn;
+                    existing.ConnectionString = input.ConnectionString;
+                    existing.Table = input.Table;
+                    existing.DbSql = input.DbSql;
+                    existing.MaxRows = input.MaxRows;
+                    existing.Sheet = input.Sheet;
+                    existing.HeaderRow = input.HeaderRow;
+                    existing.HeaderRowCount = input.HeaderRowCount;
+                    existing.Range = input.Range;
+                    existing.DataStartRow = input.DataStartRow;
+                    existing.ForwardFillMerged = input.ForwardFillMerged;
+                    existing.SkipHiddenRows = input.SkipHiddenRows;
+                    existing.StopAtTotalRow = input.StopAtTotalRow;
+                    existing.TypeOverrides = input.TypeOverrides;
+                    existing.Description = input.Description;
+                    existing.SelectedColumns = input.SelectedColumns ?? new List<string>();
+                    existing.Filters = input.Filters ?? new List<FilterDefinition>();
+                    existing.RowFilterSql = string.IsNullOrWhiteSpace(input.RowFilterSql) ? null : input.RowFilterSql.Trim();
+                    existing.CustomSql = string.IsNullOrWhiteSpace(input.CustomSql) ? null : input.CustomSql.Trim();
+                    existing.UpdatedAt = input.UpdatedAt;
+                }
+            });
+            return Results.Ok(input);
+        });
+
+        api.MapDelete("/datasources/{id}", async (string id, ReportStore store) =>
+        {
+            var count = 0;
+            await store.MutateAsync(() =>
+            {
+                count = store.DataSources.RemoveAll(d => d.Id == id);
+            });
+            return count == 0 ? Results.NotFound() : Results.Ok(new { removed = count });
+        });
+
+        api.MapPost("/datasources/inspect", (InspectRequest request, AppPaths paths, XlsxService xlsx) =>
+        {
+            var path = paths.Resolve(request.FilePath);
+            if (!File.Exists(path)) return Results.BadRequest(new { error = $"文件不存在：{request.FilePath}" });
+            try { return Results.Ok(xlsx.Inspect(path)); }
+            catch (Exception ex) { return Results.BadRequest(new { error = ex.Message }); }
+        });
+
+        api.MapPost("/datasources/db/inspect", (InspectRequest request, DatabaseSourceReader database) =>
+        {
+            if (request.Definition is null || !request.Definition.IsDatabase)
+                return Results.BadRequest(new { error = "需要提供数据库数据源定义" });
+            try { return Results.Ok(database.Inspect(request.Definition)); }
+            catch (Exception ex) { return Results.BadRequest(new { error = ex.Message }); }
+        });
+
+        api.MapPost("/datasources/db/test", (InspectRequest request, DatabaseSourceReader database) =>
+        {
+            if (request.Definition is null || !request.Definition.IsDatabase)
+                return Results.BadRequest(new { error = "需要提供数据库数据源定义" });
+            try
+            {
+                database.Test(request.Definition);
+                return Results.Ok(new { ok = true });
+            }
+            catch (Exception ex) { return Results.BadRequest(new { error = ex.Message }); }
+        });
+
+        api.MapPost("/datasources/preview", (PreviewRequest request, XlsxService xlsx) =>
+        {
+            try { return Results.Ok(xlsx.Preview(request.Definition, Math.Clamp(request.Limit, 1, 200))); }
+            catch (Exception ex) { return Results.BadRequest(new { error = ex.Message }); }
+        });
+
+        api.MapPost("/datasources/{id}/preview", (string id, int? limit, ReportStore store, XlsxService xlsx) =>
+        {
+            var source = store.DataSources.FirstOrDefault(d => d.Id == id);
+            if (source is null) return Results.NotFound(new { error = "数据源不存在" });
+            try { return Results.Ok(xlsx.Preview(source, Math.Clamp(limit ?? 30, 1, 200))); }
+            catch (Exception ex) { return Results.BadRequest(new { error = ex.Message }); }
+        });
+
+        api.MapPost("/uploads", async (HttpRequest request, AppPaths paths) =>
+        {
+            if (!request.HasFormContentType) return Results.BadRequest(new { error = "需要上传文件" });
+            var form = await request.ReadFormAsync();
+            var file = form.Files.GetFile("file");
+            if (file is null || file.Length == 0) return Results.BadRequest(new { error = "文件为空" });
+            var ext = Path.GetExtension(file.FileName).ToLowerInvariant();
+            var isExcel = ext is ".xlsx" or ".xlsm";
+            var isSqlite = ext is ".db" or ".sqlite" or ".sqlite3";
+            if (!isExcel && !isSqlite)
+                return Results.BadRequest(new { error = "仅支持 .xlsx / .xlsm 或 .db / .sqlite 数据文件" });
+
+            var safe = SafeFileName(Path.GetFileNameWithoutExtension(file.FileName));
+            var name = $"{DateTime.Now:yyyyMMddHHmmss}_{safe}{ext}";
+            var dest = Path.Combine(paths.UploadsDir, name);
+            await using (var stream = File.Create(dest)) await file.CopyToAsync(stream);
+            if (isExcel && !IsZipPackage(dest))
+            {
+                try { File.Delete(dest); } catch { }
+                return Results.BadRequest(new { error = "文件内容不是有效的 xlsx / xlsm" });
+            }
+            if (isSqlite && !IsSqliteDatabase(dest))
+            {
+                try { File.Delete(dest); } catch { }
+                return Results.BadRequest(new { error = "文件内容不是有效的 SQLite 数据库" });
+            }
+            return Results.Ok(new { path = paths.ToRelative(dest), fileName = file.FileName, size = file.Length });
+        });
+
+        // ------------------------------------------------------------ metrics
+
+        api.MapGet("/metrics", (ReportStore store) => Results.Ok(store.Metrics));
+
+        api.MapGet("/metrics/values", (ReportStore store, MetricEngine engine) =>
+        {
+            using var db = new DuckDbSession();
+            var items = new List<MetricValueResponse>();
+            foreach (var metric in store.Metrics)
+            {
+                try
+                {
+                    var result = engine.Evaluate(metric.Id, db, null);
+                    items.Add(new MetricValueResponse
+                    {
+                        Id = metric.Id,
+                        Display = result.Display,
+                        Unit = metric.Unit,
+                        Value = result.Value,
+                        IsSeries = result.IsSeries,
+                        SeriesCount = result.Series?.Categories.Count ?? 0
+                    });
+                }
+                catch (Exception ex)
+                {
+                    items.Add(new MetricValueResponse
+                    {
+                        Id = metric.Id,
+                        Error = ex.Message
+                    });
+                }
+            }
+            return Results.Ok(new { items, evaluatedAt = DateTime.Now });
+        });
+
+        api.MapPost("/metrics", async (MetricDefinition input, ReportStore store) =>
+        {
+            if (!IdPattern.IsMatch(input.Id ?? ""))
+                return Results.BadRequest(new { error = "度量值 ID 只能包含字母、数字、下划线和短横线" });
+            if (string.IsNullOrWhiteSpace(input.Name))
+                return Results.BadRequest(new { error = "请填写度量值名称" });
+
+            if (input.IsSql)
+            {
+                try { input.Sql = SqlGuard.Validate(input.Sql, $"度量值「{input.Name}」"); }
+                catch (Exception ex) { return Results.BadRequest(new { error = ex.Message }); }
+                input.SourceIds = NormalizeIds(input.SourceIds);
+                if (input.SourceIds.Count == 0 && !string.IsNullOrWhiteSpace(input.SourceId)) input.SourceIds.Add(input.SourceId.Trim());
+                if (input.SourceIds.Count == 0)
+                    return Results.BadRequest(new { error = "SQL 度量值需要选择至少一个数据源" });
+                input.SourceIds = input.SourceIds.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+                input.Expression = null;
+                input.Filters = new List<FilterDefinition>();
+            }
+            else if (input.IsDerived)
+            {
+                if (string.IsNullOrWhiteSpace(input.Expression))
+                    return Results.BadRequest(new { error = "派生度量值需要表达式" });
+            }
+            else
+            {
+                if (string.IsNullOrWhiteSpace(input.SourceId))
+                    return Results.BadRequest(new { error = "请选择数据源" });
+                if (string.IsNullOrWhiteSpace(input.Agg))
+                    return Results.BadRequest(new { error = "请选择聚合方式" });
+            }
+
+            input.UpdatedAt = DateTime.Now;
+            input.Project = ProjectDefaults.Normalize(input.Project);
+            await store.MutateAsync(() =>
+            {
+                var index = store.Metrics.FindIndex(m => m.Id == input.Id);
+                if (index < 0) store.Metrics.Add(input);
+                else store.Metrics[index] = input;
+            });
+            return Results.Ok(input);
+        });
+
+        api.MapDelete("/metrics/{id}", async (string id, ReportStore store) =>
+        {
+            var count = 0;
+            await store.MutateAsync(() => count = store.Metrics.RemoveAll(m => m.Id == id));
+            return count == 0 ? Results.NotFound() : Results.Ok(new { removed = count });
+        });
+
+        api.MapPost("/metrics/test", (MetricTestRequest request, ReportStore store, MetricEngine engine) =>
+        {
+            try
+            {
+                using var db = new DuckDbSession();
+                var result = engine.EvaluateDefinition(request.Metric, db, request.Params);
+                return Results.Ok(result);
+            }
+            catch (Exception ex)
+            {
+                return Results.BadRequest(new { error = ex.Message });
+            }
+        });
+
+        // ------------------------------------------------------------ tables
+
+        api.MapGet("/tables", (ReportStore store) => Results.Ok(store.Tables));
+
+        api.MapPost("/tables", async (TableDefinition input, ReportStore store) =>
+        {
+            var error = ValidateTable(input, store);
+            if (error is not null) return Results.BadRequest(new { error });
+
+            input.Id = input.Id.Trim();
+            input.Name = input.Name.Trim();
+            input.Project = ProjectDefaults.Normalize(input.Project);
+            input.Sql = string.IsNullOrWhiteSpace(input.Sql) ? null : input.Sql.Trim();
+            input.SourceIds = NormalizeIds(input.SourceIds);
+            input.GroupBy = input.IsSql || string.IsNullOrWhiteSpace(input.GroupBy) ? null : input.GroupBy.Trim();
+            input.OrderBy = string.IsNullOrWhiteSpace(input.OrderBy) ? null : input.OrderBy.Trim();
+            input.NumberFormat = string.IsNullOrWhiteSpace(input.NumberFormat) ? null : input.NumberFormat.Trim();
+            if (input.Limit is <= 0) input.Limit = null;
+            if (input.IsSql)
+            {
+                input.Columns = (input.Columns ?? new List<TableColumn>())
+                    .Where(c => !string.IsNullOrWhiteSpace(c.Name))
+                    .Select(c => new TableColumn { Name = c.Name.Trim(), Format = string.IsNullOrWhiteSpace(c.Format) ? null : c.Format.Trim() })
+                    .ToList();
+                input.Filters = new List<FilterDefinition>();
+                input.Joins = new List<TableJoin>();
+            }
+            else
+            {
+                foreach (var column in input.Columns ?? new List<TableColumn>())
+                    column.Format = string.IsNullOrWhiteSpace(column.Format) ? null : column.Format.Trim();
+
+                foreach (var join in input.Joins ?? new List<TableJoin>())
+                {
+                    join.SourceId = join.SourceId.Trim();
+                    join.Alias = string.IsNullOrWhiteSpace(join.Alias) ? null : join.Alias.Trim();
+                    join.Type = string.IsNullOrWhiteSpace(join.Type) ? "inner" : join.Type.Trim().ToLowerInvariant();
+                    join.On = (join.On ?? new List<JoinField>())
+                        .Where(pair => !string.IsNullOrWhiteSpace(pair.Left) && !string.IsNullOrWhiteSpace(pair.Right))
+                        .Select(pair => new JoinField { Left = pair.Left.Trim(), Right = pair.Right.Trim() })
+                        .ToList();
+                }
+            }
+            input.UpdatedAt = DateTime.Now;
+
+            await store.MutateAsync(() =>
+            {
+                var index = store.Tables.FindIndex(t => t.Id == input.Id);
+                if (index < 0) store.Tables.Add(input);
+                else store.Tables[index] = input;
+            });
+            return Results.Ok(input);
+        });
+
+        api.MapDelete("/tables/{id}", async (string id, ReportStore store) =>
+        {
+            var count = 0;
+            await store.MutateAsync(() => count = store.Tables.RemoveAll(t => t.Id == id));
+            return count == 0 ? Results.NotFound() : Results.Ok(new { removed = count });
+        });
+
+        api.MapPost("/tables/test", (TableTestRequest request, TableEngine engine) =>
+        {
+            try
+            {
+                using var db = new DuckDbSession();
+                var data = engine.Build(request.Table, db, request.Params);
+                return Results.Ok(new
+                {
+                    columns = data.Columns,
+                    rows = data.Rows.Take(50).Select(r => r.Select(XlsxService.ToJsonValue).ToArray()).ToList(),
+                    displayRows = data.Rows.Take(50)
+                        .Select(r => r.Select((cell, i) => TableFormatting.FormatCell(data, i, cell)).ToArray())
+                        .ToList(),
+                    totalRows = data.Rows.Count,
+                    warnings = data.Warnings
+                });
+            }
+            catch (Exception ex)
+            {
+                return Results.BadRequest(new { error = ex.Message });
+            }
+        });
+
+        // ------------------------------------------------------------ templates
+
+        api.MapGet("/templates", (ReportStore store) => Results.Ok(store.Templates));
+
+        api.MapPost("/templates/upload", async (HttpRequest request, ReportStore store, AppPaths paths) =>
+        {
+            if (!request.HasFormContentType) return Results.BadRequest(new { error = "需要上传文件" });
+            var form = await request.ReadFormAsync();
+            var file = form.Files.GetFile("file");
+            if (file is null || file.Length == 0) return Results.BadRequest(new { error = "文件为空" });
+            var ext = Path.GetExtension(file.FileName).ToLowerInvariant();
+            if (ext is not (".docx" or ".html" or ".htm" or ".pptx"))
+                return Results.BadRequest(new { error = "仅支持 .docx / .html / .pptx 模板" });
+
+            var id = "tpl_" + Guid.NewGuid().ToString("N")[..8];
+            var saveExt = ext == ".htm" ? ".html" : ext;
+            var fileName = id + saveExt;
+            var dest = Path.Combine(paths.TemplatesDir, fileName);
+            await using (var stream = File.Create(dest)) await file.CopyToAsync(stream);
+            if (saveExt is ".docx" or ".pptx")
+            {
+                if (!IsZipPackage(dest))
+                {
+                    try { File.Delete(dest); } catch { }
+                    return Results.BadRequest(new { error = saveExt == ".pptx" ? "文件内容不是有效的 pptx" : "文件内容不是有效的 docx" });
+                }
+            }
+            // .html: basic check optional; skip zip check
+
+            var name = SafeFileName(Path.GetFileNameWithoutExtension(file.FileName));
+            var requestedName = (form["name"].ToString() ?? "").Trim();
+            if (requestedName.Length > 0) name = SafeFileName(requestedName);
+            var templateType = saveExt.TrimStart('.');
+            var template = new TemplateDefinition
+            {
+                Id = id,
+                Name = string.IsNullOrWhiteSpace(name) ? "未命名模板" : name,
+                Project = ProjectDefaults.Normalize(form["project"].ToString()),
+                FileName = fileName,
+                Size = file.Length,
+                Type = templateType,
+                Description = "上传模板"
+            };
+            await store.MutateAsync(() => store.Templates.Add(template));
+            return Results.Ok(template);
+        });
+
+        api.MapPost("/templates/{id}", async (string id, TemplateUpdateRequest input, ReportStore store) =>
+        {
+            var template = store.Templates.FirstOrDefault(t => t.Id == id);
+            if (template is null) return Results.NotFound(new { error = "模板不存在" });
+            if (input.Name is not null && string.IsNullOrWhiteSpace(input.Name))
+                return Results.BadRequest(new { error = "请填写模板名称" });
+
+            await store.MutateAsync(() =>
+            {
+                if (input.Name is not null) template.Name = SafeFileName(input.Name.Trim());
+                if (input.Project is not null) template.Project = ProjectDefaults.Normalize(input.Project);
+            });
+            return Results.Ok(template);
+        });
+
+        api.MapDelete("/templates/{id}", async (string id, ReportStore store, AppPaths paths) =>
+        {
+            var template = store.Templates.FirstOrDefault(t => t.Id == id);
+            if (template is null) return Results.NotFound();
+            await store.MutateAsync(() => store.Templates.Remove(template));
+            try { File.Delete(paths.TemplatePath(template)); } catch { }
+            return Results.Ok(new { removed = 1 });
+        });
+
+        api.MapPost("/templates/{id}/scan", (string id, ReportStore store, AppPaths paths, TemplateScanner scanner) =>
+        {
+            var template = store.Templates.FirstOrDefault(t => t.Id == id);
+            if (template is null) return Results.NotFound(new { error = "模板不存在" });
+            var ext = Path.GetExtension(template.FileName).ToLowerInvariant();
+            if (ext == ".docx")
+            {
+                try { return Results.Ok(scanner.Scan(paths.TemplatePath(template))); }
+                catch (Exception ex) { return Results.BadRequest(new { error = $"模板解析失败：{ex.Message}" }); }
+            }
+            if (ext == ".html" || ext == ".htm")
+            {
+                try
+                {
+                    var text = File.ReadAllText(paths.TemplatePath(template));
+                    var matches = Regex.Matches(text, @"\{\{([^}]+)\}\}");
+                    var tags = new List<string>();
+                    foreach (Match m in matches)
+                        tags.Add(m.Groups[1].Value.Trim());
+                    return Results.Ok(new { tags = tags.Distinct().ToList(), note = "HTML 模板占位符扫描（简单模式）" });
+                }
+                catch (Exception ex) { return Results.BadRequest(new { error = $"模板解析失败：{ex.Message}" }); }
+            }
+            if (ext == ".pptx")
+            {
+                try
+                {
+                    var tags = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    using (var doc = PresentationDocument.Open(paths.TemplatePath(template), false))
+                    {
+                        if (doc.PresentationPart?.SlideParts != null)
+                        {
+                            foreach (var slidePart in doc.PresentationPart.SlideParts)
+                            {
+                                foreach (var t in slidePart.Slide.Descendants<DocumentFormat.OpenXml.Drawing.Text>())
+                                {
+                                    var matches = Regex.Matches(t.Text ?? "", @"\{\{([^}]+)\}\}");
+                                    foreach (Match m in matches)
+                                        tags.Add(m.Groups[1].Value.Trim());
+                                }
+                            }
+                        }
+                    }
+                    return Results.Ok(new { tags = tags.ToList(), note = "PPTX 模板占位符扫描（简单模式）" });
+                }
+                catch (Exception ex) { return Results.BadRequest(new { error = $"模板解析失败：{ex.Message}" }); }
+            }
+            return Results.BadRequest(new { error = "不支持扫描该模板类型" });
+        });
+
+        api.MapGet("/templates/{id}/download", (string id, ReportStore store, AppPaths paths) =>
+        {
+            var template = store.Templates.FirstOrDefault(t => t.Id == id);
+            if (template is null) return Results.NotFound();
+            var path = paths.TemplatePath(template);
+            if (!File.Exists(path)) return Results.NotFound();
+            var ext = Path.GetExtension(template.FileName).ToLowerInvariant();
+            var (contentType, dlExt) = ext switch
+            {
+                ".pptx" => ("application/vnd.openxmlformats-officedocument.presentationml.presentation", ".pptx"),
+                ".html" => ("text/html; charset=utf-8", ".html"),
+                _ => ("application/vnd.openxmlformats-officedocument.wordprocessingml.document", ".docx")
+            };
+            return Results.File(path, contentType, template.Name + dlExt);
+        });
+
+        // ------------------------------------------------------------ reports
+
+        api.MapGet("/reports", (TenantContext context, FileLinkService links, IConfiguration config) =>
+        {
+            var paths = context.Paths;
+            if (!Directory.Exists(paths.ReportsDir)) return Results.Ok(Array.Empty<object>());
+            var minutes = Math.Clamp(config.GetValue("Files:UrlTtlMinutes", 60), 1, 24 * 60);
+            var files = Directory.EnumerateFiles(paths.ReportsDir)
+                .Where(f => f.EndsWith(".docx", StringComparison.OrdinalIgnoreCase) || f.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase) || f.EndsWith(".html", StringComparison.OrdinalIgnoreCase) || f.EndsWith(".htm", StringComparison.OrdinalIgnoreCase) || f.EndsWith(".pptx", StringComparison.OrdinalIgnoreCase))
+                .Select(f => new FileInfo(f))
+                .OrderByDescending(f => f.LastWriteTime)
+                .Take(50)
+                .Select(f => new
+                {
+                    name = f.Name,
+                    size = f.Length,
+                    time = f.LastWriteTime,
+                    url = "/api/files/" + links.Create(context.Tenant!.Id, "reports", f.Name, TimeSpan.FromMinutes(minutes))
+                });
+            return Results.Ok(files);
+        });
+    }
+
+    private static List<string> NormalizeIds(IEnumerable<string>? ids) =>
+        (ids ?? Enumerable.Empty<string>())
+            .Select(id => (id ?? "").Trim())
+            .Where(id => id.Length > 0)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+    /// <summary>Trims extra Excel files, de-duplicates them and drops the primary file.</summary>
+    private static List<string> NormalizeFileList(IEnumerable<string>? files, string? primary)
+    {
+        var list = (files ?? Enumerable.Empty<string>())
+            .Select(file => (file ?? "").Trim())
+            .Where(file => file.Length > 0)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        var primaryPath = (primary ?? "").Trim();
+        if (primaryPath.Length > 0)
+            list.RemoveAll(file => string.Equals(file, primaryPath, StringComparison.OrdinalIgnoreCase));
+        return list;
+    }
+
+    private static string? ValidateTable(TableDefinition input, ReportStore store)
+    {
+        if (!IdPattern.IsMatch(input.Id?.Trim() ?? ""))
+            return "表格 ID 只能包含字母、数字、下划线和短横线";
+        if (string.IsNullOrWhiteSpace(input.Name)) return "请填写表格名称";
+
+        bool SourceExists(string id) => store.DataSources.Any(d => string.Equals(d.Id, id, StringComparison.OrdinalIgnoreCase));
+
+        if (input.IsSql)
+        {
+            try { SqlGuard.Validate(input.Sql, $"表格「{input.Name}」"); }
+            catch (Exception ex) { return ex.Message; }
+
+            var ids = NormalizeIds(input.SourceIds);
+            if (ids.Count == 0 && !string.IsNullOrWhiteSpace(input.SourceId)) ids.Add(input.SourceId.Trim());
+            if (ids.Count == 0) return "SQL 表格需要选择至少一个数据源（用于加载数据）";
+            foreach (var id in ids)
+                if (!SourceExists(id)) return $"数据源不存在：{id}";
+            return null;
+        }
+
+        if (string.IsNullOrWhiteSpace(input.SourceId)) return "请选择数据源";
+        if (!SourceExists(input.SourceId)) return $"数据源不存在：{input.SourceId}";
+        if (input.Columns is null || input.Columns.Count == 0) return "请至少配置一列";
+
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var column in input.Columns)
+        {
+            var name = column.Name?.Trim() ?? "";
+            if (name.Length == 0) return "每一列都需要填写列名";
+            if (!names.Add(name)) return $"列名重复：{name}";
+
+            if (column.IsExpression)
+            {
+                if (string.IsNullOrWhiteSpace(column.Expression)) return $"列「{name}」缺少表达式";
+                continue;
+            }
+            if (column.IsAgg)
+            {
+                if (!input.IsGrouped) return $"列「{name}」使用了聚合方式，但表格没有配置分组字段";
+                var isCount = string.Equals(column.Agg, "count", StringComparison.OrdinalIgnoreCase);
+                if (!isCount && string.IsNullOrWhiteSpace(column.Field)) return $"聚合列「{name}」需要指定字段";
+                continue;
+            }
+            if (input.IsGrouped) return $"列「{name}」是明细列，分组汇总表请使用聚合列或表达式列";
+            if (string.IsNullOrWhiteSpace(column.Field)) return $"列「{name}」需要指定字段";
+        }
+
+        if (input.IsGrouped && names.Contains(input.GroupBy!.Trim()))
+            return $"分组字段「{input.GroupBy.Trim()}」与列名重复，请修改列名";
+
+        foreach (var join in input.Joins ?? new List<TableJoin>())
+        {
+            if (string.IsNullOrWhiteSpace(join.SourceId)) return "关联数据源不能为空";
+            if (!SourceExists(join.SourceId)) return $"数据源不存在：{join.SourceId}";
+            var hasKey = (join.On ?? new List<JoinField>())
+                .Any(pair => !string.IsNullOrWhiteSpace(pair.Left) && !string.IsNullOrWhiteSpace(pair.Right));
+            if (!hasKey) return $"关联「{join.Alias ?? join.SourceId}」需要至少一个关联条件";
+        }
+        return null;
+    }
+
+    private static string? ValidateDataSource(DataSourceDefinition input, AppPaths paths)
+    {
+        if (!IdPattern.IsMatch(input.Id ?? "")) return "数据源ID只能包含字母、数字、下划线和短横线";
+        if (string.IsNullOrWhiteSpace(input.Name)) return "请填写数据源名称";
+
+        var type = NormalizeSourceType(input.Type);
+        input.Type = type;
+
+        if (type == "sqlite")
+        {
+            if (string.IsNullOrWhiteSpace(input.ConnectionString))
+            {
+                if (string.IsNullOrWhiteSpace(input.FilePath)) return "请选择 SQLite 数据库文件";
+                string dbPath;
+                try { dbPath = paths.Resolve(input.FilePath); }
+                catch (Exception ex) { return ex.Message; }
+                if (!File.Exists(dbPath)) return $"文件不存在：{input.FilePath}";
+                var ext = Path.GetExtension(dbPath);
+                if (!ext.Equals(".db", StringComparison.OrdinalIgnoreCase) &&
+                    !ext.Equals(".sqlite", StringComparison.OrdinalIgnoreCase) &&
+                    !ext.Equals(".sqlite3", StringComparison.OrdinalIgnoreCase))
+                    return "SQLite 数据库仅支持 .db / .sqlite / .sqlite3 文件";
+            }
+        }
+        else if (type == "mysql")
+        {
+            if (string.IsNullOrWhiteSpace(input.ConnectionString)) return "请填写 MySQL 连接字符串";
+        }
+        else
+        {
+            var files = input.ExcelFiles;
+            if (files.Count == 0) return "请选择 xlsx 文件";
+            if (files.Count > 50) return "合并文件最多 50 个";
+            foreach (var file in files)
+            {
+                string filePath;
+                try { filePath = paths.Resolve(file); }
+                catch (Exception ex) { return ex.Message; }
+                if (!File.Exists(filePath)) return $"文件不存在：{file}";
+                if (!string.Equals(Path.GetExtension(filePath), ".xlsx", StringComparison.OrdinalIgnoreCase) &&
+                    !string.Equals(Path.GetExtension(filePath), ".xlsm", StringComparison.OrdinalIgnoreCase))
+                    return $"仅支持 .xlsx / .xlsm 文件：{file}";
+            }
+            if (string.IsNullOrWhiteSpace(input.Sheet)) return "请选择工作表";
+            return null;
+        }
+
+        if (string.IsNullOrWhiteSpace(input.Table) && string.IsNullOrWhiteSpace(input.DbSql))
+            return "请选择数据库表，或填写查询 SQL";
+        if (!string.IsNullOrWhiteSpace(input.DbSql))
+        {
+            try { SqlGuard.Validate(input.DbSql, "数据源查询 SQL"); }
+            catch (Exception ex) { return ex.Message; }
+        }
+        return null;
+    }
+
+    private static string NormalizeSourceType(string? type) =>
+        (type ?? "").Trim().ToLowerInvariant() switch
+        {
+            "sqlite" or "sqlite3" => "sqlite",
+            "mysql" or "mariadb" => "mysql",
+            _ => "excel"
+        };
+
+    /// <summary>xlsx / xlsm / docx are all ZIP packages; reject anything else early.</summary>
+    private static bool IsZipPackage(string path)
+    {
+        try
+        {
+            using var stream = File.OpenRead(path);
+            Span<byte> header = stackalloc byte[4];
+            if (stream.Read(header) < 4) return false;
+            return header[0] == 0x50 && header[1] == 0x4B && header[2] == 0x03 && header[3] == 0x04;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static bool IsSqliteDatabase(string path)
+    {
+        try
+        {
+            using var stream = File.OpenRead(path);
+            Span<byte> header = stackalloc byte[16];
+            if (stream.Read(header) < 16) return false;
+            return header.SequenceEqual("SQLite format 3\0"u8);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    public static string SafeFileName(string? name)
+    {
+        if (string.IsNullOrWhiteSpace(name)) return "report";
+        var invalid = Path.GetInvalidFileNameChars();
+        var clean = new string(name.Select(c => invalid.Contains(c) ? '_' : c).ToArray()).Trim();
+        return string.IsNullOrWhiteSpace(clean) ? "report" : clean;
+    }
+}

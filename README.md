@@ -1,0 +1,871 @@
+# 报告工坊 · ReportStudio
+
+一个通用的报表生成平台：读取 Excel（xlsx）或数据库（MySQL / SQLite）数据，按可配置的度量值计算指标，替换 Word 模板中的标签、表格和**原生图表**数据，并提供浏览器管理台完成配置、预览和下载。
+
+- 数据源：`.xlsx / .xlsm`，支持多工作表、多级表头、读取区域、隐藏行、合并单元格、合计行截断、列类型覆盖，也支持**多个同构 Excel 合并**为一个数据源；以及 **MySQL / MariaDB、SQLite** 的表或只读查询。
+- 加工：数据源可做列选择、行过滤、SQL 片段与自定义 SQL（DuckDB）。
+- 度量值：求和、计数、去重计数、平均、最值、串接、首末条，支持过滤条件、分组序列、派生表达式和直接写 SQL。
+- 表格：明细筛选、分组汇总、多表关联、直接写 SQL，可被模板复用。
+- 看板：自由画布上拖放数字 / 图表 / 表格 / 文本 / 图片卡片，支持多画布跳转，导出离线 HTML / PDF。
+- 模板：`.docx`（标签、表格循环、原生图表）、`.html`、`.pptx`（占位符与图表）。
+- 输出：可编辑 `.docx`、`.pdf`（本机有 Microsoft Word 或 LibreOffice 时）、`.html`、`.pptx`。
+- 界面：Vue 3 + Vuetify 管理台，支持浅色/深色/跟随系统与主题色换肤，由 ASP.NET Core 托管构建产物。
+- 服务化：多租户 SaaS（自助建租户、已注册邮箱邀请成员、租户切换、Owner/Member）、平台用户登录（Cookie）或 API Key、异步渲染任务、签名下载、限流与保留清理。
+
+## 快速开始
+
+环境要求：
+
+- Windows 10/11、Linux 或 macOS（PDF 需要 Microsoft Word 或 LibreOffice；生成示例模板仅支持 Windows + Word）
+- .NET 9 SDK 或更高版本（本项目目标框架为 `net9.0`，并通过 `RollForward=LatestMajor` 允许在更高版本运行时上运行）
+- 修改前端时需要 Node.js 20+（仓库已提交构建好的 `wwwroot`，只跑服务可以跳过）
+
+启动后端：
+
+```powershell
+cd D:\work\Seafile\work\ReportStudio
+dotnet build
+dotnet run --project src\ReportStudio.Web
+```
+
+浏览器打开 <http://localhost:5188>：
+
+1. 首次使用点击「立即注册」创建账号，**第一个注册的账号自动成为平台管理员**。
+2. 注册后即可进入管理台；后续用邮箱 + 密码登录，登录态保存在 HttpOnly Cookie 中。
+3. 程序化调用仍然使用 API Key（`Authorization: Bearer <key>`），Key 在 `data/system/bootstrap.api-key`。
+
+```powershell
+Get-Content data\system\bootstrap.api-key
+```
+
+默认端口在 `src/ReportStudio.Web/appsettings.json` 的 `Urls` 中配置，也可以启动时覆盖：
+
+```powershell
+dotnet run --project src\ReportStudio.Web --urls http://localhost:8080
+```
+
+首次启动后，`data/` 下会生成运行数据：
+
+```
+data/
+  system/
+    tenants.json        租户、成员与密钥哈希
+    platform-users.json 平台账号（邮箱 / 密码哈希 / 角色 / 当前租户）
+    bootstrap.api-key   默认租户的 API Key（仅首次生成）
+    signing.key         下载链接签名密钥
+  tenants/default/
+    data/
+      datasources.json  数据源定义
+      metrics.json      度量值定义
+      tables.json       表格定义
+      templates.json    模板登记
+      dashboards.json   看板定义（画布与卡片）
+      jobs.json         渲染任务历史
+      snapshots/        报表快照（按模板与报告期）
+      images/           看板图片
+      templates/        上传的模板（docx / html / pptx）
+      uploads/          上传的 xlsx / sqlite
+      reports/          生成的报告
+      tmp/              渲染临时文件
+    samples/            示例数据（相对路径以租户根目录解析）
+```
+
+> 旧版本（单租户、文件直接放在 `data/` 下）首次启动时会自动迁移到 `tenants/default/`，原文件保留不动。
+
+## 使用流程
+
+1. **数据源**：填写或上传 xlsx，选择工作表和表头行，先“预览数据”确认列名与类型，再保存。需要把多个同构文件合成一张表时，在「合并文件」里追加文件。也可以创建 MySQL / SQLite 数据源，选择表或填写查询 SQL。
+2. **度量值**：选择数据源和聚合方式，按需添加过滤条件；需要比率等指标时使用“派生度量”，例如 `[m_pass] / [m_total]`。
+3. **表格**（可选）：从数据源筛出子集，或按字段分组汇总，得到可重复使用的表格；模板里用 `{{#t:表格ID}}` 引用。
+4. **模板**：在 Word / HTML 编辑器 / PowerPoint 中准备模板，插入标签或占位符后上传；点击“扫描”检查标签、字段与图表是否都能绑定。模板同样归属于项目，上传时可选择项目，之后可在“编辑”中修改。
+5. **生成报告**：选择模板、勾选输出格式（DOCX / PDF / PPTX / HTML）、填写参数，提交渲染任务；任务在后台完成，预览与下载都通过带签名的临时链接。需要与上期对比时，在「报告期与对比」里选择报告期类型与日期。
+
+数据源、度量值、表格和模板都按“项目”归集：各页顶部有项目筛选条，生成报告页也按项目过滤模板。项目名称是自由文本（直接输入即可），不存在独立的项目表。
+
+## 认证与账号
+
+系统有两套并行的访问方式，`/api` 下的接口按以下顺序识别身份：
+
+1. **平台用户 Cookie**（管理台使用）：`POST /api/auth/login` 成功后写入 HttpOnly Cookie `rs_auth`，其中带有用户 ID、邮箱、角色和默认租户。
+2. **API Key**（程序化调用）：`Authorization: Bearer rsk_...` 或 `X-Api-Key`。
+
+- **注册**：`POST /api/auth/register`，邮箱 + 密码（至少 6 位）。**第一个注册的账号自动成为 `PlatformAdmin`**，加入默认示例租户；之后每个注册账号会自动创建一个独立租户并成为所有者（`Tenancy:SelfSignupCreatesTenant=true`），新租户默认不带样例（`Tenancy:SeedNewTenants=false`）。密码使用 PBKDF2-SHA256（100,000 次迭代）加盐存储。
+- **登录 / 登出 / 当前用户 / 切换租户**：`/api/auth/login`、`/api/auth/logout`、`/api/auth/me`、`/api/auth/switch-tenant`。`/me` 会返回当前租户和用户可访问的租户列表；Cookie 里的租户失效时会自动回落到一个有效租户。
+- **租户成员**：`GET /api/tenant`（租户信息与成员）、`POST /api/tenant/rename`、`POST /api/tenant/members`（按已注册邮箱邀请）、`POST /api/tenant/members/{userId}/role`、`DELETE /api/tenant/members/{userId}`。只有租户所有者（或平台管理员）可以写。
+- **用户管理**（仅平台管理员）：`/api/admin/users` 列出账号，支持禁用/启用与重置密码（不填新密码时生成临时密码并一次性返回）。
+- **租户管理**：`/api/admin/tenants*`，可用 `X-Admin-Token`（`Auth:AdminToken`）或平台管理员 Cookie 调用；创建时可用 `ownerEmail` 指定一个已注册账号作为所有者。
+- **API Key**：每个租户一把，`rsk_` 开头，只保存加盐哈希；首次启动生成的明文写在 `data/system/bootstrap.api-key`。
+
+```jsonc
+"Tenancy": {
+  "SelfSignupCreatesTenant": true,  // 自助注册自动创建独立租户
+  "SeedNewTenants": false           // 新租户是否复制设备巡检样例
+}
+```
+
+- 一个用户可属于多个租户（`tenants.json` 里每个租户的 `members`），`DefaultTenantId` 只是当前租户；
+- 租户内角色只有 `Owner`（管理成员/改名）和 `Member`（读写数据）；
+- 同一租户的数据共享，不同租户的数据目录、任务、快照、看板完全隔离。
+
+> 生产部署请在反向代理层启用 HTTPS，并把 `Auth:AdminToken` 设置为足够长的随机串，避免管理接口暴露在公网。
+
+## 界面主题
+
+右上角的太阳/月亮按钮可快速切换浅色与深色模式，调色板按钮会打开主题设置面板：
+
+- 浅色 / 深色 / 跟随系统三种模式
+- 青碧、拂晓蓝、翡翠绿、薰衣草、琥珀橙等主题色
+- 主题偏好保存在浏览器 `localStorage`，不会影响其他用户
+- 登录页也可以直接切换主题
+
+## 数据库数据源
+
+在“数据源”页面新增数据源时，可以把类型切换为 **MySQL / MariaDB** 或 **SQLite**。
+
+### MySQL / MariaDB
+
+填写标准 ADO.NET 连接字符串，例如：
+
+```text
+Server=127.0.0.1;Port=3306;Database=mydb;User ID=report_reader;Password=***;SslMode=None;AllowPublicKeyRetrieval=True
+```
+
+MySQL 8 在未启用 SSL 时通常需要 `AllowPublicKeyRetrieval=True`；生产环境建议配置 SSL。
+
+然后点击“读取表”选择表/视图，或直接填写一条只读 `SELECT` 查询。查询 SQL 只允许单条 `SELECT` / `WITH` 语句。
+
+### SQLite
+
+上传 `.db / .sqlite / .sqlite3` 文件，或填写工作区内的数据库文件路径（相对项目根目录）。
+也可以展开“连接字符串（可选，高级）”使用 `Data Source=...` 形式的连接字符串。
+
+### 读取与安全
+
+- 数据库数据会读入内存中的 DuckDB，之后的列选择、行过滤、度量和表格计算与 Excel 数据源完全一致。
+- “读取行数上限”可限制单次读取行数，适合较大的表；不填则读取查询返回的全部行。
+- 连接字符串会保存在租户的 `datasources.json` 中，请在部署环境限制 `data/` 目录访问权限。
+- 建议为报表连接使用只读数据库账号。
+- 测试连接、读取表/字段使用 `/api/datasources/db/test` 与 `/api/datasources/db/inspect`。
+
+### 列选择与加工
+
+无论 Excel 还是数据库数据源，加载后都可以继续加工（编辑数据源的「列 / 过滤 / SQL」标签页）：
+
+| 能力 | 说明 |
+| --- | --- |
+| 列选择 | 只保留勾选的列，顺序即勾选顺序；不选表示保留全部 |
+| 行过滤 | 字段 + 运算符 + 值，在内存中执行，运算符与度量值过滤一致 |
+| SQL 片段 | DuckDB 的 WHERE 片段，例如 `amount > 100 AND status = 'OK'` |
+| 自定义 SQL | 加载并加工后整表再跑一条 `SELECT`，源表名固定为 `__raw` |
+
+处理顺序固定为：**读取 → 列选择 → 行过滤 → SQL 片段 → 自定义 SQL**。
+
+```sql
+-- 自定义 SQL 示例：按月汇总
+SELECT 月份, COUNT(*) AS 送检数, SUM(缺陷数) AS 缺陷数
+FROM __raw
+GROUP BY 月份
+ORDER BY 月份
+```
+
+自定义 SQL 同样只允许单条 `SELECT` / `WITH`。
+
+
+## 合并多个 Excel 文件
+
+同一个数据源可以配置**多个结构相同的 xlsx**，读取时按顺序纵向合并成一张表，适合按月、按站点、按批次拆分的明细文件。
+
+配置方式（数据源编辑 → Excel 文件）：
+
+1. 「文件路径」填主文件；「合并文件」里继续添加其它文件（可上传，也可直接填路径）。
+2. 「工作表」与「表头行」对**所有文件**生效，因此要求每个文件都有同名工作表。
+3. 可选「来源列名」（例如 `来源文件`），填写后合并结果会多一列记录每行的来源文件名。
+
+合并规则：
+
+- 按**列名**对齐，文件之间的列顺序可以不同；列取所有文件的并集，顺序按首次出现的顺序。
+- 某个文件缺少某列时，该列在这些行上为空，并给出「缺少列」警告。
+- 同一列在不同文件中的类型不一致（例如一处是数字、一处是文本）时，整列降级为文本，并给出警告。
+- 行顺序按文件配置顺序；每个文件内部的顺序与单独读取时一致。
+- 合并之后才会执行列选择、行过滤、SQL 片段与自定义 SQL，所以这些加工规则对合并结果统一生效。
+- 文件修改后会按修改时间自动重新读取；单个数据源最多 50 个文件。
+
+```jsonc
+// datasources.json 中的样子
+{
+  "filePath": "data/uploads/2026-01.xlsx",
+  "extraFiles": ["data/uploads/2026-02.xlsx", "data/uploads/2026-03.xlsx"],
+  "sourceFileNameColumn": "来源文件",
+  "sheet": "明细",
+  "headerRow": 1
+}
+```
+
+## 报表快照与同比 / 环比
+
+每次成功生成报告，系统会把这次用到的**度量值**和**表格**结果保存成一份快照（按报告期归档）。数据源下周换成新文件后，仍然可以在报告里引用上一期、去年同期的数字。
+
+### 报告期
+
+快照按"报告期"归档，报告期有两种来源：
+
+1. 生成页「报告期与对比」：选择类型（日 / 周 / 月 / 季 / 年 / 自定义区间）和起止日期，自动得到 `2026-W46`、`2026-11` 之类的标签；
+2. 模板参数 `period`：如果只填了参数、没选报告期，系统会尝试解析 `2026-W46`、`2026-11`、`2026-11-23`、`2026Q4`、`2026年11月`、`2026-11-18~2026-11-24` 等写法。
+
+对比对象的选择规则：
+
+| 对比 | 规则 |
+| --- | --- |
+| 环比 | 同一模板下、**结束日期不晚于本期开始**、开始日期最晚的一份快照 |
+| 同比 | 开始日期最接近"本期开始 − 1 年"、粒度一致、差值不超过一个周期长度的快照 |
+| 同一期重跑 | 起止日期完全相同视为同一期，不会拿自己做对比 |
+
+也可以在下拉框里手动指定「环比对比快照」「同比对比快照」。任务详情会回显实际对比的是哪一期，正文里也会以警告提示，避免误读。
+
+### 模板标签
+
+```
+本期：{{m:m_total}}
+上期：{{prev:m_total}}（变化 {{prevDiff:m_total|+0;-0}}，{{prevPct:m_total|+0.0%;-0.0%}}）
+去年同期：{{yoy:m_total}}（同比 {{yoyPct:m_total|+0.0%;-0.0%}}）
+```
+
+| 标签 | 含义 |
+| --- | --- |
+| `{{prev:ID}}` / `{{yoy:ID}}` | 上一期 / 去年同期的值 |
+| `{{prevDiff:ID}}` / `{{yoyDiff:ID}}` | 与上期 / 去年同期的差值 |
+| `{{prevPct:ID}}` / `{{yoyPct:ID}}` | 变化率（默认格式 `0.00%`；上期为 0 时留空） |
+
+- 都支持 `|格式` 覆盖，也支持 `{{prev:m:ID}}` 写法。
+- 图表系列名同样可用：`{{prev:m_monthly}}` 画上期曲线，`{{yoy:m_monthly}}` 画去年同期曲线；`{{prevDiff:...}}` 画差值（按分类名对齐）。
+- 找不到快照时不编造数字：输出为空并给出警告（例如"未找到去年同期快照"）。
+- 这些标签目前只在 **DOCX 模板**中生效；HTML / PPTX 模板仍按原有的 `{{metric.*}}` / `{{table.*}}` 渲染。
+
+### 表格对比
+
+表格定义里可以勾选「快照对比」：
+
+| 配置 | 说明 |
+| --- | --- |
+| 对比方式 | 上一期 / 去年同期 / 两者 |
+| 对齐键 | 默认是分组字段（明细表需要自己指定一个键列） |
+| 列后缀 | 默认 `_上期`、`_同比`，可修改 |
+| 追加仅上期存在的行 | 默认开启，用来展示"已撤销的站点"等 |
+
+生成时会按对齐键把上期表格对齐，追加原始值列：
+
+| 所属站点 | 送检数 | 送检数_上期 | 送检数_同比 |
+| --- | --- | --- | --- |
+| 城南变 | 32 | 30 | 28 |
+| 老站（仅上期有） | | 12 | 10 |
+
+变化量/变化率不需要新语法，用表达式列即可：`[送检数] - [送检数_上期]`、`[送检数] / [送检数_上期] - 1`，格式设为 `0.00%`。
+
+### 存储与配置
+
+- 位置：`data/tenants/{id}/data/snapshots/{模板ID}/`，gzip 压缩，`index.json` 记录期次索引。
+- 内容：期间（标签/起止/粒度）、参数、数据源文件路径、用到的指标（标量+序列）、用到的表格（列+行，默认最多 2 万行）。
+- 同一期重跑保留多个版本，读取时取最新一版。
+- 清理：每模板保留最近 60 期且在 24 个月内的快照。
+
+```jsonc
+"Snapshots": {
+  "Enabled": true,
+  "CaptureAllMetrics": false,   // true = 每次额外保存全部度量值
+  "MaxTableRows": 20000,
+  "KeepPerTemplate": 60,
+  "KeepMonths": 24
+}
+```
+
+> 快照是**生成那一刻**拍的：先出本期的报告，再替换数据源文件。顺序反了，本期数字就无法再算出来。
+> 启用功能之前的历史期没有快照，因此第一年的同比会为空；因为你们保留了旧的 xlsx，可以写一个一次性回填脚本，按历史期把数据源指向旧文件各跑一次来补齐。
+
+## 模板标签
+
+标签可以写在正文、表格单元格、页眉页脚中。Word 常把一段文字拆成多个 run，渲染器会跨 run 识别标签。
+
+### 行内指标
+
+```
+{{m:m_total}}
+{{m:m_rate}}
+{{m:m_rate|0.00%}}
+```
+
+- `m:` 后接度量值 ID（也兼容度量值名称）。
+- `|` 后是本次使用的格式，省略时使用度量值自身的格式。
+- 序列度量（配置了分组字段）不能用于行内标签，请在图表中使用。
+
+### 模板参数
+
+```
+{{p:reportNo}}
+{{p:period}}
+```
+
+生成报告时需要填写对应的参数；值中也可以继续使用 `{{p:...}}`（度量值过滤条件支持参数替换）。
+
+### 内置函数
+
+```
+{{now}}
+{{now|yyyy年M月d日}}
+```
+
+### 表格循环
+
+在表格的一行中放入循环标签，并在同一行的其它单元格放入字段标签：
+
+| 序号 | 设备编号 | 检测日期 | 检测结论 |
+| --- | --- | --- | --- |
+| `{{#t:ds_devices}}{{t:ds_devices.__index}}` | `{{t:ds_devices.设备编号}}` | `{{t:ds_devices.检测日期}}` | `{{t:ds_devices.检测结论}}` |
+
+- `{{#t:表格ID}}` 标记模板行；整行会按数据行数克隆，模板行本身被移除。**查找顺序是先“表格”后数据源**，同名时优先使用表格。
+- `{{t:表格ID.字段名}}` 取当前行字段值；`__index` 为 1 开始的行号。
+- 模板行里 `{{#t:...}}` 与 `{{t:...}}` 的前缀可以一个用 ID、一个用名称，两种都能匹配。
+- 字段格式可用 `|` 覆盖：`{{t:ds_devices.检测日期|yyyy-MM-dd}}`。
+- 表格循环按“行”展开，不支持嵌套循环。
+- 生成的每个数据行会设置为“禁止跨页断行”，避免一行被拆到两页。
+
+### 表格（筛选 / 分组）
+
+“表格”是从数据源派生出来的结果集，配置一次就能被多个模板复用。两种模式：
+
+**明细表**：选几列 + 筛选条件 + 排序 + 行数上限，得到子集。
+
+**分组汇总表**：指定分组字段，每行是一个分组值，其余列用聚合或表达式：
+
+| 列名 | 类型 | 配置 |
+| --- | --- | --- |
+| `送检数` | 聚合 | `count` |
+| `合格数` | 聚合 | `count`，列条件 `检测结论 = 合格` |
+| `缺陷数` | 聚合 | `sum(缺陷数)` |
+| `合格率` | 表达式 | `[合格数] / [送检数]` |
+
+对应标签：
+
+```
+{{#t:tbl_station}}{{t:tbl_station.所属站点}}
+{{t:tbl_station.送检数}}
+{{t:tbl_station.合格率|0.00%}}
+```
+
+规则：
+
+- 分组列的列名就是分组字段名（上例中是 `所属站点`）。
+- 聚合列可以带一个“列条件”，只统计满足条件的行（`FILTER (WHERE ...)`）——`合格数`、`不合格数` 就是这样算出来的。
+- 表达式列按行计算，用 `[列名]` 引用同一行的其它列；只能引用它左边的列。支持 `+ - * /` 与 `round/abs/min/max` 等函数。
+- 筛选条件、列条件里的值都支持 `{{p:参数名}}`。
+- 排序写“列名”（分组字段名也算）；按表达式列排序时会在取数后于内存中排序，再应用行数上限。
+- 表格名和 ID 都可以出现在标签里，查找不区分大小写。
+
+#### 显示格式
+
+数字列默认带千分位（`#,##0.##`）。表格页提供两处设置：
+
+- 「数字列默认格式」：作用于所有没单独设置格式的数字列，SQL 模式同样生效；
+- 列定义里的「格式」：只作用于该列，优先级更高。
+
+| 需求 | 格式写法 |
+| --- | --- |
+| 带千分位整数 | `#,##0` |
+| 带千分位、最多两位小数（默认） | `#,##0.##` |
+| 无千分位整数 | `0` |
+| 无千分位、最多两位小数 | `0.##` |
+| 百分比 | `0.0%` / `0.00%` |
+| 日期 | `yyyy-MM-dd` / `yyyy年M月d日` |
+
+- 标签里仍可用 `|格式` 覆盖列格式：`{{t:tbl_station.进厂煤量|0.00}}`。
+- 表达式列（如合格率）单独设格式，不受表级默认影响。
+- 同一套格式同时用于 DOCX / HTML / PPTX 和表格预览，避免各处显示不一致。
+
+#### 关联多个数据源（JOIN）
+
+“关联数据源”里可以叠加任意多个表，每行配置：数据源、别名（默认等于数据源 ID）、连接方式（内/左/右/全）、一组关联条件。
+
+- 关联条件写 `别名.字段`，例如 `ds_devices.所属站点 = stations.站点`。
+- 列、筛选、分组里取值时，字段名不带别名会自动在已关联的表中查找；**多个表都有同名字段时必须写别名**，否则会报“字段在多个数据源中都存在”。
+- 关联表里的字段同样可以聚合、分组、做条件统计。
+- 排序仍按输出列名；明细表的默认顺序是主表的原始行序。
+
+```
+主表 ds_devices（别名 ds_devices）
+  LEFT JOIN ds_stations AS s
+  ON ds_devices.所属站点 = s.站点
+```
+
+#### SQL 模式
+
+“表格”切换到 SQL 后，直接写一条 SQL 就能得到结果集，列名就是标签字段：
+
+```sql
+SELECT 月份,
+       COUNT(*)        AS 送检数,
+       SUM(缺陷数)      AS 缺陷数
+FROM "ds_devices"
+GROUP BY 月份
+ORDER BY 月份
+```
+
+- 上方勾选要加载的数据源，SQL 里用数据源 ID 作为表名（加双引号）。
+- 只允许**单条** `SELECT` / `WITH` 语句；分号拼接多条会被拒绝。
+- 参数用 `{{p:名称}}`；数字参数原样代入，其它按字符串字面量并转义。
+- 返回的列决定标签字段；列格式可以在“预览”后按列名设置，也可以在标签里用 `|格式` 覆盖。
+- 排序与行数上限仍然生效（包一层 `SELECT * FROM (...)` 后排序/截断）。
+- DuckDB 以 `enable_external_access=false` 运行，SQL 读不到本地文件或网络。
+
+### 原生图表
+
+图表数据来自“序列度量”（度量值配置了分组字段）。
+
+**多系列图表**：把标签写进图表系列名：
+
+```
+{{m:m_monthly}}
+```
+
+**单系列图表（如饼图）**：可以直接写在图表标题中：
+
+```
+{{m:m_results}}
+```
+
+生成后会：
+
+- 替换分类缓存和数值缓存；
+- 同步替换图表内嵌的 Excel 工作簿数据（右键“编辑数据”仍可看到真实明细）；
+- 把系列名替换为度量值的显示名称；
+- 如果是标题标签，会从标题中移除标签本身，保留标题其余文字。
+
+数值显示的规则（从高到低）：
+
+1. 标签里写的格式，例如 `{{m:m_rate|0.00%}}`；
+2. 度量值自身的“输出格式”；
+3. 两者都没有时，保留模板图表原本的数字格式。
+
+选中的格式会写入图表缓存，并同步写到内嵌工作簿的单元格，所以 Word 里的“编辑数据”看到的格式与报告一致。
+
+图表类型、颜色、图例、数据标签等格式保持不变；分类数量变化时，图表会按新数据重绘。
+
+## HTML 与 PPTX 模板
+
+除 Word 外，也支持上传 `.html` / `.htm` 与 `.pptx` 模板（模板类型在上传时按扩展名自动识别）。
+
+### HTML 模板
+
+- 占位符：`{{params.名称}}` 或 `{{名称}}`（模板参数）、`{{metric.<度量ID>}}`、`{{table.<表格ID>}}`。
+- `{{metric.*}}` 输出度量值的格式化结果（序列度量输出摘要文本），结果会做 HTML 转义。
+- `{{table.*}}` 会生成一个带表头和数据行的 `<table border="1" cellpadding="4">`。
+- 模板里的 CSS / 脚本原样保留；输出文件是 `.html`，可直接浏览器打开或归档。
+- HTML 模板目前只输出 HTML 格式。
+
+```html
+<h1>设备巡检报告</h1>
+<p>统计周期：{{params.period}}</p>
+<p>送检总数：{{metric.m_total}}</p>
+{{table.tbl_station}}
+```
+
+### PPTX 模板
+
+- 文本占位：`{{params.名称}}`、`{{metric.<度量ID>}}`（序列度量输出「分类 | 值」摘要，最多 20 项）。
+- 表格形状：把某个形状的文本只留 `{{table.<表格ID>}}`，生成时会把这个形状替换成真实表格（最多 50 行）。表头/数据行样式与列宽比例会从名为包含 `table_style` 的示例表格读取。
+- 图表：系列名写 `{{metric.<度量ID>}}` 或 `{{m:<度量ID>}}`，会替换图表的分类与数值缓存。
+- PPTX 模板目前只输出 PPTX 格式；选择其他格式会收到警告。
+
+## 度量值
+
+### 基础度量
+
+| 聚合 | 说明 |
+| --- | --- |
+| `sum` | 求和 |
+| `count` | 计数（字段可留空表示行数） |
+| `countDistinct` | 去重计数 |
+| `avg` | 平均值 |
+| `min` / `max` | 最小 / 最大 |
+| `concat` | 按原行顺序串接 |
+| `concatDistinct` | 去重后串接 |
+| `first` / `last` | 首条 / 末条 |
+
+配置“分组字段”后，度量值变为序列，可用于图表，例如按“月份”分组得到 `2026-01 … 2026-10`。
+
+过滤条件支持：
+
+```
+=  !=  >  >=  <  <=  contains  notContains  startsWith  in  notIn  isNull  notNull
+```
+
+`in` / `notIn` 的值用逗号分隔；值中可以使用 `{{p:参数名}}`。
+
+### 派生度量
+
+用 `[度量值ID]` 引用其它度量，支持四则运算、括号和常用函数：
+
+```
+[m_pass] / [m_total]
+round([m_defects] / [m_total], 2)
+```
+
+可用函数：`abs`、`round`、`floor`、`ceil`、`sqrt`、`min`、`max`、`ifnull`。
+
+`round` 支持一位或两位参数：`round([m_rate] * 100, 1)`。
+
+### SQL 度量
+
+度量值同样支持直接写 SQL（“SQL”模式）。返回一列一行 = 标量指标；返回两列 = 序列（第一列分类，第二列数值），可以直接用于原生图表：
+
+```sql
+-- 标量
+SELECT COUNT(*) FROM "ds_devices" WHERE 检测结论 = '合格'
+
+-- 序列
+SELECT 月份, COUNT(*) FROM "ds_devices" GROUP BY 月份 ORDER BY 月份
+```
+
+- 勾选要加载的数据源，SQL 用数据源 ID 引用；可以自己写 JOIN。
+- 只允许单条 `SELECT` / `WITH`；参数用 `{{p:名称}}`。
+- 输出格式仍按度量值的“输出格式”套用，也可以在标签里用 `|格式` 覆盖。
+- 序列度量不能用在行内标签里，和普通序列度量一致。
+
+### 输出格式
+
+格式字符串使用常见的 Excel 风格：
+
+```
+#,##0
+#,##0.00
+0.00%
+yyyy-MM-dd
+```
+
+也支持前后缀，例如 `¥#,##0.00`、`#,##0 台`。
+
+`0` 是必填位数，`#` 是可省略位数，因此 `#,##0.##` 会把 `1` 显示成 `1`、把 `1.5` 显示成 `1.5`，而 `0.00` 会显示成 `1.00`。
+
+## 模板标签速查
+
+| 标签 | 位置 | 作用 |
+| --- | --- | --- |
+| `{{m:ID}}` | 正文 / 页眉页脚 | 行内指标 |
+| `{{m:ID\|格式}}` | 正文 / 页眉页脚 | 行内指标并覆盖格式 |
+| `{{p:参数名}}` | 任意位置 | 模板参数 |
+| `{{now\|格式}}` | 任意位置 | 当前日期时间 |
+| `{{#t:数据源ID}}` | 表格模板行 | 标记循环行（先匹配表格，再匹配数据源） |
+| `{{t:数据源ID.字段}}` | 表格模板行 | 取当前行字段 |
+| `{{t:数据源ID.__index}}` | 表格模板行 | 当前行序号 |
+| `{{m:ID}}` | 图表系列名 / 单系列图表标题 | 绑定序列度量 |
+
+## 项目结构
+
+```
+ReportStudio/
+  src/ReportStudio.Core/
+    Data/           xlsx 读取、MySQL/SQLite 读取、DuckDB 内存表、过滤条件、SQL 守卫
+    Metrics/        度量值引擎、表达式、格式化
+    Tables/         表格（明细 / 分组汇总 / 多表关联 / SQL）构建
+    Dashboards/     看板数据计算、独立 HTML / SVG 渲染
+    Docx/           模板扫描、标签替换、表格循环、图表更新
+    Rendering/      PDF（Word / LibreOffice / Chromium）、HTML / PPTX 模板渲染
+    Seed/           示例数据、示例度量值、示例表格
+    Tenancy/        租户注册表、平台用户、任务存储、签名下载、报告期、快照
+    Models.cs       数据模型
+    Json.cs         运行数据存储
+  src/ReportStudio.Web/
+    Api.cs          数据源 / 度量值 / 表格 / 模板 / 报告 API
+    Api.Auth.cs     注册 / 登录 / 登出 / 当前用户 / 切换租户
+    Api.Tenant.cs   当前租户信息与成员管理
+    Api.Jobs.cs     渲染任务与签名下载
+    Auth.cs         身份中间件、租户解析与建租户请求
+    CleanupService  保留策略清理
+    Rendering/RenderJobs.cs  队列 worker 与渲染执行
+    Program.cs      应用入口与 DI
+    wwwroot/        前端构建产物（由 frontend/ 构建）
+  frontend/
+    src/views/      概览 / 生成 / 数据源 / 度量值 / 表格 / 模板 / 看板 / 租户成员 / 用户管理 / 登录注册
+    src/lib/        API 客户端、主题、格式化
+    src/stores/     Pinia：认证、界面偏好
+    vite.config.ts  构建输出到 ../src/ReportStudio.Web/wwwroot
+  tests/ReportStudio.Tests/   xUnit 测试（格式、表达式、xlsx、数据库源、度量值、表格、docx、图表、租户、签名、快照与对比）
+  tools/TemplateSeed/  用 Word COM 生成示例模板
+  samples/              示例 xlsx / docx
+  data/                 运行时数据（按租户分区）
+```
+
+## API
+
+所有接口在 `/api` 下，返回 JSON（文件下载除外）。除健康检查、签名下载、认证和管理接口外，**都需要平台用户 Cookie 或 `Authorization: Bearer <api key>`**。
+
+| 方法与路径 | 作用 |
+| --- | --- |
+| `POST /api/auth/register` | 注册平台账号（第一个账号为平台管理员；默认每个新账号创建独立租户） |
+| `POST /api/auth/login` | 邮箱 + 密码登录，写入 Cookie |
+| `POST /api/auth/logout` | 退出登录 |
+| `GET /api/auth/me` | 当前用户、当前租户与可访问的租户列表 |
+| `POST /api/auth/switch-tenant` | 切换当前租户（重新签发 Cookie） |
+| `GET /api/tenant` | 当前租户信息与成员列表 |
+| `POST /api/tenant/rename` | 重命名当前租户（所有者） |
+| `POST /api/tenant/members` | 按已注册邮箱邀请成员（所有者） |
+| `POST /api/tenant/members/{userId}/role` | 修改成员角色（所有者） |
+| `DELETE /api/tenant/members/{userId}` | 移除成员（所有者） |
+| `GET /api/state` | 当前租户的数据源、度量值、表格、模板、最近报告与 PDF 转换器状态（`wordAvailable` / `pdfAvailable`） |
+| `GET/POST /api/datasources` | 列出 / 新增或更新数据源 |
+| `DELETE /api/datasources/{id}` | 删除数据源 |
+| `POST /api/datasources/inspect` | 读取工作簿的工作表与命名区域 |
+| `POST /api/datasources/db/test` | 测试 MySQL / SQLite 数据库连接 |
+| `POST /api/datasources/db/inspect` | 读取数据库表清单与字段 |
+| `POST /api/datasources/preview` | 按临时定义预览数据（含列选择 / 过滤 / SQL 加工） |
+| `POST /api/datasources/{id}/preview` | 按已保存定义预览数据 |
+| `POST /api/uploads` | 上传 xlsx / xlsm 或 SQLite 数据库文件 |
+| `GET/POST /api/metrics` | 列出 / 新增或更新度量值 |
+| `GET /api/metrics/values` | 计算并返回全部度量值的当前结果 |
+| `DELETE /api/metrics/{id}` | 删除度量值 |
+| `POST /api/metrics/test` | 试算一个未保存的度量值 |
+| `GET/POST /api/tables` | 列出 / 新增或更新表格 |
+| `DELETE /api/tables/{id}` | 删除表格 |
+| `POST /api/tables/test` | 按草稿定义生成表格并预览前 50 行 |
+| `POST /api/templates/upload` | 上传 docx / html / pptx 模板（表单可带 `project`、`name`） |
+| `POST /api/templates/{id}` | 修改模板名称与所属项目 |
+| `POST /api/templates/{id}/scan` | 扫描标签 / 占位符（docx 完整扫描，html/pptx 占位符扫描） |
+| `GET /api/templates/{id}/download` | 下载模板原文件 |
+| `GET /api/dashboards` | 看板列表（名称、画布数、卡片数） |
+| `POST /api/dashboards` | 新增或保存看板（含全部画布与卡片） |
+| `GET /api/dashboards/{id}` | 读取看板定义 |
+| `DELETE /api/dashboards/{id}` | 删除看板 |
+| `GET /api/dashboards/{id}/data` | 计算指定画布的卡片数据（无需保存） |
+| `POST /api/dashboards/data` | 按草稿定义计算卡片数据（设计器实时预览） |
+| `POST /api/dashboard-images` | 上传看板图片（PNG / JPG / GIF / WEBP，≤ 12 MB） |
+| `GET /api/images/{name}` | 读取看板图片 |
+| `GET /api/dashboards/{id}/export` | 导出看板：`format=html`（可 `all=1`）或 `format=pdf`（单画布） |
+| `POST /api/jobs` | 提交渲染任务（docx / pdf / html / pptx），可带 `period`、`comparePrevId`、`compareYoyId` |
+| `GET /api/jobs/{id}` | 查询任务状态、签名下载地址、报告期与实际对比的快照 |
+| `GET /api/jobs` | 最近任务 |
+| `GET /api/snapshots` | 快照清单（可按 `templateId` 过滤），用于选择对比对象 |
+| `GET /api/files/{token}` | 签名下载（无需登录，链接过期即失效） |
+| `GET /api/reports` | 最近生成的文件（带签名地址） |
+| `GET /api/health` | 健康检查（无需鉴权） |
+| `GET /api/admin/users` | 平台用户列表（需平台管理员或 `X-Admin-Token`） |
+| `POST /api/admin/users/{id}/disable` \| `enable` | 禁用 / 启用账号 |
+| `POST /api/admin/users/{id}/reset-password` | 重置密码（可生成临时密码） |
+| `GET/POST /api/admin/tenants` | 租户列表 / 创建（`ownerEmail` 可指定一个已注册账号作为所有者） |
+| `POST /api/admin/tenants/{id}/rotate-key` | 轮换租户 Key |
+| `POST /api/admin/tenants/{id}/disable` \| `enable` | 停用 / 启用租户 |
+
+`POST /api/jobs` 示例：
+
+```json
+{
+  "templateId": "tpl_inspection",
+  "params": {
+    "reportNo": "EPRI-2026-001",
+    "period": "2026年1月—10月"
+  },
+  "formats": ["docx", "pdf"],
+  "fileName": "设备巡检报告"
+}
+```
+
+```jsonc
+// 202 Accepted
+{ "id": "job_9f2c...", "status": "queued", "files": { "docx": null, "pdf": null } }
+
+// GET /api/jobs/{id} 完成后
+{
+  "id": "job_9f2c...",
+  "status": "succeeded",
+  "warnings": [],
+  "durationMs": 7389,
+  "files": {
+    "docx": "/api/files/…",
+    "pdf": "/api/files/…"
+  },
+  "urlsExpireInMinutes": 60
+}
+```
+
+## 多租户与部署形态
+
+- **租户**：每个租户有独立的数据目录 `data/tenants/{tenantId}/`、独立的 API Key 和独立的内存 store；租户之间看不到彼此的数据源、模板和报告。
+- **账号**：平台用户（邮箱 + 密码，PBKDF2 哈希）保存在 `data/system/platform-users.json`；第一个注册的账号为 `PlatformAdmin`，可管理用户与租户。控制台用账号登录，程序化调用用 API Key。
+- **API Key**：`rsk_` 开头，只保存加盐哈希。首次启动会创建 `default` 租户，并把明文 Key 写入 `data/system/bootstrap.api-key`，也打印在控制台。
+- **管理接口**：`Auth:AdminToken` 或平台管理员 Cookie 均可调用；未配置令牌时只能用管理员账号访问。创建租户时明文 Key 只返回一次。
+- **迁移**：首次以多租户模式启动时，若发现旧的 `data/datasources.json`，会自动创建 `default` 租户并把旧数据、模板、上传和报告复制进去（原文件保留）。
+- **异步渲染**：`POST /api/jobs` 入队，后台 worker 渲染，支持 `docx / pdf / html / pptx`；PDF 转换串行执行（Word 或 LibreOffice）。
+- **签名下载**：文件的 URL 带 HMAC 签名和过期时间（`Files:UrlTtlMinutes`，默认 60 分钟），不能猜测或长期分享。
+- **限流**：每租户每分钟 300 次请求、30 个渲染任务（`Limits:*`）。
+- **保留策略**：每小时清理一次超过 `Retention:ReportDays`（30）的报告、`Retention:UploadDays`（7）的上传、`Retention:TempHours`（24）的临时文件与旧任务记录。
+- **上传校验**：xlsx / xlsm / docx / pptx 校验 zip 文件头，SQLite 校验数据库文件头，避免把任意文件当数据或模板处理。
+
+```jsonc
+// appsettings.json
+{
+  "Auth": { "AdminToken": "" },
+  "Signing": { "Secret": "" },          // 留空则在 data/system/signing.key 自动生成
+  "Files": { "UrlTtlMinutes": 60 },
+  "Limits": { "RequestsPerMinute": 300, "JobsPerMinute": 30 },
+  "Retention": { "ReportDays": 30, "UploadDays": 7, "JobDays": 30, "TempHours": 24 }
+}
+```
+
+## 示例数据
+
+首次启动会生成：
+
+- `samples/巡检明细.xlsx`：186 行巡检记录，8 个字段，2026-01 至 2026-10。
+- 12 个示例度量值：总数、合格数、不合格数、复检数、合格率、缺陷总数、平均缺陷数、月度送检量、结论分布、站点分布、月度缺陷数、不合格设备清单。
+- 1 个示例表格 `tbl_station`：按站点汇总送检数、合格数、不合格数、缺陷数与合格率，演示列条件与表达式列。
+- 1 个 SQL 示例表格 `tbl_monthly_sql`：直接写 SQL 生成月度送检量与缺陷数。
+- `samples/巡检报告模板.docx`：封面指标、明细表格、月度柱状图、结论饼图、站点柱状图。
+
+如果修改了示例模板生成逻辑，可以重新生成模板：
+
+```powershell
+# 需要安装 Microsoft Word
+dotnet run --project tools\TemplateSeed -- "samples\巡检报告模板.docx"
+```
+
+生成后删除 `data/templates.json` 与 `data/templates/` 下的旧模板，重启服务即可重新登记示例模板。
+
+## 部署说明
+
+- **PDF 输出**优先使用本机 Microsoft Word（Windows COM）；没有 Word 时自动改用 LibreOffice headless（`soffice --convert-to pdf`，Windows / Linux / macOS 均可用）。两者都没有时才无法生成 PDF，其它功能不受影响。
+- Word COM 只能在 Windows 上使用，且需要可交互的桌面会话/用户配置。作为 Windows 服务部署时，必须为服务账号准备 Word 的桌面配置文件，否则 COM 调用可能失败；生产环境建议把 PDF 转换拆到独立的工作站/容器外服务。
+- PDF 转换按进程串行执行（Word 或 LibreOffice 二选一），避免多个任务同时驱动同一个转换器；LibreOffice 每次使用独立的临时用户配置，互不干扰。
+- **看板 PDF** 由 headless Chromium / Edge / Chrome 生成（保证 SVG 图表与绝对定位布局）；找不到时可用 `Pdf:ChromiumPath` 指定，或先导出 HTML。Windows 一般自带 Edge，Linux 可安装 `chromium`。
+- Word 优先级最高；如果 Word 存在但转换失败（COM 忙、权限、文档损坏以外的问题），会自动再用 LibreOffice 兜底一次，两者都失败时才把两个错误一起返回。
+- `data` 目录默认为项目根目录下的 `data`（`appsettings.json` 中的 `DataDir` 为相对路径 `../../data`，相对于 Web 项目目录）。部署时建议改为绝对路径或挂载持久化磁盘；**必须备份 `data/system/`（租户表、签名密钥）与各租户目录**。
+- 上传限制为 64 MB；如需调整，修改 `Program.cs` 中的 `MultipartBodyLengthLimit` 与 Kestrel 的 `MaxRequestBodySize`。
+- 对外部署时请在反向代理层终止 TLS，并设置 `Auth__AdminToken`；管理接口不要直接暴露给终端用户。
+- 本机没有 .NET 9 运行时也能运行，是因为 `Directory.Build.props` 中设置了 `RollForward=LatestMajor`。如果部署环境只允许固定运行时，请安装 .NET 9 运行时并移除该设置。
+
+### Linux 部署
+
+后端是跨平台的（`net9.0`）：DOCX / HTML / PPTX 渲染、Excel 与数据库数据源、DuckDB、SQLite、MySQL、快照与对比都能在 Linux 上运行。**PDF 需要 LibreOffice**（或把转换放到 Windows 节点），装好后无需改代码。
+
+```bash
+# 1. 构建前端（产物直接写进 wwwroot）
+cd frontend && yarn install --frozen-lockfile && yarn build && cd ..
+
+# 2. 发布后端（需要目标机装 .NET 9 运行时；去掉 --self-contained false 可做自包含）
+dotnet publish src/ReportStudio.Web -c Release -r linux-x64 --self-contained false -o /opt/reportstudio
+```
+
+systemd 示例：
+
+```ini
+[Unit]
+Description=ReportStudio
+After=network.target
+
+[Service]
+WorkingDirectory=/opt/reportstudio
+ExecStart=/usr/bin/dotnet /opt/reportstudio/ReportStudio.Web.dll
+Environment=ASPNETCORE_URLS=http://127.0.0.1:5080
+Environment=DataDir=/var/lib/reportstudio
+Environment=TZ=Asia/Shanghai
+Environment=Auth__AdminToken=change-me
+User=reportstudio
+Restart=always
+
+[Install]
+WantedBy=multi-user.target
+```
+
+Nginx 反向代理（TLS 在代理层终止）：
+
+```nginx
+server {
+  listen 443 ssl;
+  server_name reports.example.com;
+  client_max_body_size 64m;
+
+  location / {
+    proxy_pass http://127.0.0.1:5080;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+  }
+}
+```
+
+注意事项：
+
+- `DataDir` 必须显式设为绝对路径（默认值 `../../data` 是相对项目目录的），并保证运行账号可读写；`data/system/` 里是租户表和签名密钥，必须备份。
+- 时区建议设为 `TZ=Asia/Shanghai`，否则报告里的“生成时间”和快照时间会是 UTC。
+- 从 Windows 迁移 `data/` 时：数据源文件路径现在同时接受 `\` 和 `/`，新写入的相对路径统一用 `/`；上传的 xlsx 文件本身要一起复制到对应租户的 `data/uploads/` 下。
+- 如果前端由 Nginx 直接托管静态文件（而不是把 `/` 也反代给后端），`location /` 必须写 `try_files $uri $uri/ /index.html;`，否则直接访问或刷新 `/login`、`/generate` 等 SPA 路由会返回 Nginx 404。
+- 代理 `/api` 时要保留前缀：用 `proxy_pass http://127.0.0.1:5080;`。写成 `proxy_pass http://127.0.0.1:5080/api/;` 会让后端收到 `/api/api/...`，`/api/auth/*` 也会被租户鉴权中间件拦成 401（返回体是「缺少或无效的 API Key」）。
+- 仍然**只支持单实例部署**（JSON 文件 + 进程内缓存），多实例需要先改存储。
+- **PDF**：报告 PDF 安装 LibreOffice 即可生成：`sudo apt install libreoffice-writer`（Debian/Ubuntu）或 `sudo dnf install libreoffice-writer`（RHEL 系）。看板 PDF 另需 Chromium：`sudo apt install chromium`（或配置 `Pdf__ChromiumPath`）。装好后 `/api/health` 里的 `pdf` / `libreOffice` 会变为 `true`；若 `soffice` 不在 PATH，设置 `Pdf__LibreOfficePath=/usr/lib/libreoffice/program/soffice`。两者都没有时 `pdf` 为 `false`，PDF 任务会提示改用 DOCX。
+- 转换器配置（`appsettings.json`，可用环境变量覆盖，例如 `Pdf__LibreOfficePath`）：
+
+  ```jsonc
+  "Pdf": {
+    "LibreOfficePath": "",   // 留空 = 自动从 PATH / 常见安装目录查找
+    "ChromiumPath": "",      // 看板 PDF 用；留空自动查找 Edge / Chrome / Chromium
+    "TimeoutSeconds": 120    // 单次转换超时
+  }
+  ```
+
+## 已知限制
+
+- 表格循环按行展开，暂不支持嵌套循环、跨行合并模板和条件隐藏行。
+- 图表只替换数据，不改变图表类型；分类数量大幅变化时，Word 会按新的数据范围重绘。
+- 图表内嵌工作簿通过 ClosedXML 更新，极少数复杂工作簿（宏、外部链接、特殊格式）可能只更新缓存值，界面会在警告中提示。
+- 模板标签必须写在普通段落或表格单元格中，暂不支持文本框、页眉图片或内容控件内的标签。
+- 多级表头把每一列的各层表头文本用“·”拼接；表头行里的合并单元格只保留在左上角那一列，横向合并的上级标题不会自动填到右侧列。
+- 数据源每次渲染按文件修改时间缓存，修改 xlsx 后会自动重新读取。
+- 数据库数据源会把查询结果读入内存，超大表建议设置“读取行数上限”或在 SQL 中先过滤；连接字符串以明文保存在租户配置中，请使用只读数据库账号。
+- **HTML 模板**是占位符级渲染：只替换 `{{params.*}}` / `{{metric.*}}` / `{{table.*}}`，不支持条件、循环和模板继承；`{{params.*}}` 不做 HTML 转义，请从可信来源填写参数。
+- **PPTX 模板**目前是 MVP：只输出 PPTX；序列表格最多 50 行，文本摘要最多 20 项；表格样式约定依赖名为 `table_style` 的示例表格。
+- 租户数据目前仍是每个租户一份 JSON 文件 + 进程内缓存，**只支持单实例部署**；多实例需要换成数据库或共享存储（见“后续”）。
+- PDF 转换串行执行（Word 或 LibreOffice），吞吐有限；高并发建议使用独立转换节点或 Aspose.Words。
+
+## 后续（服务化路线）
+
+已完成：租户隔离、平台用户登录、API Key、异步渲染任务（docx/pdf/html/pptx）、签名下载、限流、保留清理、上传内容校验、数据库数据源。
+
+建议的下一步：
+
+1. **存储**：`datasources.json` 等迁到 PostgreSQL，加事务、乐观锁、审计与备份。
+2. **身份**：邮件验证、SSO、租户内更细粒度权限（当前为 Owner / Member 两级，注册自动建租户）。
+3. **渲染引擎**：已支持 LibreOffice 单机兜底；下一步做转换池 / 水平扩展，或接入 Aspose.Words。
+4. **计费**：按任务/页数计量、配额与套餐、发票。
+5. **数据接入**：对象存储、定时快照、增量同步。
+6. **模板治理**：版本历史、发布/回滚、审核流。
+7. **可观测性**：OpenTelemetry trace（请求 → 任务 → 渲染）、失败率与队列深度告警。
+
+## 测试
+
+```powershell
+dotnet test
+```
+
+测试项目 `tests/ReportStudio.Tests` 使用 xUnit，全部在临时目录中构造数据，不依赖 `data/` 或示例文件，也不依赖 Microsoft Word。
+
+覆盖范围：数值/日期格式化（含 Excel 图表格式代码转换）、派生表达式、标签跨 run 替换、xlsx 读取（多级表头、合并单元格、合计行、类型覆盖）、**多文件合并**（列对齐、缺失列、类型冲突、来源列）、SQLite 数据库数据源、度量值计算（过滤、分组、派生、参数、循环引用、SQL 标量/序列）、表格构建（明细筛选、排序、行数上限、分组聚合、列条件、表达式列、多表关联、SQL 表及校验）、SQL 守卫与参数替换、docx 渲染（行内标签、表格展开、表格定义渲染、警告）、原生图表数据与格式更新、HTML 模板渲染（参数/度量/表格/转义）、PPTX 渲染（文本占位、表格形状、图表序列）、**看板**（卡片数据计算、格式覆盖、HTML/SVG 导出），以及租户隔离（密钥、迁移、路径越界）与签名下载（过期、篡改）。
+
+## 开发命令
+
+```powershell
+# 构建
+dotnet build
+
+# 测试
+dotnet test
+
+# 运行 Web
+dotnet run --project src\ReportStudio.Web
+
+# 生成示例模板（需要 Word）
+dotnet run --project tools\TemplateSeed -- "samples\巡检报告模板.docx"
+
+# 前端开发（Vite，默认代理到 http://localhost:5188）
+cd frontend
+yarn install --frozen-lockfile   # 或 npm install
+yarn dev                         # 或 npm run dev
+
+# 构建前端并输出到 src\ReportStudio.Web\wwwroot（会清空旧产物）
+yarn build                       # 或 npm run build
+```

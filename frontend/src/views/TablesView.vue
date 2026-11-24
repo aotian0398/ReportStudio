@@ -1,0 +1,695 @@
+<template>
+  <div class="rs-page">
+    <div class="rs-page-header">
+      <div>
+        <h1 class="rs-page-title">表格</h1>
+        <p class="rs-page-subtitle">支持 SQL 模式与基础结构化配置（分组 / 排序 / 列等），复杂关联可使用 JSON 编辑。</p>
+      </div>
+      <div class="rs-page-actions">
+        <v-btn variant="outlined" prepend-icon="mdi-refresh" :loading="loading" @click="load">刷新</v-btn>
+        <v-btn color="primary" prepend-icon="mdi-plus" @click="openNew">新增表格</v-btn>
+      </div>
+    </div>
+
+    <div class="rs-search-card">
+      <div class="rs-search-row">
+        <v-select
+          v-model="projectFilter"
+          :items="projects"
+          label="按项目筛选"
+          density="compact"
+          variant="outlined"
+          hide-details
+          prepend-inner-icon="mdi-folder-outline"
+          class="rs-filter-select"
+        />
+        <v-text-field
+          v-model="keyword"
+          label="搜索表格"
+          placeholder="名称、ID 或说明"
+          density="compact"
+          variant="outlined"
+          hide-details
+          clearable
+          prepend-inner-icon="mdi-magnify"
+          class="rs-search-input"
+        />
+        <v-spacer />
+        <span class="rs-count">共 <b>{{ filteredTables.length }}</b> 个表格</span>
+      </div>
+    </div>
+
+    <v-card class="rs-list-card">
+      <v-card-title class="rs-table-toolbar">
+        <span>表格列表</span>
+        <v-btn size="small" color="primary" variant="flat" prepend-icon="mdi-plus" @click="openNew">新增表格</v-btn>
+      </v-card-title>
+      <v-card-text>
+        <v-progress-linear v-if="loading" indeterminate color="primary" rounded />
+        <v-alert v-else-if="error" type="error" variant="tonal" class="ma-4">{{ error }}</v-alert>
+        <div v-else-if="!filteredTables.length" class="rs-empty">
+          <div class="rs-empty-icon">
+            <v-icon icon="mdi-table-plus" size="30" />
+          </div>
+          <div class="rs-empty-title">{{ keyword || projectFilter !== '全部项目' ? '没有匹配的表格' : '还没有表格' }}</div>
+          <div class="rs-empty-text">把常用的筛选、分组汇总或 SQL 结果保存成表格，即可在多个模板中重复引用。</div>
+          <v-btn class="mt-4" color="primary" prepend-icon="mdi-plus" @click="openNew">新增表格</v-btn>
+        </div>
+        <v-table v-else>
+          <thead>
+            <tr>
+              <th style="min-width: 250px">名称</th>
+              <th style="width: 160px">ID</th>
+              <th style="width: 120px">项目</th>
+              <th style="width: 100px">类型</th>
+              <th style="min-width: 200px">说明</th>
+              <th style="width: 200px">操作</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="t in filteredTables" :key="t.id">
+              <td>
+                <div class="rs-name-cell">
+                  <div class="rs-file-icon purple">
+                    <v-icon icon="mdi-table-large" size="18" />
+                  </div>
+                  <div style="min-width: 0">
+                    <div class="name">{{ t.name }}</div>
+                    <div class="sub">{{ t.groupBy ? `按 ${t.groupBy} 分组` : t.sql ? 'SQL 结果集' : '明细结果集' }}</div>
+                  </div>
+                </div>
+              </td>
+              <td><span class="rs-code">{{ t.id }}</span></td>
+              <td>
+                <v-chip size="x-small" variant="tonal" color="primary">{{ t.project || '默认项目' }}</v-chip>
+              </td>
+              <td>
+                <v-chip size="small" variant="tonal" :color="tableTypeColor(t)">{{ tableType(t) }}</v-chip>
+              </td>
+              <td class="text-medium-emphasis">{{ t.description || '—' }}</td>
+              <td>
+                <div class="rs-row-actions">
+                  <v-btn size="small" variant="text" prepend-icon="mdi-eye-outline" @click="preview(t)">预览</v-btn>
+                  <v-btn size="small" variant="text" prepend-icon="mdi-pencil-outline" @click="openEdit(t)">编辑</v-btn>
+                  <v-btn size="small" variant="text" color="error" icon="mdi-delete-outline" @click="remove(t)" />
+                </div>
+              </td>
+            </tr>
+          </tbody>
+        </v-table>
+      </v-card-text>
+    </v-card>
+
+    <v-dialog v-model="previewOpen" max-width="1080">
+      <v-card>
+        <v-card-title>
+          <div class="dialog-title-row">
+            <div>
+              表格预览
+              <div class="dialog-subtitle">{{ previewTitle }}</div>
+            </div>
+            <v-btn variant="text" icon="mdi-close" size="small" @click="previewOpen = false" />
+          </div>
+        </v-card-title>
+        <v-card-text>
+          <v-progress-linear v-if="previewLoading" indeterminate color="primary" class="mb-4" />
+          <v-alert v-else-if="previewError" type="error" variant="tonal">{{ previewError }}</v-alert>
+          <div v-else-if="previewData">
+            <div class="d-flex align-center justify-between flex-wrap ga-2 mb-3">
+              <span class="rs-count">
+                共 <b>{{ previewData.totalRows ?? 0 }}</b> 行，当前显示前
+                <b>{{ (previewData.rows || []).length }}</b> 行
+              </span>
+              <v-chip size="x-small" variant="tonal" color="primary">{{ (previewData.columns || []).length }} 列</v-chip>
+            </div>
+            <div style="overflow: auto">
+              <v-table density="compact">
+                <thead>
+                  <tr>
+                    <th v-for="(c, i) in previewData.columns || []" :key="i">
+                      {{ typeof c === 'object' && c ? c.name || c.columnName || JSON.stringify(c) : c }}
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr v-for="(row, ri) in previewData.displayRows || previewData.rows || []" :key="ri">
+                    <td v-for="(cell, ci) in row" :key="ci">{{ cell }}</td>
+                  </tr>
+                </tbody>
+              </v-table>
+            </div>
+            <v-alert v-if="previewData.warnings && previewData.warnings.length" type="warning" variant="tonal" class="mt-3">
+              <div v-for="(w, i) in previewData.warnings" :key="i">{{ w }}</div>
+            </v-alert>
+          </div>
+        </v-card-text>
+        <v-card-actions>
+          <v-spacer />
+          <v-btn variant="text" @click="previewOpen = false">关闭</v-btn>
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
+
+    <v-dialog v-model="modalOpen" max-width="980" persistent scrollable>
+      <v-card>
+        <v-card-title>
+          <div class="dialog-title-row">
+            <div>
+              {{ editing ? '编辑表格' : '新增表格' }}
+              <div class="dialog-subtitle">配置明细、分组汇总或 SQL 结果集，保存后可在模板中引用。</div>
+            </div>
+            <v-btn variant="text" icon="mdi-close" size="small" @click="modalOpen = false" />
+          </div>
+        </v-card-title>
+        <v-card-text>
+          <v-btn-toggle v-model="mode" mandatory divided density="compact" class="mb-4">
+            <v-btn value="structured" prepend-icon="mdi-table-cog">结构化</v-btn>
+            <v-btn value="sql" prepend-icon="mdi-console">SQL</v-btn>
+          </v-btn-toggle>
+
+          <div class="rs-form-grid">
+            <v-text-field v-model="form.name" label="名称" class="mb-2" />
+            <v-text-field v-model="form.id" label="ID（字母数字_-）" :disabled="editing" placeholder="tbl_xxx" class="mb-2" />
+            <v-text-field v-model="form.project" label="项目" class="mb-2" />
+            <v-text-field v-model="form.description" label="说明（可选）" class="mb-2" />
+            <v-combobox
+              v-model="form.numberFormat"
+              :items="formatOptions"
+              item-title="title"
+              item-value="value"
+              :return-object="false"
+              label="数字列默认格式（可留空）"
+              placeholder="#,##0.##"
+              density="compact"
+              variant="outlined"
+              hide-details
+              clearable
+              class="mb-2"
+            />
+          </div>
+
+          <template v-if="mode === 'structured'">
+            <div class="rs-form-grid">
+              <v-select
+                v-model="form.sourceId"
+                :items="datasources"
+                item-title="name"
+                item-value="id"
+                label="主数据源"
+                class="mb-2"
+              />
+              <v-text-field v-model="form.groupBy" label="分组字段（可选，留空为明细）" class="mb-2" />
+              <v-text-field v-model="form.orderBy" label="排序字段（可选）" class="mb-2" />
+              <v-text-field v-model.number="form.limit" label="限制行数（可选）" type="number" class="mb-2" />
+            </div>
+            <v-checkbox v-model="form.descending" label="按排序字段倒序" density="compact" hide-details class="mb-3" />
+
+            <div class="rs-form-section">
+              <div class="rs-form-section-title">列定义（可选）</div>
+              <div v-for="(col, idx) in form.columns" :key="idx" class="d-flex ga-2 mb-2 flex-wrap align-center">
+                <v-text-field v-model="col.name" label="列名" density="compact" variant="outlined" hide-details style="max-width: 140px" />
+                <v-select
+                  v-model="col.kind"
+                  :items="['field', 'agg', 'expression']"
+                  label="类型"
+                  density="compact"
+                  variant="outlined"
+                  hide-details
+                  style="max-width: 130px"
+                />
+                <v-text-field v-model="col.field" label="字段" density="compact" variant="outlined" hide-details style="max-width: 140px" />
+                <v-text-field v-model="col.agg" label="聚合" density="compact" variant="outlined" hide-details style="max-width: 120px" />
+                <v-combobox
+                  v-model="col.format"
+                  :items="formatOptions"
+                  item-title="title"
+                  item-value="value"
+                  :return-object="false"
+                  label="格式"
+                  density="compact"
+                  variant="outlined"
+                  hide-details
+                  clearable
+                  style="max-width: 190px"
+                />
+                <v-btn size="small" variant="text" color="error" icon="mdi-delete-outline" @click="form.columns.splice(idx, 1)" />
+              </div>
+              <v-btn size="small" variant="outlined" prepend-icon="mdi-plus" @click="addColumn">添加列</v-btn>
+              <div class="text-caption rs-muted mt-2">
+                格式留空时数字列使用表级默认（未设置则是 <code>#,##0.##</code>）；填 <code>0.##</code> 或
+                <code>0</code> 可去掉千分位，日期可填 <code>yyyy-MM-dd</code>。
+              </div>
+            </div>
+
+            <div class="rs-form-section">
+              <div class="rs-form-section-title">关联（Joins）JSON（可选，高级）</div>
+              <v-textarea
+                v-model="joinsText"
+                label="Joins JSON 数组"
+                variant="outlined"
+                density="comfortable"
+                rows="3"
+                hint='例如 [{"sourceId":"ds2","alias":"b","type":"left","on":[{"left":"key","right":"key"}]}]'
+                persistent-hint
+              />
+            </div>
+          </template>
+
+          <template v-else>
+            <div class="rs-form-section">
+              <div class="rs-form-section-title">选择数据源（SQL 中可引用）</div>
+              <div class="text-caption rs-muted mb-2">
+                勾选后即可在 SQL 里按 ID 引用，例如 <code>SELECT * FROM "ds_devices"</code>。
+              </div>
+              <div class="d-flex flex-wrap ga-4">
+                <v-checkbox
+                  v-for="d in datasources"
+                  :key="d.id"
+                  v-model="form.sourceIds"
+                  :value="d.id"
+                  density="compact"
+                  hide-details
+                >
+                  <template #label>
+                    <span>{{ d.name }}</span>
+                    <code class="text-caption ml-2 text-medium-emphasis">{{ d.id }}</code>
+                  </template>
+                </v-checkbox>
+              </div>
+            </div>
+            <v-textarea
+              v-model="form.sql"
+              label="SQL"
+              variant="outlined"
+              rows="6"
+              placeholder='SELECT ... FROM "ds_xxx" ...'
+            />
+          </template>
+
+          <div class="rs-form-section">
+            <div class="rs-form-section-title">快照对比（可选）</div>
+            <div class="rs-form-grid">
+              <v-select
+                v-model="form.compareMode"
+                :items="compareModes"
+                label="对比方式"
+                density="compact"
+                variant="outlined"
+                hide-details
+                class="mb-2"
+              />
+              <v-text-field
+                v-model="form.compareKey"
+                label="对齐键（默认分组字段）"
+                density="compact"
+                variant="outlined"
+                hide-details
+                class="mb-2"
+              />
+            </div>
+            <div v-if="form.compareMode" class="d-flex ga-2 flex-wrap align-center">
+              <v-text-field
+                v-if="form.compareMode !== 'yoy'"
+                v-model="form.compareSuffix"
+                label="上一期列后缀"
+                density="compact"
+                variant="outlined"
+                hide-details
+                style="max-width: 170px"
+              />
+              <v-text-field
+                v-if="form.compareMode !== 'prev'"
+                v-model="form.compareYoySuffix"
+                label="同比列后缀"
+                density="compact"
+                variant="outlined"
+                hide-details
+                style="max-width: 170px"
+              />
+              <v-checkbox
+                v-model="form.compareAppendMissing"
+                label="追加仅上期存在的行"
+                density="compact"
+                hide-details
+              />
+            </div>
+            <div v-if="form.compareMode" class="text-caption rs-muted mt-2">
+              生成时按对齐键读取最近一次快照中的同名表格，追加「_上期」/「_同比」列；变化量可用表达式列计算，例如
+              <code>[送检数] - [送检数_上期]</code>。
+            </div>
+          </div>
+
+          <div class="mt-4 d-flex align-center gap-2 flex-wrap">
+            <v-btn variant="outlined" prepend-icon="mdi-play-outline" :loading="draftPreviewLoading" @click="previewDraft">
+              预览当前草稿
+            </v-btn>
+            <span class="text-caption rs-muted">预览仅显示前 50 行，不会保存。</span>
+          </div>
+          <v-alert v-if="draftPreviewError" type="error" variant="tonal" class="mt-3">{{ draftPreviewError }}</v-alert>
+          <div v-if="draftPreviewData" class="mt-3">
+            <div class="rs-count mb-2">
+              草稿预览：前 <b>{{ (draftPreviewData.rows || []).length }}</b> 行，共
+              <b>{{ draftPreviewData.totalRows ?? 0 }}</b> 行
+            </div>
+            <div style="overflow: auto; max-height: 320px">
+              <v-table density="compact">
+                <thead>
+                  <tr>
+                    <th v-for="(c, i) in draftPreviewData.columns || []" :key="i">
+                      {{ typeof c === 'object' && c ? c.name || c.columnName || JSON.stringify(c) : c }}
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr v-for="(row, ri) in draftPreviewData.displayRows || draftPreviewData.rows || []" :key="ri">
+                    <td v-for="(cell, ci) in row" :key="ci">{{ cell }}</td>
+                  </tr>
+                </tbody>
+              </v-table>
+            </div>
+            <v-alert
+              v-if="draftPreviewData.warnings && draftPreviewData.warnings.length"
+              type="warning"
+              variant="tonal"
+              class="mt-2"
+            >
+              <div v-for="(w, i) in draftPreviewData.warnings" :key="i">{{ w }}</div>
+            </v-alert>
+          </div>
+
+          <v-alert v-if="modalError" type="error" variant="tonal" class="mt-3">{{ modalError }}</v-alert>
+        </v-card-text>
+        <v-card-actions>
+          <v-spacer />
+          <v-btn variant="text" @click="modalOpen = false">取消</v-btn>
+          <v-btn color="primary" :loading="saving" prepend-icon="mdi-content-save-outline" @click="save">保存</v-btn>
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { computed, onMounted, ref } from 'vue'
+import { apiFetch } from '../lib/api'
+
+const loading = ref(true)
+const error = ref('')
+const tables = ref<any[]>([])
+const datasources = ref<any[]>([])
+const projectFilter = ref('全部项目')
+const keyword = ref('')
+
+function tableType(t: any) {
+  return t.sql ? 'SQL' : t.groupBy ? '分组' : '明细'
+}
+
+function tableTypeColor(t: any) {
+  return t.sql ? 'blue' : t.groupBy ? 'orange' : 'teal'
+}
+
+const projects = computed(() => {
+  const set = new Set<string>()
+  tables.value.forEach((t) => set.add(t.project || '默认项目'))
+  return ['全部项目', ...Array.from(set).sort()]
+})
+
+const filteredTables = computed(() => {
+  let items = tables.value
+  if (projectFilter.value !== '全部项目') {
+    items = items.filter((t) => (t.project || '默认项目') === projectFilter.value)
+  }
+  const query = keyword.value.trim().toLowerCase()
+  if (query) {
+    items = items.filter((t) =>
+      [t.name, t.id, t.description, t.project].some((value) =>
+        String(value || '').toLowerCase().includes(query),
+      ),
+    )
+  }
+  return items
+})
+
+const modalOpen = ref(false)
+const editing = ref(false)
+const saving = ref(false)
+const modalError = ref('')
+const mode = ref<'structured' | 'sql'>('structured')
+
+const compareModes = [
+  { title: '不对比', value: '' },
+  { title: '对比上一期', value: 'prev' },
+  { title: '对比去年同期', value: 'yoy' },
+  { title: '两者都对比', value: 'both' },
+]
+
+// 数字/日期显示格式：可选常见写法，也可以直接输入（如 0.000、¥#,##0）。
+const formatOptions = [
+  { title: '默认 #,##0.##', value: '#,##0.##' },
+  { title: '整数 #,##0', value: '#,##0' },
+  { title: '两位小数 #,##0.00', value: '#,##0.00' },
+  { title: '无千分位 0', value: '0' },
+  { title: '无千分位小数 0.##', value: '0.##' },
+  { title: '百分比 0.0%', value: '0.0%' },
+  { title: '百分比两位 0.00%', value: '0.00%' },
+  { title: '日期 yyyy-MM-dd', value: 'yyyy-MM-dd' },
+  { title: '中文日期 yyyy年M月d日', value: 'yyyy年M月d日' },
+]
+const draftPreviewLoading = ref(false)
+const draftPreviewError = ref('')
+const draftPreviewData = ref<any>(null)
+
+const previewOpen = ref(false)
+const previewLoading = ref(false)
+const previewError = ref('')
+const previewTitle = ref('')
+const previewData = ref<any>(null)
+
+const form = ref<any>({
+  id: '',
+  name: '',
+  project: '默认项目',
+  sourceId: '',
+  groupBy: '',
+  orderBy: '',
+  descending: false,
+  limit: null as number | null,
+  columns: [] as any[],
+  joins: [] as any[],
+  sql: '',
+  sourceIds: [] as string[],
+  description: '',
+  compareMode: '',
+  compareKey: '',
+  compareSuffix: '_上期',
+  compareYoySuffix: '_同比',
+  compareAppendMissing: true,
+  numberFormat: '',
+})
+const joinsText = ref('')
+
+async function load() {
+  loading.value = true
+  error.value = ''
+  try {
+    const s = await apiFetch<any>('/api/state')
+    tables.value = s.tables || []
+    datasources.value = s.datasources || []
+  } catch (e: any) {
+    error.value = e?.message || '加载失败'
+  } finally {
+    loading.value = false
+  }
+}
+
+function openNew() {
+  editing.value = false
+  modalError.value = ''
+  mode.value = 'structured'
+  draftPreviewError.value = ''
+  draftPreviewData.value = null
+  form.value = {
+    id: '',
+    name: '',
+    project: '默认项目',
+    sourceId: datasources.value[0]?.id || '',
+    groupBy: '',
+    orderBy: '',
+    descending: false,
+    limit: null,
+    columns: [],
+    joins: [],
+    sql: '',
+    sourceIds: [],
+    description: '',
+    compareMode: '',
+    compareKey: '',
+    compareSuffix: '_上期',
+    compareYoySuffix: '_同比',
+    compareAppendMissing: true,
+    numberFormat: '',
+  }
+  joinsText.value = '[]'
+  modalOpen.value = true
+}
+
+function openEdit(t: any) {
+  editing.value = true
+  modalError.value = ''
+  mode.value = t.sql ? 'sql' : 'structured'
+  draftPreviewError.value = ''
+  draftPreviewData.value = null
+  form.value = {
+    id: t.id || '',
+    name: t.name || '',
+    project: t.project || '默认项目',
+    sourceId: t.sourceId || '',
+    groupBy: t.groupBy || '',
+    orderBy: t.orderBy || '',
+    descending: !!t.descending,
+    limit: t.limit ?? null,
+    columns: Array.isArray(t.columns) ? JSON.parse(JSON.stringify(t.columns)) : [],
+    joins: Array.isArray(t.joins) ? JSON.parse(JSON.stringify(t.joins)) : [],
+    sql: t.sql || '',
+    sourceIds: Array.isArray(t.sourceIds) ? [...t.sourceIds] : [],
+    description: t.description || '',
+    compareMode: t.compareMode || '',
+    compareKey: t.compareKey || '',
+    compareSuffix: t.compareSuffix || '_上期',
+    compareYoySuffix: t.compareYoySuffix || '_同比',
+    compareAppendMissing: t.compareAppendMissing !== false,
+    numberFormat: t.numberFormat || '',
+  }
+  joinsText.value = JSON.stringify(form.value.joins || [], null, 2)
+  modalOpen.value = true
+}
+
+function addColumn() {
+  form.value.columns.push({
+    name: '',
+    kind: 'field',
+    field: '',
+    agg: '',
+    expression: '',
+    format: null,
+    filters: [],
+  })
+}
+
+function formatText(value: any): string | null {
+  if (value === null || value === undefined) return null
+  const text = typeof value === 'string' ? value : String(value?.value ?? value?.title ?? '')
+  return text.trim() || null
+}
+
+function buildTablePayload() {
+  let joins: any[] = []
+  try {
+    joins = joinsText.value.trim() ? JSON.parse(joinsText.value) : []
+    if (!Array.isArray(joins)) throw new Error('joins 必须是数组')
+  } catch (e: any) {
+    throw new Error('Joins JSON 解析失败: ' + (e?.message || '格式错误'))
+  }
+  return {
+    id: editing.value ? form.value.id : form.value.id?.trim() || 'tbl_draft',
+    name: form.value.name?.trim() || '草稿',
+    project: (form.value.project || '默认项目').trim(),
+    description: form.value.description?.trim() || '',
+    sourceId: form.value.sourceId || null,
+    joins,
+    groupBy: form.value.groupBy?.trim() || null,
+    columns: (form.value.columns || []).map((c: any) => ({ ...c, format: formatText(c.format) })),
+    filters: [],
+    orderBy: form.value.orderBy?.trim() || null,
+    descending: !!form.value.descending,
+    limit: form.value.limit ? Number(form.value.limit) : null,
+    sql: mode.value === 'sql' ? form.value.sql?.trim() || null : null,
+    sourceIds: mode.value === 'sql' ? form.value.sourceIds || [] : [],
+    compareMode: form.value.compareMode || null,
+    compareKey: form.value.compareKey?.trim() || null,
+    compareSuffix: form.value.compareSuffix || '_上期',
+    compareYoySuffix: form.value.compareYoySuffix || '_同比',
+    compareAppendMissing: form.value.compareAppendMissing !== false,
+    numberFormat: formatText(form.value.numberFormat),
+  }
+}
+
+async function previewDraft() {
+  draftPreviewError.value = ''
+  draftPreviewData.value = null
+  try {
+    const payload = buildTablePayload()
+    draftPreviewLoading.value = true
+    const res = await apiFetch<any>('/api/tables/test', {
+      method: 'POST',
+      body: JSON.stringify({ table: payload, params: {} }),
+    })
+    draftPreviewData.value = res
+  } catch (e: any) {
+    draftPreviewError.value = e?.message || '预览失败'
+  } finally {
+    draftPreviewLoading.value = false
+  }
+}
+
+async function save() {
+  modalError.value = ''
+  if (!form.value.name?.trim()) {
+    modalError.value = '请填写名称'
+    return
+  }
+  if (!editing.value && !/^[A-Za-z0-9_-]{1,64}$/.test(form.value.id || '')) {
+    modalError.value = 'ID 只能包含字母、数字、下划线和短横线'
+    return
+  }
+  let payload: any
+  try {
+    payload = buildTablePayload()
+  } catch (e: any) {
+    modalError.value = e?.message || '校验失败'
+    return
+  }
+  if (!editing.value) payload.id = form.value.id.trim()
+  saving.value = true
+  try {
+    await apiFetch('/api/tables', { method: 'POST', body: JSON.stringify(payload) })
+    modalOpen.value = false
+    await load()
+  } catch (e: any) {
+    modalError.value = e?.message || '保存失败'
+  } finally {
+    saving.value = false
+  }
+}
+
+async function preview(t: any) {
+  previewTitle.value = t && typeof t === 'object' ? t.name || t.id || '表格' : String(t || '表格')
+  previewOpen.value = true
+  previewLoading.value = true
+  previewError.value = ''
+  previewData.value = null
+  try {
+    const res = await apiFetch<any>('/api/tables/test', {
+      method: 'POST',
+      body: JSON.stringify({ table: t, params: {} }),
+    })
+    previewData.value = res
+  } catch (e: any) {
+    previewError.value = e?.message || '预览失败'
+  } finally {
+    previewLoading.value = false
+  }
+}
+
+async function remove(t: any) {
+  if (!confirm(`删除表格「${t.name}」？`)) return
+  try {
+    await apiFetch(`/api/tables/${encodeURIComponent(t.id)}`, { method: 'DELETE' })
+    await load()
+  } catch (e: any) {
+    alert(e?.message || '删除失败')
+  }
+}
+
+onMounted(load)
+</script>

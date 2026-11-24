@@ -1,0 +1,29 @@
+export async function apiFetch<T = any>(url: string, options: RequestInit = {}): Promise<T> {
+  const res = await fetch(url, {
+    credentials: 'include',
+    headers: {
+      'Content-Type': 'application/json',
+      ...(options.headers || {}),
+    },
+    ...options,
+  })
+  const text = await res.text()
+  let data: any = null
+  try {
+    data = text ? JSON.parse(text) : null
+  } catch {
+    data = text
+  }
+  if (!res.ok) {
+    const msg = (data && (data.error || data.message)) || `请求失败: ${res.status}`
+    // A removed member or expired cookie: send the user back to the login page once.
+    if (res.status === 401 && !url.startsWith('/api/auth/login') && !url.startsWith('/api/auth/me')) {
+      const here = window.location.pathname + window.location.search
+      if (!window.location.pathname.startsWith('/login')) {
+        window.location.assign(`/login?redirect=${encodeURIComponent(here)}`)
+      }
+    }
+    throw new Error(msg)
+  }
+  return data as T
+}

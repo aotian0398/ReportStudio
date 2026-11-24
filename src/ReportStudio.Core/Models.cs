@@ -1,0 +1,376 @@
+using System.Text.Json.Serialization;
+
+namespace ReportStudio.Models;
+
+public static class ProjectDefaults
+{
+    public const string DefaultName = "默认项目";
+
+    public static string Normalize(string? value)
+    {
+        var name = (value ?? "").Trim();
+        return name.Length == 0 ? DefaultName : name.Length > 40 ? name[..40] : name;
+    }
+}
+
+public sealed class DataSourceDefinition
+{
+    public string Id { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string Project { get; set; } = ProjectDefaults.DefaultName;
+
+    /// <summary>excel | sqlite | mysql</summary>
+    public string Type { get; set; } = "excel";
+
+    /// <summary>Excel file path, or SQLite database path.</summary>
+    public string FilePath { get; set; } = "";
+
+    /// <summary>Additional Excel files merged into this source (same sheet / header / columns).</summary>
+    public List<string> ExtraFiles { get; set; } = new();
+
+    /// <summary>When set, merged rows get a column with this name holding the source file name.</summary>
+    public string? SourceFileNameColumn { get; set; }
+
+    /// <summary>ADO.NET connection string for MySQL. SQLite may also use one instead of <see cref="FilePath"/>.</summary>
+    public string? ConnectionString { get; set; }
+
+    /// <summary>Database table or view to read. Optional when <see cref="DbSql"/> is set.</summary>
+    public string? Table { get; set; }
+
+    /// <summary>Optional SELECT used to read the database source instead of <see cref="Table"/>.</summary>
+    public string? DbSql { get; set; }
+
+    /// <summary>Optional row limit applied when reading a database source.</summary>
+    public int? MaxRows { get; set; }
+
+    public string Sheet { get; set; } = "";
+    public int HeaderRow { get; set; } = 1;
+    public int HeaderRowCount { get; set; } = 1;
+    public string? Range { get; set; }
+    public int? DataStartRow { get; set; }
+    public bool ForwardFillMerged { get; set; } = true;
+    public bool SkipHiddenRows { get; set; } = true;
+    public bool StopAtTotalRow { get; set; } = true;
+    public Dictionary<string, string> TypeOverrides { get; set; } = new();
+    public string? Description { get; set; }
+
+    /// <summary>Optional: only keep these columns (in order). Empty means keep all.</summary>
+    public List<string> SelectedColumns { get; set; } = new();
+
+    /// <summary>Row filter conditions applied when loading.</summary>
+    public List<FilterDefinition> Filters { get; set; } = new();
+
+    /// <summary>Optional SQL WHERE fragment applied after loading (DuckDB syntax), e.g. amount &gt; 100 AND status = 'OK'.</summary>
+    public string? RowFilterSql { get; set; }
+
+    /// <summary>If set, load the source then run this full SELECT (DuckDB) to produce the dataset.</summary>
+    public string? CustomSql { get; set; }
+
+    public DateTime UpdatedAt { get; set; } = DateTime.Now;
+
+    [JsonIgnore]
+    public bool IsSqlite => string.Equals(Type, "sqlite", StringComparison.OrdinalIgnoreCase);
+
+    [JsonIgnore]
+    public bool IsMySql => string.Equals(Type, "mysql", StringComparison.OrdinalIgnoreCase) ||
+                           string.Equals(Type, "mariadb", StringComparison.OrdinalIgnoreCase);
+
+    [JsonIgnore]
+    public bool IsDatabase => IsSqlite || IsMySql;
+
+    [JsonIgnore]
+    public bool IsExcel => !IsDatabase;
+
+    /// <summary>Primary Excel file followed by any extra files, as configured (relative or absolute).</summary>
+    [JsonIgnore]
+    public IReadOnlyList<string> ExcelFiles
+    {
+        get
+        {
+            var files = new List<string>();
+            if (!string.IsNullOrWhiteSpace(FilePath)) files.Add(FilePath.Trim());
+            if (ExtraFiles is { Count: > 0 })
+                files.AddRange(ExtraFiles.Where(f => !string.IsNullOrWhiteSpace(f)).Select(f => f.Trim()));
+            return files;
+        }
+    }
+
+    /// <summary>True when this source merges more than one Excel file.</summary>
+    [JsonIgnore]
+    public bool IsMerged => ExcelFiles.Count > 1;
+}
+
+public sealed class FilterDefinition
+{
+    public string Field { get; set; } = "";
+    public string Operator { get; set; } = "=";
+    public string Value { get; set; } = "";
+}
+
+/// <summary>One column of a <see cref="TableDefinition"/>.</summary>
+public sealed class TableColumn
+{
+    public string Name { get; set; } = "";
+
+    /// <summary>field | agg | expression</summary>
+    public string Kind { get; set; } = "field";
+
+    /// <summary>Source field for field/agg columns.</summary>
+    public string? Field { get; set; }
+
+    /// <summary>Aggregation for agg columns (sum, count, ...).</summary>
+    public string? Agg { get; set; }
+
+    /// <summary>Expression over other column names, e.g. [合格数] / [送检数].</summary>
+    public string? Expression { get; set; }
+
+    /// <summary>Optional condition applied to this aggregate column only (conditional count/sum).</summary>
+    public List<FilterDefinition> Filters { get; set; } = new();
+
+    public string? Format { get; set; }
+
+    [JsonIgnore]
+    public bool IsField => Kind.Equals("field", StringComparison.OrdinalIgnoreCase);
+
+    [JsonIgnore]
+    public bool IsAgg => Kind.Equals("agg", StringComparison.OrdinalIgnoreCase);
+
+    [JsonIgnore]
+    public bool IsExpression => Kind.Equals("expression", StringComparison.OrdinalIgnoreCase);
+}
+
+/// <summary>One equality pair of a table join.</summary>
+public sealed class JoinField
+{
+    /// <summary>Field on an already-joined source; may be written as "alias.field".</summary>
+    public string Left { get; set; } = "";
+
+    /// <summary>Field on the newly joined source; may be written as "alias.field".</summary>
+    public string Right { get; set; } = "";
+}
+
+/// <summary>An extra datasource joined into a table.</summary>
+public sealed class TableJoin
+{
+    public string SourceId { get; set; } = "";
+
+    /// <summary>Table alias; defaults to the datasource ID.</summary>
+    public string? Alias { get; set; }
+
+    /// <summary>inner | left | right | full</summary>
+    public string Type { get; set; } = "inner";
+
+    public List<JoinField> On { get; set; } = new();
+}
+
+/// <summary>
+/// A saved, tag-addressable table: a filtered detail list, a grouped aggregation,
+/// a join of several datasources, or hand-written SQL. Rendered by {{#t:ID}}.
+/// </summary>
+public sealed class TableDefinition
+{
+    public string Id { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string Project { get; set; } = ProjectDefaults.DefaultName;
+    public string SourceId { get; set; } = "";
+
+    /// <summary>Extra datasources joined to <see cref="SourceId"/>.</summary>
+    public List<TableJoin> Joins { get; set; } = new();
+
+    public string? GroupBy { get; set; }
+    public List<TableColumn> Columns { get; set; } = new();
+    public List<FilterDefinition> Filters { get; set; } = new();
+
+    /// <summary>Hand-written SELECT; when set, the structured columns/group/filters are ignored.</summary>
+    public string? Sql { get; set; }
+
+    /// <summary>Datasources to load before running <see cref="Sql"/>.</summary>
+    public List<string> SourceIds { get; set; } = new();
+
+    /// <summary>Output column name (or source field) to sort by.</summary>
+    public string? OrderBy { get; set; }
+
+    public bool Descending { get; set; }
+    public int? Limit { get; set; }
+    public string? Description { get; set; }
+
+    /// <summary>
+    /// Default display format for numeric columns that do not set their own format.
+    /// null/empty keeps <c>#,##0.##</c>; use <c>0.##</c> or <c>0</c> for no thousand separators.
+    /// </summary>
+    public string? NumberFormat { get; set; }
+
+    public DateTime UpdatedAt { get; set; } = DateTime.Now;
+
+    /// <summary>Snapshot comparison: null | prev | yoy | both.</summary>
+    public string? CompareMode { get; set; }
+
+    /// <summary>Column used to align rows with the snapshot table (defaults to the group field).</summary>
+    public string? CompareKey { get; set; }
+
+    /// <summary>Suffix appended to previous-period columns.</summary>
+    public string CompareSuffix { get; set; } = "_上期";
+
+    /// <summary>Suffix appended to last-year columns.</summary>
+    public string CompareYoySuffix { get; set; } = "_同比";
+
+    /// <summary>Append rows that only exist in the comparison snapshot.</summary>
+    public bool CompareAppendMissing { get; set; } = true;
+
+    [JsonIgnore]
+    public bool IsSql => !string.IsNullOrWhiteSpace(Sql);
+
+    [JsonIgnore]
+    public bool IsGrouped => !IsSql && !string.IsNullOrWhiteSpace(GroupBy);
+}
+
+public sealed class MetricDefinition
+{
+    public string Id { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string Project { get; set; } = ProjectDefaults.DefaultName;
+    public string? Description { get; set; }
+    public string? SourceId { get; set; }
+    public string? Agg { get; set; }
+    public string? Field { get; set; }
+    public string? GroupBy { get; set; }
+    public string? OrderBy { get; set; }
+    public bool Descending { get; set; }
+    public string? Expression { get; set; }
+
+    /// <summary>Hand-written SELECT returning one value, or two columns (category, value).</summary>
+    public string? Sql { get; set; }
+
+    /// <summary>Datasources to load before running <see cref="Sql"/>.</summary>
+    public List<string> SourceIds { get; set; } = new();
+
+    public List<FilterDefinition> Filters { get; set; } = new();
+    public string Format { get; set; } = "";
+    public string? Unit { get; set; }
+    public DateTime UpdatedAt { get; set; } = DateTime.Now;
+
+    [JsonIgnore]
+    public bool IsSql => !string.IsNullOrWhiteSpace(Sql);
+
+    [JsonIgnore]
+    public bool IsSeries => !IsSql && !string.IsNullOrWhiteSpace(GroupBy);
+
+    [JsonIgnore]
+    public bool IsDerived => !IsSql && !string.IsNullOrWhiteSpace(Expression);
+}
+
+public sealed class TemplateDefinition
+{
+    public string Id { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string Project { get; set; } = ProjectDefaults.DefaultName;
+    public string FileName { get; set; } = "";
+    public long Size { get; set; }
+    public string? Description { get; set; }
+    public string Type { get; set; } = "docx"; // docx | html | pptx
+    public DateTime UploadedAt { get; set; } = DateTime.Now;
+}
+
+public sealed class TemplateTag
+{
+    public string Raw { get; set; } = "";
+    public string Kind { get; set; } = "inline"; // inline | table | param | chart
+    public string Name { get; set; } = "";
+    public string? Dataset { get; set; }
+    public string? Field { get; set; }
+    public string? Format { get; set; }
+    public string? Location { get; set; }
+    public bool Resolved { get; set; }
+}
+
+public sealed class ChartInfo
+{
+    public string Part { get; set; } = "";
+    public string? Title { get; set; }
+    public string? Kind { get; set; }
+    public List<string> Series { get; set; } = new();
+    public bool HasEmbeddedWorkbook { get; set; }
+}
+
+public sealed class TemplateScanResult
+{
+    public List<TemplateTag> Tags { get; set; } = new();
+    public List<string> Params { get; set; } = new();
+    public List<string> Datasets { get; set; } = new();
+    public List<string> Metrics { get; set; } = new();
+    public List<ChartInfo> Charts { get; set; } = new();
+    public List<string> Warnings { get; set; } = new();
+}
+
+public sealed class MetricSeries
+{
+    public string Name { get; set; } = "";
+    public List<string> Categories { get; set; } = new();
+    public List<double> Values { get; set; } = new();
+}
+
+public sealed class MetricResult
+{
+    public string Id { get; set; } = "";
+    public string Name { get; set; } = "";
+    public bool IsSeries { get; set; }
+    public object? Value { get; set; }
+    public string Display { get; set; } = "";
+    public MetricSeries? Series { get; set; }
+}
+
+public sealed class RenderRequest
+{
+    public string TemplateId { get; set; } = "";
+    public Dictionary<string, string> Params { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    public string? FileName { get; set; }
+}
+
+public sealed class RenderResult
+{
+    public string FileName { get; set; } = "";
+    public string DownloadUrl { get; set; } = "";
+    public List<string> Warnings { get; set; } = new();
+    public int MetricCount { get; set; }
+    public long Size { get; set; }
+}
+
+public sealed class PreviewInfo
+{
+    public List<ColumnInfo> Columns { get; set; } = new();
+    public List<object?[]> Rows { get; set; } = new();
+    public int TotalRows { get; set; }
+    public List<string> Warnings { get; set; } = new();
+}
+
+public sealed class ColumnInfo
+{
+    public string Name { get; set; } = "";
+    public string Type { get; set; } = "Text";
+
+    /// <summary>Optional display format for this column (tables can set it; datasources leave it null).</summary>
+    public string? Format { get; set; }
+}
+
+public sealed class TableData
+{
+    public string Name { get; set; } = "";
+    public List<ColumnInfo> Columns { get; set; } = new();
+    public List<object?[]> Rows { get; set; } = new();
+    public List<string> Warnings { get; set; } = new();
+
+    public int IndexOf(string field) =>
+        Columns.FindIndex(c => string.Equals(c.Name, field?.Trim(), StringComparison.OrdinalIgnoreCase));
+
+    public object? Get(object?[] row, string field)
+    {
+        var i = IndexOf(field);
+        return i >= 0 && i < row.Length ? row[i] : null;
+    }
+}
+
+public sealed class WorkbookInfo
+{
+    public List<string> Sheets { get; set; } = new();
+    public List<string> NamedRanges { get; set; } = new();
+}

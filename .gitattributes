@@ -1,0 +1,19 @@
+# Normalize line endings in the index; working tree keeps whatever the editor wrote.
+* text=auto
+
+# Binary formats that must never be normalized or diffed as text.
+*.docx binary
+*.xlsx binary
+*.xlsm binary
+*.pptx binary
+*.db binary
+*.gz binary
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.webp binary
+*.ttf binary
+*.woff binary
+*.woff2 binary
+*.eot binary

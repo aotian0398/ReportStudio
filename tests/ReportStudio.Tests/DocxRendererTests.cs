@@ -1,0 +1,234 @@
+using DocumentFormat.OpenXml;
+using DocumentFormat.OpenXml.Packaging;
+using DocumentFormat.OpenXml.Wordprocessing;
+using ReportStudio.Data;
+using ReportStudio.Docx;
+using ReportStudio.Metrics;
+using ReportStudio.Models;
+using ReportStudio.Tables;
+using Xunit;
+
+namespace ReportStudio.Tests;
+
+public class DocxRendererTests
+{
+    private static DocxRenderer Renderer(TestEnv env)
+    {
+        var xlsx = new XlsxService(env.Paths);
+        return new DocxRenderer(env.Store, xlsx, new MetricEngine(env.Store, xlsx), new TableEngine(env.Store, xlsx));
+    }
+
+    private static void WriteTemplate(string path)
+    {
+        using var document = WordprocessingDocument.Create(path, WordprocessingDocumentType.Document);
+        var main = document.AddMainDocumentPart();
+        var body = new Body();
+
+        // Inline metric deliberately split across runs, the way Word often stores it.
+        body.Append(new Paragraph(
+            new Run(new Text("合计 ") { Space = SpaceProcessingModeValues.Preserve }),
+            new Run(new Text("{{m:")),
+            new Run(new Text("m_count}}")),
+            new Run(new Text(" 条"))));
+
+        body.Append(new Paragraph(new Run(new Text("统计周期：{{p:period}}"))));
+
+        var row = new TableRow(
+            Cell("{{#t:ds_test}}{{t:ds_test.__index}}"),
+            Cell("{{t:ds_test.名称}}"),
+            Cell("{{t:ds_test.数量}}"));
+
+        body.Append(new Table(row));
+        main.Document = new Document(body);
+        main.Document.Save();
+    }
+
+    private static TableCell Cell(string text) => new(new Paragraph(new Run(new Text(text))));
+
+    [Fact]
+    public void Replaces_inline_tags_and_expands_table_rows()
+    {
+        using var env = new TestEnv();
+        var template = env.PathOf("template.docx");
+        WriteTemplate(template);
+
+        var warnings = new List<string>();
+        var bytes = Renderer(env).Render(template, new Dictionary<string, string> { ["period"] = "2026Q1" }, warnings);
+
+        Assert.Empty(warnings);
+        using var stream = new MemoryStream(bytes);
+        using var document = WordprocessingDocument.Open(stream, false);
+        var body = document.MainDocumentPart!.Document.Body!;
+        var text = string.Concat(body.Descendants<Text>().Select(t => t.Text));
+
+        Assert.Contains("合计 3 条", text);
+        Assert.Contains("统计周期：2026Q1", text);
+        Assert.DoesNotContain("{{", text);
+
+        var rows = body.Descendants<TableRow>().ToList();
+        Assert.Equal(3, rows.Count);
+        Assert.Equal("1A1", RowText(rows[0]));
+        Assert.Equal("3C3", RowText(rows[2]));
+        Assert.All(rows, r => Assert.NotNull(r.TableRowProperties?.GetFirstChild<CantSplit>()));
+    }
+
+    [Fact]
+    public void Removes_the_template_row_when_every_data_row_is_hidden()
+    {
+        using var env = new TestEnv();
+        var empty = env.PathOf("hidden.xlsx");
+        using (var wb = new ClosedXML.Excel.XLWorkbook())
+        {
+            var ws = wb.AddWorksheet("空表");
+            ws.Cell(1, 1).Value = "名称";
+            ws.Cell(2, 1).Value = "隐藏";
+            ws.Cell(3, 1).Value = "隐藏";
+            ws.Row(2).Hide();
+            ws.Row(3).Hide();
+            wb.SaveAs(empty);
+        }
+        env.Store.DataSources.Add(new DataSourceDefinition
+        {
+            Id = "ds_empty",
+            Name = "空数据",
+            FilePath = "hidden.xlsx",
+            Sheet = "空表",
+            HeaderRow = 1,
+            SkipHiddenRows = true
+        });
+
+        var template = env.PathOf("empty.docx");
+        using (var document = WordprocessingDocument.Create(template, WordprocessingDocumentType.Document))
+        {
+            var main = document.AddMainDocumentPart();
+            main.Document = new Document(new Body(new Table(new TableRow(
+                Cell("{{#t:ds_empty}}"),
+                Cell("{{t:ds_empty.名称}}")))));
+            main.Document.Save();
+        }
+
+        var warnings = new List<string>();
+        var bytes = Renderer(env).Render(template, new Dictionary<string, string>(), warnings);
+
+        using var stream = new MemoryStream(bytes);
+        using var result = WordprocessingDocument.Open(stream, false);
+        Assert.Empty(result.MainDocumentPart!.Document.Body!.Descendants<TableRow>());
+        Assert.Contains(warnings, w => w.Contains("没有数据"));
+    }
+
+    [Fact]
+    public void Warns_when_a_series_metric_is_used_inline()
+    {
+        using var env = new TestEnv();
+        var template = env.PathOf("series.docx");
+
+        using (var document = WordprocessingDocument.Create(template, WordprocessingDocumentType.Document))
+        {
+            var main = document.AddMainDocumentPart();
+            main.Document = new Document(new Body(new Paragraph(new Run(new Text("{{m:m_by_cat}}")))));
+            main.Document.Save();
+        }
+
+        var warnings = new List<string>();
+        Renderer(env).Render(template, new Dictionary<string, string>(), warnings);
+
+        Assert.Contains(warnings, w => w.Contains("序列度量"));
+    }
+
+    [Fact]
+    public void Warns_when_a_parameter_is_missing()
+    {
+        using var env = new TestEnv();
+        var template = env.PathOf("param.docx");
+
+        using (var document = WordprocessingDocument.Create(template, WordprocessingDocumentType.Document))
+        {
+            var main = document.AddMainDocumentPart();
+            main.Document = new Document(new Body(new Paragraph(new Run(new Text("{{p:period}}")))));
+            main.Document.Save();
+        }
+
+        var warnings = new List<string>();
+        Renderer(env).Render(template, new Dictionary<string, string>(), warnings);
+
+        Assert.Contains(warnings, w => w.Contains("模板参数未提供"));
+    }
+
+    private static string RowText(TableRow row) => string.Concat(row.Descendants<Text>().Select(t => t.Text));
+
+    [Fact]
+    public void Renders_a_saved_table_definition()
+    {
+        using var env = new TestEnv();
+        env.Store.Tables.Add(new TableDefinition
+        {
+            Id = "tbl_cat",
+            Name = "类别汇总",
+            SourceId = TestEnv.SourceId,
+            GroupBy = "类别",
+            Columns =
+            {
+                new TableColumn { Name = "送检数", Kind = "agg", Agg = "count" },
+                new TableColumn { Name = "数量合计", Kind = "agg", Agg = "sum", Field = "数量" },
+                new TableColumn { Name = "均值", Kind = "expression", Expression = "[数量合计] / [送检数]" }
+            },
+            OrderBy = "送检数",
+            Descending = true
+        });
+
+        var template = env.PathOf("table.docx");
+        using (var document = WordprocessingDocument.Create(template, WordprocessingDocumentType.Document))
+        {
+            var main = document.AddMainDocumentPart();
+            var row = new TableRow(
+                Cell("{{#t:tbl_cat}}{{t:tbl_cat.类别}}"),
+                Cell("{{t:类别汇总.送检数}}"),   // id or name both resolve
+                Cell("{{t:tbl_cat.均值|0.00}}"));
+            main.Document = new Document(new Body(new Table(row)));
+            main.Document.Save();
+        }
+
+        var warnings = new List<string>();
+        var bytes = Renderer(env).Render(template, new Dictionary<string, string>(), warnings);
+
+        Assert.Empty(warnings);
+        using var stream = new MemoryStream(bytes);
+        using var result = WordprocessingDocument.Open(stream, false);
+        var rows = result.MainDocumentPart!.Document.Body!.Descendants<TableRow>().ToList();
+
+        Assert.Equal(2, rows.Count);
+        Assert.Equal(new[] { "甲", "2", "2.00" }, Cells(rows[0]));
+        Assert.Equal(new[] { "乙", "1", "2.00" }, Cells(rows[1]));
+    }
+
+    [Fact]
+    public void Warns_when_a_table_definition_fails()
+    {
+        using var env = new TestEnv();
+        env.Store.Tables.Add(new TableDefinition
+        {
+            Id = "tbl_bad",
+            Name = "坏表格",
+            SourceId = TestEnv.SourceId,
+            Columns = { new TableColumn { Name = "列", Kind = "field", Field = "没有这个字段" } }
+        });
+
+        var template = env.PathOf("bad.docx");
+        using (var document = WordprocessingDocument.Create(template, WordprocessingDocumentType.Document))
+        {
+            var main = document.AddMainDocumentPart();
+            main.Document = new Document(new Body(new Table(new TableRow(
+                Cell("{{#t:tbl_bad}}"),
+                Cell("{{t:tbl_bad.列}}")))));
+            main.Document.Save();
+        }
+
+        var warnings = new List<string>();
+        Renderer(env).Render(template, new Dictionary<string, string>(), warnings);
+
+        Assert.Contains(warnings, w => w.Contains("坏表格") && w.Contains("生成失败"));
+    }
+
+    private static string[] Cells(TableRow row) =>
+        row.Elements<TableCell>().Select(c => string.Concat(c.Descendants<Text>().Select(t => t.Text))).ToArray();
+}

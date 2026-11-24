@@ -1,0 +1,1204 @@
+<template>
+  <div class="designer" :class="{ 'is-preview': preview }">
+    <v-progress-linear v-if="loading" indeterminate color="primary" class="designer-loading" />
+
+    <template v-else-if="dashboard">
+      <div class="designer-toolbar">
+        <v-btn icon="mdi-arrow-left" variant="text" title="返回看板列表" @click="goBack" />
+        <div class="designer-title">
+          <v-text-field
+            v-if="!preview"
+            v-model="dashboard.name"
+            density="compact"
+            variant="plain"
+            hide-details
+            class="name-field"
+            @update:model-value="dirty = true"
+          />
+          <span v-else class="preview-name">{{ dashboard.name }}</span>
+          <span class="designer-sub">{{ dashboard.project }} · {{ dashboard.width }}×{{ dashboard.height }}</span>
+        </div>
+
+        <div class="canvas-tabs">
+          <button
+            v-for="canvas in dashboard.canvases"
+            :key="canvas.id"
+            type="button"
+            class="canvas-tab"
+            :class="{ active: canvas.id === selectedCanvasId }"
+            @click="selectCanvas(canvas.id)"
+          >
+            {{ canvas.name }}
+            <span v-if="canvas.isStart" class="tab-star">起始</span>
+          </button>
+          <button v-if="!preview" type="button" class="canvas-tab add" title="新增画布" @click="addCanvas">＋</button>
+        </div>
+
+        <v-spacer />
+
+        <v-btn v-if="!preview" variant="text" prepend-icon="mdi-eye-outline" @click="togglePreview">预览</v-btn>
+        <v-btn v-else color="primary" variant="tonal" prepend-icon="mdi-pencil-outline" @click="togglePreview">退出预览</v-btn>
+        <v-btn v-if="!preview" color="primary" :loading="saving" prepend-icon="mdi-content-save-outline" @click="save()">保存</v-btn>
+        <v-menu location="bottom end">
+          <template #activator="{ props }">
+            <v-btn v-bind="props" variant="outlined" prepend-icon="mdi-download-outline" :loading="exporting">导出</v-btn>
+          </template>
+          <v-list density="compact">
+            <v-list-item @click="exportFile('html', false)">
+              <v-list-item-title>当前画布 · HTML</v-list-item-title>
+              <v-list-item-subtitle>单页离线查看</v-list-item-subtitle>
+            </v-list-item>
+            <v-list-item @click="exportFile('html', true)">
+              <v-list-item-title>全部画布 · HTML</v-list-item-title>
+              <v-list-item-subtitle>带画布导航的多页文件</v-list-item-subtitle>
+            </v-list-item>
+            <v-list-item @click="exportFile('pdf', false)">
+              <v-list-item-title>当前画布 · PDF</v-list-item-title>
+              <v-list-item-subtitle>需要服务器有 Word 或 LibreOffice</v-list-item-subtitle>
+            </v-list-item>
+          </v-list>
+        </v-menu>
+      </div>
+
+      <div class="designer-body">
+        <aside v-if="!preview" class="pa-panel">
+          <div class="panel-title">添加卡片</div>
+          <button v-for="item in cardTypes" :key="item.type" type="button" class="palette-btn" @click="addCard(item.type)">
+            <v-icon :icon="item.icon" size="20" />
+            <span>{{ item.title }}</span>
+          </button>
+          <div class="panel-hint">
+            拖动卡片移动位置，拖动四角缩放。数字卡片绑定标量度量值，图表卡片绑定序列度量值。
+          </div>
+          <div class="panel-hint">
+            画布缩放：{{ Math.round(scale * 100) }}%
+            <v-btn size="x-small" variant="text" @click="fitCanvas">适应窗口</v-btn>
+          </div>
+        </aside>
+
+        <div ref="workspaceRef" class="designer-workspace" @pointerdown.self="selectCard('')">
+          <div
+            class="canvas-frame"
+            :style="{ width: dashboard.width * scale + 'px', height: dashboard.height * scale + 'px' }"
+          >
+            <div ref="canvasRef" class="canvas" :style="canvasStyle" @pointerdown.self="selectCard('')">
+              <div
+                v-for="card in currentCanvas?.cards || []"
+                :key="card.id"
+                class="canvas-card"
+                :class="{
+                  selected: card.id === selectedCardId && !preview,
+                  linked: preview && card.linkCanvasId,
+                }"
+                :style="cardBoxStyle(card)"
+                @pointerdown.stop="beginDrag($event, card)"
+                @click.stop="onCardClick(card)"
+              >
+                <DashCard :card="card" :data="cardData[card.id]" :preview="preview" :loading="dataLoading" />
+
+                <div v-if="!preview && card.id === selectedCardId" class="handles">
+                  <span
+                    v-for="dir in handles"
+                    :key="dir"
+                    :class="['handle', dir]"
+                    @pointerdown.stop.prevent="beginDrag($event, card, dir)"
+                  />
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div v-if="!preview && !(currentCanvas?.cards || []).length" class="canvas-empty">
+            从左侧添加卡片开始设计
+          </div>
+        </div>
+
+        <aside v-if="!preview" class="props-panel">
+          <div class="props-scroll">
+            <template v-if="selectedCard">
+              <div class="panel-title">卡片设置</div>
+              <div class="prop-type">{{ typeLabel(selectedCard.type) }}</div>
+
+              <v-text-field
+                v-model="selectedCard.title"
+                label="标题"
+                density="compact"
+                variant="outlined"
+                hide-details
+                class="prop-field"
+                @update:model-value="touchCard"
+              />
+
+              <div class="prop-grid">
+                <v-text-field v-model.number="selectedCard.x" type="number" label="X" density="compact" variant="outlined" hide-details @change="clampCard(selectedCard)" />
+                <v-text-field v-model.number="selectedCard.y" type="number" label="Y" density="compact" variant="outlined" hide-details @change="clampCard(selectedCard)" />
+                <v-text-field v-model.number="selectedCard.w" type="number" label="宽" density="compact" variant="outlined" hide-details @change="clampCard(selectedCard)" />
+                <v-text-field v-model.number="selectedCard.h" type="number" label="高" density="compact" variant="outlined" hide-details @change="clampCard(selectedCard)" />
+              </div>
+
+              <v-select
+                v-model="selectedCard.linkCanvasId"
+                :items="linkOptions"
+                label="点击跳转到画布"
+                density="compact"
+                variant="outlined"
+                hide-details
+                clearable
+                class="prop-field"
+                @update:model-value="markDirty"
+              />
+
+              <template v-if="selectedCard.type === 'metric'">
+                <v-select
+                  v-model="selectedCard.metricId"
+                  :items="scalarMetricOptions"
+                  label="度量值（标量）"
+                  density="compact"
+                  variant="outlined"
+                  hide-details
+                  class="prop-field"
+                  @update:model-value="touchCardData"
+                />
+                <v-text-field v-model="selectedCard.format" label="格式（可留空）" placeholder="0.00%" density="compact" variant="outlined" hide-details class="prop-field" @update:model-value="touchCardData" />
+                <div class="prop-grid">
+                  <v-text-field v-model="selectedCard.prefix" label="前缀" density="compact" variant="outlined" hide-details @update:model-value="markDirty" />
+                  <v-text-field v-model="selectedCard.suffix" label="后缀" density="compact" variant="outlined" hide-details @update:model-value="markDirty" />
+                </div>
+                <v-text-field v-model.number="selectedCard.valueSize" type="number" label="数值字号" density="compact" variant="outlined" hide-details class="prop-field" @update:model-value="markDirty" />
+                <div class="prop-grid">
+                  <v-text-field v-model="selectedCard.color" type="color" label="数值颜色" density="compact" variant="outlined" hide-details @update:model-value="markDirty" />
+                  <v-select v-model="selectedCard.align" :items="alignOptions" label="对齐" density="compact" variant="outlined" hide-details @update:model-value="markDirty" />
+                </div>
+              </template>
+
+              <template v-else-if="selectedCard.type === 'chart'">
+                <v-select
+                  v-model="selectedCard.metricId"
+                  :items="metricOptions"
+                  label="度量值（分组序列）"
+                  density="compact"
+                  variant="outlined"
+                  hide-details
+                  class="prop-field"
+                  @update:model-value="touchCardData"
+                />
+                <v-select v-model="selectedCard.chartType" :items="chartTypeOptions" label="图表类型" density="compact" variant="outlined" hide-details class="prop-field" @update:model-value="markDirty" />
+                <v-text-field v-model="selectedCard.format" label="数值格式（可留空）" density="compact" variant="outlined" hide-details class="prop-field" @update:model-value="touchCardData" />
+                <div class="prop-grid">
+                  <v-checkbox v-model="selectedCard.showLegend" label="图例" density="compact" hide-details @update:model-value="markDirty" />
+                  <v-checkbox v-model="selectedCard.showValues" label="显示数值" density="compact" hide-details @update:model-value="markDirty" />
+                </div>
+                <v-text-field v-model="selectedCard.chartColor" type="color" label="主色" density="compact" variant="outlined" hide-details class="prop-field" @update:model-value="markDirty" />
+              </template>
+
+              <template v-else-if="selectedCard.type === 'table'">
+                <v-select
+                  v-model="selectedCard.tableId"
+                  :items="tableOptions"
+                  label="表格"
+                  density="compact"
+                  variant="outlined"
+                  hide-details
+                  class="prop-field"
+                  @update:model-value="touchCardData"
+                />
+                <div class="prop-grid">
+                  <v-text-field v-model.number="selectedCard.maxRows" type="number" label="最大行数" density="compact" variant="outlined" hide-details @update:model-value="touchCardData" />
+                  <v-text-field v-model.number="selectedCard.fontSize" type="number" label="字号" density="compact" variant="outlined" hide-details @update:model-value="markDirty" />
+                </div>
+              </template>
+
+              <template v-else-if="selectedCard.type === 'text'">
+                <v-textarea v-model="selectedCard.text" label="文本内容" density="compact" variant="outlined" rows="5" class="prop-field" @update:model-value="markDirty" />
+                <div class="prop-grid">
+                  <v-text-field v-model.number="selectedCard.fontSize" type="number" label="字号" density="compact" variant="outlined" hide-details @update:model-value="markDirty" />
+                  <v-text-field v-model="selectedCard.color" type="color" label="颜色" density="compact" variant="outlined" hide-details @update:model-value="markDirty" />
+                </div>
+                <div class="prop-grid">
+                  <v-checkbox v-model="selectedCard.bold" label="加粗" density="compact" hide-details @update:model-value="markDirty" />
+                  <v-checkbox v-model="selectedCard.italic" label="斜体" density="compact" hide-details @update:model-value="markDirty" />
+                </div>
+                <v-select v-model="selectedCard.align" :items="alignOptions" label="对齐" density="compact" variant="outlined" hide-details class="prop-field" @update:model-value="markDirty" />
+              </template>
+
+              <template v-else-if="selectedCard.type === 'image'">
+                <input ref="imageInput" type="file" accept="image/png,image/jpeg,image/gif,image/webp" hidden @change="onImageSelected" />
+                <div class="image-preview">
+                  <img v-if="selectedCard.imageName" :src="imageUrl(selectedCard.imageName)" alt="" />
+                  <div v-else class="image-empty">未选择图片</div>
+                </div>
+                <div class="d-flex ga-2 mt-2">
+                  <v-btn size="small" variant="outlined" prepend-icon="mdi-upload" :loading="uploading" @click="pickImage">上传图片</v-btn>
+                  <v-btn v-if="selectedCard.imageName" size="small" variant="text" color="error" @click="selectedCard.imageName = null; markDirty()">移除</v-btn>
+                </div>
+                <v-select v-model="selectedCard.fit" :items="fitOptions" label="填充方式" density="compact" variant="outlined" hide-details class="prop-field" @update:model-value="markDirty" />
+              </template>
+
+              <div class="prop-title">外观</div>
+              <div class="prop-grid">
+                <v-text-field v-model="selectedCard.background" type="color" label="背景" density="compact" variant="outlined" hide-details @update:model-value="markDirty" />
+                <v-text-field v-model="selectedCard.borderColor" type="color" label="边框" density="compact" variant="outlined" hide-details @update:model-value="markDirty" />
+              </div>
+              <div class="prop-grid">
+                <v-text-field v-model.number="selectedCard.cornerRadius" type="number" label="圆角" density="compact" variant="outlined" hide-details @update:model-value="markDirty" />
+                <v-checkbox v-model="selectedCard.shadow" label="阴影" density="compact" hide-details @update:model-value="markDirty" />
+              </div>
+
+              <div class="prop-actions">
+                <v-btn size="small" variant="text" prepend-icon="mdi-content-copy" @click="duplicateSelected">复制</v-btn>
+                <v-btn size="small" variant="text" prepend-icon="mdi-arrow-up-bold-box-outline" @click="moveLayer(1)">置顶</v-btn>
+                <v-btn size="small" variant="text" prepend-icon="mdi-arrow-down-bold-box-outline" @click="moveLayer(-1)">置底</v-btn>
+                <v-btn size="small" variant="text" color="error" prepend-icon="mdi-delete-outline" @click="removeSelected">删除</v-btn>
+              </div>
+            </template>
+
+            <template v-else>
+              <div class="panel-title">画布设置</div>
+              <v-text-field v-model="currentCanvas.name" label="画布名称" density="compact" variant="outlined" hide-details class="prop-field" @update:model-value="markDirty" />
+              <v-checkbox v-model="currentCanvas.isStart" label="设为起始画布" density="compact" hide-details @update:model-value="setStartCanvas(currentCanvas)" />
+              <div class="prop-title">看板</div>
+              <v-text-field v-model="dashboard.project" label="项目" density="compact" variant="outlined" hide-details class="prop-field" @update:model-value="markDirty" />
+              <div class="prop-grid">
+                <v-text-field v-model.number="dashboard.width" type="number" label="宽度 px" density="compact" variant="outlined" hide-details @update:model-value="onSizeChange" />
+                <v-text-field v-model.number="dashboard.height" type="number" label="高度 px" density="compact" variant="outlined" hide-details @update:model-value="onSizeChange" />
+              </div>
+              <v-text-field v-model="dashboard.background" type="color" label="画布背景" density="compact" variant="outlined" hide-details class="prop-field" @update:model-value="markDirty" />
+              <div class="panel-hint">画布大小对整张看板生效；卡片坐标相对画布左上角。</div>
+              <v-btn
+                v-if="dashboard.canvases.length > 1"
+                size="small"
+                variant="text"
+                color="error"
+                prepend-icon="mdi-delete-outline"
+                @click="deleteCanvas"
+              >删除当前画布</v-btn>
+            </template>
+          </div>
+        </aside>
+      </div>
+    </template>
+
+    <v-snackbar v-model="snack" :timeout="2600" location="bottom">
+      {{ snackText }}
+      <template #actions>
+        <v-btn variant="text" @click="snack = false">关闭</v-btn>
+      </template>
+    </v-snackbar>
+
+    <div v-if="exporting" class="export-mask">
+      <div class="export-box">
+        <v-progress-circular indeterminate color="primary" />
+        <div>正在生成文件…</div>
+      </div>
+    </div>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
+import { apiFetch } from '../lib/api'
+import DashCard from '../components/dashboard/DashCard.vue'
+
+const route = useRoute()
+const router = useRouter()
+
+const loading = ref(true)
+const saving = ref(false)
+const exporting = ref(false)
+const uploading = ref(false)
+const dashboard = ref<any>(null)
+const state = ref<any>(null)
+const selectedCanvasId = ref('')
+const selectedCardId = ref('')
+const preview = ref(route.query.preview === '1')
+const dirty = ref(false)
+const cardData = ref<Record<string, any>>({})
+const dataLoading = ref(false)
+const workspaceRef = ref<HTMLElement | null>(null)
+const canvasRef = ref<HTMLElement | null>(null)
+const imageInput = ref<HTMLInputElement | null>(null)
+const scale = ref(1)
+const snack = ref(false)
+const snackText = ref('')
+
+const handles = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w']
+
+const cardTypes = [
+  { type: 'metric', title: '数字卡片', icon: 'mdi-numeric' },
+  { type: 'chart', title: '图表卡片', icon: 'mdi-chart-bar' },
+  { type: 'table', title: '表格卡片', icon: 'mdi-table' },
+  { type: 'text', title: '文本卡片', icon: 'mdi-text-box-outline' },
+  { type: 'image', title: '图像卡片', icon: 'mdi-image-outline' },
+]
+
+const chartTypeOptions = [
+  { title: '柱状图', value: 'bar' },
+  { title: '折线图', value: 'line' },
+  { title: '面积图', value: 'area' },
+  { title: '饼图', value: 'pie' },
+  { title: '环形图', value: 'donut' },
+]
+const alignOptions = [
+  { title: '左对齐', value: 'left' },
+  { title: '居中', value: 'center' },
+  { title: '右对齐', value: 'right' },
+]
+const fitOptions = [
+  { title: '裁剪填满', value: 'cover' },
+  { title: '完整显示', value: 'contain' },
+]
+
+const metricOptions = computed(() =>
+  (state.value?.metrics || []).map((m: any) => ({ title: `${m.name}（${m.id}）`, value: m.id })),
+)
+const scalarMetricOptions = computed(() =>
+  (state.value?.metrics || [])
+    .filter((m: any) => !m.groupBy)
+    .map((m: any) => ({ title: `${m.name}（${m.id}）`, value: m.id })),
+)
+const tableOptions = computed(() =>
+  (state.value?.tables || []).map((t: any) => ({ title: `${t.name}（${t.id}）`, value: t.id })),
+)
+const linkOptions = computed(() =>
+  (dashboard.value?.canvases || []).map((c: any) => ({ title: c.name, value: c.id })),
+)
+
+const currentCanvas = computed(() => {
+  const list = dashboard.value?.canvases || []
+  return list.find((c: any) => c.id === selectedCanvasId.value) || list[0] || null
+})
+
+const selectedCard = computed(() => {
+  const cards = currentCanvas.value?.cards || []
+  return cards.find((c: any) => c.id === selectedCardId.value) || null
+})
+
+const canvasStyle = computed(() => {
+  const dash = dashboard.value
+  if (!dash) return {}
+  return {
+    width: dash.width + 'px',
+    height: dash.height + 'px',
+    background: dash.background || '#eef2f6',
+    transform: `scale(${scale.value})`,
+    transformOrigin: 'top left',
+  }
+})
+
+function cardBoxStyle(card: any) {
+  return {
+    left: card.x + 'px',
+    top: card.y + 'px',
+    width: card.w + 'px',
+    height: card.h + 'px',
+    zIndex: card.z || 0,
+  }
+}
+
+function typeLabel(type: string) {
+  return cardTypes.find((t) => t.type === type)?.title || type
+}
+
+function imageUrl(name: string) {
+  return `/api/images/${encodeURIComponent(name)}`
+}
+
+function newId(prefix: string) {
+  const random = (globalThis.crypto?.randomUUID?.() || Math.random().toString(16).slice(2)).replace(/-/g, '')
+  return `${prefix}_${random.slice(0, 12)}`
+}
+
+function notify(text: string) {
+  snackText.value = text
+  snack.value = true
+}
+
+function markDirty() {
+  dirty.value = true
+}
+
+function touchCard() {
+  markDirty()
+}
+
+function touchCardData() {
+  markDirty()
+  scheduleData()
+}
+
+function setStartCanvas(canvas: any) {
+  if (!canvas.isStart) {
+    canvas.isStart = true
+    return
+  }
+  for (const item of dashboard.value.canvases) item.isStart = item.id === canvas.id
+  markDirty()
+}
+
+function onSizeChange() {
+  dashboard.value.width = Math.max(320, Math.min(4000, Number(dashboard.value.width) || 1280))
+  dashboard.value.height = Math.max(240, Math.min(4000, Number(dashboard.value.height) || 800))
+  markDirty()
+  nextTick(fitCanvas)
+}
+
+function clampCard(card: any) {
+  const dash = dashboard.value
+  card.w = Math.max(60, Math.min(Number(card.w) || 300, dash.width))
+  card.h = Math.max(40, Math.min(Number(card.h) || 180, dash.height))
+  card.x = Math.max(0, Math.min(Number(card.x) || 0, dash.width - card.w))
+  card.y = Math.max(0, Math.min(Number(card.y) || 0, dash.height - card.h))
+  markDirty()
+}
+
+// ---------------------------------------------------------------- loading
+
+async function load() {
+  loading.value = true
+  try {
+    const [def, appState] = await Promise.all([
+      apiFetch<any>(`/api/dashboards/${encodeURIComponent(route.params.id as string)}`),
+      apiFetch<any>('/api/state'),
+    ])
+    dashboard.value = def
+    state.value = appState
+    selectedCanvasId.value = def.canvases?.find((c: any) => c.isStart)?.id || def.canvases?.[0]?.id || ''
+    await nextTick()
+    fitCanvas()
+    await loadData()
+  } catch (e: any) {
+    notify(e?.message || '加载看板失败')
+  } finally {
+    loading.value = false
+    await nextTick()
+    fitCanvas()
+  }
+}
+
+async function loadData() {
+  if (!dashboard.value || !currentCanvas.value) return
+  dataLoading.value = true
+  try {
+    const res = await apiFetch<any>('/api/dashboards/data', {
+      method: 'POST',
+      body: JSON.stringify({ dashboard: dashboard.value, canvasId: currentCanvas.value.id }),
+    })
+    cardData.value = res.cards || {}
+  } catch (e: any) {
+    cardData.value = {}
+    notify(e?.message || '数据加载失败')
+  } finally {
+    dataLoading.value = false
+  }
+}
+
+let dataTimer: ReturnType<typeof setTimeout> | null = null
+function scheduleData() {
+  if (dataTimer) clearTimeout(dataTimer)
+  dataTimer = setTimeout(loadData, 350)
+}
+
+watch(selectedCanvasId, async () => {
+  selectedCardId.value = ''
+  await nextTick()
+  fitCanvas()
+  await loadData()
+})
+
+// ---------------------------------------------------------------- save / export
+
+async function save(silent = false) {
+  if (!dashboard.value) return false
+  saving.value = true
+  try {
+    const saved = await apiFetch<any>('/api/dashboards', {
+      method: 'POST',
+      body: JSON.stringify(dashboard.value),
+    })
+    dashboard.value = saved
+    if (!saved.canvases.some((c: any) => c.id === selectedCanvasId.value)) {
+      selectedCanvasId.value = saved.canvases[0]?.id || ''
+    }
+    dirty.value = false
+    if (!silent) notify('已保存')
+    await loadData()
+    return true
+  } catch (e: any) {
+    notify(e?.message || '保存失败')
+    return false
+  } finally {
+    saving.value = false
+  }
+}
+
+async function exportFile(format: 'html' | 'pdf', all: boolean) {
+  if (dirty.value && !(await save(true))) return
+  exporting.value = true
+  try {
+    const id = encodeURIComponent(dashboard.value.id)
+    const canvas = encodeURIComponent(currentCanvas.value?.id || '')
+    const url = `/api/dashboards/${id}/export?format=${format}&canvasId=${canvas}${all ? '&all=1' : ''}`
+    const res = await fetch(url, { credentials: 'include' })
+    if (!res.ok) {
+      const data = await res.json().catch(() => null)
+      throw new Error(data?.error || `导出失败：${res.status}`)
+    }
+    const blob = await res.blob()
+    const link = document.createElement('a')
+    link.href = URL.createObjectURL(blob)
+    link.download = `${dashboard.value.name}.${format}`
+    document.body.appendChild(link)
+    link.click()
+    link.remove()
+    setTimeout(() => URL.revokeObjectURL(link.href), 4000)
+    notify('文件已生成')
+  } catch (e: any) {
+    notify(e?.message || '导出失败')
+  } finally {
+    exporting.value = false
+  }
+}
+
+// ---------------------------------------------------------------- canvas / cards
+
+function selectCanvas(id: string) {
+  if (id) selectedCanvasId.value = id
+}
+
+function addCanvas() {
+  const index = dashboard.value.canvases.length + 1
+  const canvas = { id: newId('canvas'), name: `画布 ${index}`, isStart: false, cards: [] }
+  dashboard.value.canvases.push(canvas)
+  selectedCanvasId.value = canvas.id
+  selectedCardId.value = ''
+  markDirty()
+}
+
+function deleteCanvas() {
+  if (dashboard.value.canvases.length <= 1) return
+  if (!confirm(`删除画布「${currentCanvas.value.name}」？画布上的卡片会一起删除。`)) return
+  const index = dashboard.value.canvases.findIndex((c: any) => c.id === currentCanvas.value.id)
+  dashboard.value.canvases.splice(index, 1)
+  if (!dashboard.value.canvases.some((c: any) => c.isStart)) dashboard.value.canvases[0].isStart = true
+  selectedCanvasId.value = dashboard.value.canvases[0].id
+  markDirty()
+}
+
+function findSpot(width: number, height: number) {
+  const dash = dashboard.value
+  const cards = currentCanvas.value.cards
+  const maxX = Math.max(0, dash.width - width)
+  const maxY = Math.max(0, dash.height - height)
+  let x = 40
+  let y = 40
+  let guard = 0
+  const hits = (cx: number, cy: number) =>
+    cards.some((c: any) => cx < c.x + c.w && cx + width > c.x && cy < c.y + c.h && cy + height > c.y)
+  while (hits(x, y) && guard++ < 400) {
+    x += 24
+    y += 24
+    if (x > maxX) {
+      x = 40
+      y += 24
+    }
+    if (y > maxY) {
+      y = 40
+      x += 24
+    }
+  }
+  return { x: Math.min(x, maxX), y: Math.min(y, maxY) }
+}
+
+function addCard(type: string) {
+  const defaults: Record<string, any> = {
+    metric: { w: 300, h: 170, title: '指标', valueSize: 44 },
+    chart: { w: 560, h: 340, title: '图表', chartType: 'bar' },
+    table: { w: 600, h: 380, title: '表格', maxRows: 12, fontSize: 12 },
+    text: { w: 360, h: 150, title: '', text: '在右侧属性面板编辑文本', fontSize: 16 },
+    image: { w: 340, h: 220, title: '图片' },
+  }
+  const config = defaults[type] || defaults.text
+  const spot = findSpot(config.w, config.h)
+  const card = {
+    id: newId('card'),
+    type,
+    x: spot.x,
+    y: spot.y,
+    z: Math.max(0, ...currentCanvas.value.cards.map((c: any) => c.z || 0)) + 1,
+    background: '#ffffff',
+    borderColor: '#e5e7eb',
+    cornerRadius: 10,
+    shadow: true,
+    color: '#111827',
+    align: 'left',
+    fontSize: 15,
+    fit: 'cover',
+    showLegend: true,
+    ...config,
+  }
+  currentCanvas.value.cards.push(card)
+  selectedCardId.value = card.id
+  markDirty()
+  scheduleData()
+}
+
+function selectCard(id: string) {
+  selectedCardId.value = id
+}
+
+function onCardClick(card: any) {
+  if (preview.value) {
+    if (card.linkCanvasId) selectCanvas(card.linkCanvasId)
+    return
+  }
+  selectedCardId.value = card.id
+}
+
+function removeSelected() {
+  if (!selectedCard.value) return
+  const cards = currentCanvas.value.cards
+  const index = cards.findIndex((c: any) => c.id === selectedCard.value.id)
+  if (index >= 0) cards.splice(index, 1)
+  selectedCardId.value = ''
+  markDirty()
+}
+
+function duplicateSelected() {
+  if (!selectedCard.value) return
+  const copy = JSON.parse(JSON.stringify(selectedCard.value))
+  copy.id = newId('card')
+  copy.x = Math.min(copy.x + 20, dashboard.value.width - copy.w)
+  copy.y = Math.min(copy.y + 20, dashboard.value.height - copy.h)
+  copy.z = Math.max(0, ...currentCanvas.value.cards.map((c: any) => c.z || 0)) + 1
+  currentCanvas.value.cards.push(copy)
+  selectedCardId.value = copy.id
+  markDirty()
+  scheduleData()
+}
+
+function moveLayer(direction: number) {
+  if (!selectedCard.value) return
+  const cards = currentCanvas.value.cards
+  const zs = cards.map((c: any) => c.z || 0)
+  selectedCard.value.z = direction > 0 ? Math.max(...zs) + 1 : Math.min(...zs) - 1
+  markDirty()
+}
+
+// ---------------------------------------------------------------- drag / resize
+
+type DragState = {
+  card: any
+  dir: string
+  sx: number
+  sy: number
+  ox: number
+  oy: number
+  ow: number
+  oh: number
+}
+const drag = ref<DragState | null>(null)
+
+function beginDrag(event: PointerEvent, card: any, dir = '') {
+  if (preview.value || event.button !== 0) return
+  selectedCardId.value = card.id
+  drag.value = {
+    card,
+    dir,
+    sx: event.clientX,
+    sy: event.clientY,
+    ox: card.x,
+    oy: card.y,
+    ow: card.w,
+    oh: card.h,
+  }
+  document.body.style.userSelect = 'none'
+  window.addEventListener('pointermove', onDragMove)
+  window.addEventListener('pointerup', endDrag, { once: true })
+  event.preventDefault()
+}
+
+function onDragMove(event: PointerEvent) {
+  const state = drag.value
+  if (!state) return
+  const dx = (event.clientX - state.sx) / scale.value
+  const dy = (event.clientY - state.sy) / scale.value
+  const dash = dashboard.value
+  const snap = (value: number) => Math.round(value / 4) * 4
+  const card = state.card
+
+  if (!state.dir) {
+    card.x = Math.max(0, Math.min(snap(state.ox + dx), dash.width - card.w))
+    card.y = Math.max(0, Math.min(snap(state.oy + dy), dash.height - card.h))
+  } else {
+    if (state.dir.includes('e')) {
+      card.w = Math.max(80, Math.min(snap(state.ow + dx), dash.width - card.x))
+    }
+    if (state.dir.includes('s')) {
+      card.h = Math.max(60, Math.min(snap(state.oh + dy), dash.height - card.y))
+    }
+    if (state.dir.includes('w')) {
+      const nextX = Math.max(0, Math.min(snap(state.ox + dx), state.ox + state.ow - 80))
+      card.x = nextX
+      card.w = state.ow + (state.ox - nextX)
+    }
+    if (state.dir.includes('n')) {
+      const nextY = Math.max(0, Math.min(snap(state.oy + dy), state.oy + state.oh - 60))
+      card.y = nextY
+      card.h = state.oh + (state.oy - nextY)
+    }
+  }
+  dirty.value = true
+}
+
+function endDrag() {
+  drag.value = null
+  document.body.style.userSelect = ''
+  window.removeEventListener('pointermove', onDragMove)
+}
+
+// ---------------------------------------------------------------- preview / zoom
+
+function togglePreview() {
+  preview.value = !preview.value
+  selectedCardId.value = ''
+  nextTick(() => {
+    fitCanvas()
+    if (preview.value) loadData()
+  })
+}
+
+function fitCanvas() {
+  const el = workspaceRef.value
+  const dash = dashboard.value
+  if (!el || !dash) return
+  const availableW = Math.max(200, el.clientWidth - 72)
+  const availableH = Math.max(160, el.clientHeight - 72)
+  const next = Math.min(availableW / dash.width, availableH / dash.height, 1)
+  scale.value = Math.max(0.2, Math.floor(next * 100) / 100)
+}
+
+function onResize() {
+  fitCanvas()
+}
+
+// ---------------------------------------------------------------- image
+
+function pickImage() {
+  imageInput.value?.click()
+}
+
+async function onImageSelected(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file || !selectedCard.value) return
+  uploading.value = true
+  try {
+    const body = new FormData()
+    body.append('file', file)
+    const res = await fetch('/api/dashboard-images', { method: 'POST', body, credentials: 'include' })
+    const data = await res.json().catch(() => null)
+    if (!res.ok) throw new Error(data?.error || '上传失败')
+    selectedCard.value.imageName = data.name
+    markDirty()
+  } catch (e: any) {
+    notify(e?.message || '图片上传失败')
+  } finally {
+    uploading.value = false
+  }
+}
+
+// ---------------------------------------------------------------- keyboard / lifecycle
+
+function isTyping(target: EventTarget | null) {
+  const el = target as HTMLElement | null
+  if (!el) return false
+  const tag = el.tagName
+  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el.isContentEditable
+}
+
+function onKeydown(event: KeyboardEvent) {
+  if (preview.value || isTyping(event.target)) return
+  if (!selectedCard.value) return
+  if (event.key === 'Delete' || event.key === 'Backspace') {
+    event.preventDefault()
+    removeSelected()
+    return
+  }
+  const step = event.shiftKey ? 10 : 1
+  const card = selectedCard.value
+  if (event.key === 'ArrowLeft') { card.x = Math.max(0, card.x - step); markDirty(); event.preventDefault() }
+  if (event.key === 'ArrowRight') { card.x = Math.min(dashboard.value.width - card.w, card.x + step); markDirty(); event.preventDefault() }
+  if (event.key === 'ArrowUp') { card.y = Math.max(0, card.y - step); markDirty(); event.preventDefault() }
+  if (event.key === 'ArrowDown') { card.y = Math.min(dashboard.value.height - card.h, card.y + step); markDirty(); event.preventDefault() }
+}
+
+function beforeUnload(event: BeforeUnloadEvent) {
+  if (!dirty.value) return
+  event.preventDefault()
+  event.returnValue = ''
+}
+
+function goBack() {
+  router.push('/dashboards')
+}
+
+onBeforeRouteLeave(() => {
+  if (dirty.value && !confirm('有未保存的修改，确定离开？')) return false
+})
+
+onMounted(() => {
+  load()
+  window.addEventListener('keydown', onKeydown)
+  window.addEventListener('resize', onResize)
+  window.addEventListener('beforeunload', beforeUnload)
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', onKeydown)
+  window.removeEventListener('resize', onResize)
+  window.removeEventListener('beforeunload', beforeUnload)
+  if (dataTimer) clearTimeout(dataTimer)
+})
+</script>
+
+<style scoped>
+.designer {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  overflow: hidden;
+  background: #f4f6f9;
+}
+
+.designer-loading {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 50;
+}
+
+.designer-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 14px;
+  background: #fff;
+  border-bottom: 1px solid #e5e7eb;
+  min-height: 58px;
+  flex-wrap: wrap;
+}
+
+.designer-title {
+  display: flex;
+  flex-direction: column;
+  min-width: 160px;
+}
+
+.name-field {
+  font-size: 1.05rem;
+  font-weight: 600;
+}
+
+.name-field :deep(input) {
+  font-weight: 600;
+}
+
+.preview-name {
+  font-size: 1.05rem;
+  font-weight: 600;
+}
+
+.designer-sub {
+  font-size: 12px;
+  color: #94a3b8;
+}
+
+.canvas-tabs {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  overflow-x: auto;
+  max-width: 46vw;
+  padding: 2px;
+}
+
+.canvas-tab {
+  border: 1px solid #e2e8f0;
+  background: #fff;
+  border-radius: 8px;
+  padding: 5px 12px;
+  font-size: 13px;
+  color: #475569;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.15s ease;
+}
+
+.canvas-tab:hover {
+  border-color: #0d9488;
+  color: #0d9488;
+}
+
+.canvas-tab.active {
+  background: #0d9488;
+  border-color: #0d9488;
+  color: #fff;
+}
+
+.canvas-tab.add {
+  font-weight: 700;
+  padding: 5px 10px;
+}
+
+.tab-star {
+  font-size: 10px;
+  opacity: 0.75;
+  margin-left: 4px;
+}
+
+.designer-body {
+  flex: 1 1 auto;
+  display: flex;
+  min-height: 0;
+}
+
+.pa-panel {
+  width: 176px;
+  flex: 0 0 176px;
+  background: #fff;
+  border-right: 1px solid #e5e7eb;
+  padding: 14px;
+  overflow-y: auto;
+}
+
+.panel-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: #334155;
+  margin: 4px 0 10px;
+}
+
+.palette-btn {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  margin-bottom: 8px;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  background: #fff;
+  color: #334155;
+  font-size: 13px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  text-align: left;
+}
+
+.palette-btn:hover {
+  border-color: #0d9488;
+  color: #0d9488;
+  background: #f0fdfa;
+}
+
+.panel-hint {
+  margin-top: 12px;
+  font-size: 12px;
+  line-height: 1.7;
+  color: #94a3b8;
+}
+
+.designer-workspace {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: auto;
+  padding: 36px;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  position: relative;
+  background-image: radial-gradient(#cbd5e1 1px, transparent 1px);
+  background-size: 18px 18px;
+}
+
+.canvas-frame {
+  position: relative;
+  flex: 0 0 auto;
+}
+
+.canvas {
+  position: relative;
+  overflow: hidden;
+  border-radius: 12px;
+  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.12);
+}
+
+.canvas-card {
+  position: absolute;
+  cursor: move;
+}
+
+.canvas-card.linked {
+  cursor: pointer;
+}
+
+.canvas-card.selected {
+  outline: 2px solid #0d9488;
+  outline-offset: 1px;
+  border-radius: 8px;
+}
+
+.canvas-card.selected :deep(.dash-card) {
+  box-shadow: none;
+}
+
+.handles {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.handle {
+  position: absolute;
+  width: 10px;
+  height: 10px;
+  border: 1.5px solid #0d9488;
+  background: #fff;
+  border-radius: 3px;
+  pointer-events: auto;
+}
+
+.handle.nw { left: -5px; top: -5px; cursor: nwse-resize; }
+.handle.n { left: calc(50% - 5px); top: -5px; cursor: ns-resize; }
+.handle.ne { right: -5px; top: -5px; cursor: nesw-resize; }
+.handle.e { right: -5px; top: calc(50% - 5px); cursor: ew-resize; }
+.handle.se { right: -5px; bottom: -5px; cursor: nwse-resize; }
+.handle.s { left: calc(50% - 5px); bottom: -5px; cursor: ns-resize; }
+.handle.sw { left: -5px; bottom: -5px; cursor: nesw-resize; }
+.handle.w { left: -5px; top: calc(50% - 5px); cursor: ew-resize; }
+
+.canvas-empty {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  color: #94a3b8;
+  font-size: 14px;
+  pointer-events: none;
+}
+
+.props-panel {
+  width: 300px;
+  flex: 0 0 300px;
+  background: #fff;
+  border-left: 1px solid #e5e7eb;
+  min-height: 0;
+}
+
+.props-scroll {
+  height: 100%;
+  overflow-y: auto;
+  padding: 14px;
+}
+
+.prop-type {
+  display: inline-block;
+  font-size: 12px;
+  color: #0d9488;
+  background: #f0fdfa;
+  border-radius: 999px;
+  padding: 2px 10px;
+  margin-bottom: 12px;
+}
+
+.prop-field {
+  margin-bottom: 10px;
+}
+
+.prop-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.prop-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: #64748b;
+  margin: 16px 0 8px;
+  padding-top: 10px;
+  border-top: 1px solid #f1f5f9;
+}
+
+.prop-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  margin-top: 16px;
+  padding-top: 10px;
+  border-top: 1px solid #f1f5f9;
+}
+
+.image-preview {
+  height: 120px;
+  border: 1px dashed #cbd5e1;
+  border-radius: 8px;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #f8fafc;
+}
+
+.image-preview img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+
+.image-empty {
+  font-size: 12px;
+  color: #94a3b8;
+}
+
+.export-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  background: rgba(15, 23, 42, 0.32);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.export-box {
+  background: #fff;
+  border-radius: 14px;
+  padding: 24px 32px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  font-size: 14px;
+  color: #334155;
+  box-shadow: 0 20px 50px rgba(15, 23, 42, 0.25);
+}
+
+.is-preview .designer-workspace {
+  padding: 24px;
+}
+
+.is-preview .canvas {
+  box-shadow: 0 18px 44px rgba(15, 23, 42, 0.16);
+}
+
+@media (max-width: 1100px) {
+  .props-panel { width: 260px; flex-basis: 260px; }
+  .pa-panel { width: 150px; flex-basis: 150px; }
+  .canvas-tabs { max-width: 34vw; }
+}
+</style>

@@ -1,0 +1,269 @@
+<template>
+  <div class="dash-card" :style="frameStyle">
+    <div class="card-inner" :style="innerStyle">
+      <div v-if="card.title" class="card-title">{{ card.title }}</div>
+      <div class="card-body">
+        <div v-if="loading" class="card-empty">加载中…</div>
+        <div v-else-if="error" class="card-error">{{ error }}</div>
+        <template v-else-if="card.type === 'metric'">
+          <div class="metric" :style="{ alignItems: alignItems, textAlign: card.align }">
+            <div
+              class="metric-value"
+              :style="{ fontSize: (card.valueSize || 42) + 'px', color: card.color || '#0f172a' }"
+            >{{ (card.prefix || '') + (metric?.display || '—') + (card.suffix || '') }}</div>
+            <div v-if="metric?.unit" class="metric-unit">{{ metric.unit }}</div>
+          </div>
+        </template>
+
+        <template v-else-if="card.type === 'chart'">
+          <DashChart
+            :chart-type="card.chartType"
+            :categories="metric?.categories || []"
+            :values="metric?.values || []"
+            :labels="metric?.valueLabels || []"
+            :points="metric?.points || []"
+            :x-axis="metric?.xAxis"
+            :y-axis="metric?.yAxis"
+            :size-axis="metric?.sizeAxis"
+            :color="card.chartColor || '#0d9488'"
+            :show-legend="card.showLegend !== false"
+            :show-values="!!card.showValues"
+          />
+        </template>
+
+        <template v-else-if="card.type === 'table'">
+          <div v-if="table && table.columns?.length" class="table-wrap">
+            <table :style="{ fontSize: (card.fontSize || 12) + 'px' }">
+              <thead>
+                <tr>
+                  <th v-for="(column, i) in table.columns" :key="i">{{ column }}</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="(row, ri) in table.rows || []" :key="ri">
+                  <td v-for="(cell, ci) in row" :key="ci">{{ cell }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <div v-if="table?.truncated" class="table-note">
+            共 {{ table.totalRows }} 行，显示前 {{ (table.rows || []).length }} 行
+          </div>
+        </template>
+
+        <template v-else-if="card.type === 'text'">
+          <div class="text-card" :style="textStyle">{{ renderedText }}</div>
+        </template>
+
+        <template v-else-if="card.type === 'image'">
+          <img v-if="imageUrl" class="card-image" :src="imageUrl" :style="{ objectFit: card.fit === 'contain' ? 'contain' : 'cover' }" alt="" />
+          <div v-else class="image-empty">未选择图片</div>
+        </template>
+
+        <div v-else class="card-empty">未知卡片类型</div>
+      </div>
+    </div>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { computed } from 'vue'
+import DashChart from './DashChart.vue'
+
+const props = defineProps<{
+  card: any
+  data?: any
+  preview?: boolean
+  loading?: boolean
+}>()
+
+const metric = computed(() => props.data?.metric)
+const table = computed(() => props.data?.table)
+const error = computed(() => props.data?.error || '')
+
+const alignItems = computed(() => {
+  if (props.card.align === 'center') return 'center'
+  if (props.card.align === 'right') return 'flex-end'
+  return 'flex-start'
+})
+
+const frameStyle = computed(() => {
+  const card = props.card
+  return {
+    background: card.transparent ? 'transparent' : card.background || '#ffffff',
+    border: card.borderColor ? `1px solid ${card.borderColor}` : 'none',
+    borderRadius: Math.max(0, Math.min(48, card.cornerRadius ?? 10)) + 'px',
+    boxShadow: card.transparent || card.shadow === false ? 'none' : '0 6px 18px rgba(15,23,42,.08)',
+  }
+})
+
+const innerStyle = computed(() => ({
+  padding: Math.max(0, Math.min(64, props.card.padding ?? 16)) + 'px',
+}))
+
+const renderedText = computed(() => {
+  const text = props.card.text || ''
+  const map = props.data?.placeholders || {}
+  const keyOf = (key: string) =>
+    Object.keys(map).find((k) => k.toLowerCase() === key.toLowerCase()) ?? ''
+  return text.replace(/\{\{\s*([A-Za-z0-9_.-]{1,40})\s*\}\}/g, (whole: string, key: string) => {
+    const found = keyOf(key)
+    return found ? String(map[found]) : whole
+  })
+})
+
+const textStyle = computed(() => ({
+  fontSize: Math.max(8, Math.min(96, props.card.fontSize || 15)) + 'px',
+  color: props.card.color || '#111827',
+  textAlign: props.card.align || 'left',
+  fontWeight: props.card.bold ? 700 : 400,
+  fontStyle: props.card.italic ? 'italic' : 'normal',
+}))
+
+const imageUrl = computed(() => {
+  const name = props.card.imageName
+  return name ? `/api/images/${encodeURIComponent(name)}` : ''
+})
+</script>
+
+<style scoped>
+.dash-card {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  transition: box-shadow 0.12s ease;
+}
+
+.card-inner {
+  height: 100%;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  overflow: hidden;
+}
+
+.card-title {
+  flex: 0 0 auto;
+  font-size: 13px;
+  font-weight: 600;
+  color: #64748b;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.card-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  position: relative;
+}
+
+.card-error {
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 8px;
+  text-align: center;
+  font-size: 12px;
+  color: #b91c1c;
+  background: #fef2f2;
+  border-radius: 8px;
+  white-space: pre-wrap;
+}
+
+.card-empty {
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #94a3b8;
+  font-size: 13px;
+}
+
+.metric {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 6px;
+}
+
+.metric-value {
+  font-weight: 700;
+  line-height: 1.12;
+  letter-spacing: -0.02em;
+  word-break: break-all;
+}
+
+.metric-unit {
+  font-size: 13px;
+  color: #94a3b8;
+}
+
+.text-card {
+  height: 100%;
+  overflow: hidden;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.card-image {
+  width: 100%;
+  height: 100%;
+  display: block;
+  border-radius: 6px;
+}
+
+.image-empty {
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px dashed #cbd5e1;
+  border-radius: 6px;
+  color: #94a3b8;
+  font-size: 13px;
+}
+
+.table-wrap {
+  height: 100%;
+  overflow: auto;
+}
+
+.table-wrap table {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+
+.table-wrap th {
+  position: sticky;
+  top: 0;
+  background: #f8fafc;
+  color: #475569;
+  font-weight: 600;
+  text-align: left;
+}
+
+.table-wrap th,
+.table-wrap td {
+  padding: 5px 8px;
+  border-bottom: 1px solid #eef2f7;
+  white-space: nowrap;
+}
+
+.table-wrap tbody tr:nth-child(even) {
+  background: #fbfcfe;
+}
+
+.table-note {
+  flex: 0 0 auto;
+  font-size: 11px;
+  color: #94a3b8;
+  padding-top: 4px;
+}
+</style>

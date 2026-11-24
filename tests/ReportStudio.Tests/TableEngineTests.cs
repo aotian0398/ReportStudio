@@ -1,0 +1,594 @@
+using ReportStudio.Data;
+using ReportStudio.Models;
+using ReportStudio.Storage;
+using ReportStudio.Tables;
+using Xunit;
+
+namespace ReportStudio.Tests;
+
+public class TableEngineTests
+{
+    private static TableEngine Engine(TestEnv env) => new(env.Store, new XlsxService(env.Paths));
+
+    private static TableData Build(TestEnv env, TableDefinition definition, IReadOnlyDictionary<string, string>? parameters = null)
+    {
+        using var db = new DuckDbSession();
+        return Engine(env).Build(definition, db, parameters);
+    }
+
+    private static TableDefinition Detail(params TableColumn[] columns) => new()
+    {
+        Id = "tbl_detail",
+        Name = "明细",
+        SourceId = TestEnv.SourceId,
+        Columns = columns.ToList()
+    };
+
+    private static TableDefinition Grouped(params TableColumn[] columns) => new()
+    {
+        Id = "tbl_grouped",
+        Name = "汇总",
+        SourceId = TestEnv.SourceId,
+        GroupBy = "类别",
+        Columns = columns.ToList()
+    };
+
+    // ------------------------------------------------------------ detail
+
+    [Fact]
+    public void Detail_table_keeps_source_order_and_types()
+    {
+        using var env = new TestEnv();
+        var data = Build(env, Detail(
+            new TableColumn { Name = "名称", Kind = "field", Field = "名称" },
+            new TableColumn { Name = "数量", Kind = "field", Field = "数量" },
+            new TableColumn { Name = "日期", Kind = "field", Field = "日期" }));
+
+        Assert.Equal(new[] { "名称", "数量", "日期" }, data.Columns.Select(c => c.Name));
+        Assert.Equal(new[] { "Text", "Number", "Date" }, data.Columns.Select(c => c.Type));
+        Assert.Equal(new[] { "A", "B", "C" }, data.Rows.Select(r => r[0]));
+        Assert.All(data.Rows, r => Assert.IsType<DateTime>(r[2]));
+    }
+
+    [Fact]
+    public void Detail_table_over_custom_sql_source_does_not_leak_internal_row()
+    {
+        using var env = new TestEnv();
+        env.Store.DataSources.Add(new DataSourceDefinition
+        {
+            Id = "ds_custom_sql",
+            Name = "自定义 SQL 数据源",
+            FilePath = "samples/测试明细.xlsx",
+            Sheet = "明细",
+            HeaderRow = 1,
+            CustomSql = "select * from __raw"
+        });
+
+        var data = Build(env, new TableDefinition
+        {
+            Id = "tbl_custom",
+            Name = "自定义 SQL 明细",
+            SourceId = "ds_custom_sql",
+            Columns =
+            {
+                new TableColumn { Name = "名称", Kind = "field", Field = "名称" },
+                new TableColumn { Name = "数量", Kind = "field", Field = "数量" }
+            }
+        });
+
+        Assert.Equal(new[] { "名称", "数量" }, data.Columns.Select(c => c.Name));
+        Assert.Equal(new[] { "A", "B", "C" }, data.Rows.Select(r => r[0]));
+    }
+
+    [Fact]
+    public void Detail_table_applies_filters_sort_and_limit()
+    {
+        using var env = new TestEnv();
+        var definition = Detail(
+            new TableColumn { Name = "名称", Kind = "field", Field = "名称" },
+            new TableColumn { Name = "数量", Kind = "field", Field = "数量" });
+        definition.Filters.Add(new FilterDefinition { Field = "类别", Operator = "=", Value = "甲" });
+        definition.OrderBy = "数量";
+        definition.Descending = true;
+        definition.Limit = 1;
+
+        var data = Build(env, definition);
+
+        Assert.Single(data.Rows);
+        Assert.Equal("C", data.Rows[0][0]);
+        Assert.Equal(3d, data.Rows[0][1]);
+    }
+
+    [Fact]
+    public void Detail_filters_can_use_parameters()
+    {
+        using var env = new TestEnv();
+        var definition = Detail(new TableColumn { Name = "名称", Kind = "field", Field = "名称" });
+        definition.Filters.Add(new FilterDefinition { Field = "数量", Operator = ">=", Value = "{{p:min}}" });
+
+        var data = Build(env, definition, new Dictionary<string, string> { ["min"] = "2" });
+
+        Assert.Equal(new[] { "B", "C" }, data.Rows.Select(r => r[0]));
+    }
+
+    // ------------------------------------------------------------ grouped
+
+    [Fact]
+    public void Grouped_table_aggregates_and_computes_expression_columns()
+    {
+        using var env = new TestEnv();
+        var definition = Grouped(
+            new TableColumn { Name = "送检数", Kind = "agg", Agg = "count" },
+            new TableColumn { Name = "数量合计", Kind = "agg", Agg = "sum", Field = "数量" },
+            new TableColumn { Name = "单台均值", Kind = "agg", Agg = "avg", Field = "数量" },
+            new TableColumn { Name = "占比", Kind = "expression", Expression = "[数量合计] / [送检数]" });
+        definition.OrderBy = "送检数";
+        definition.Descending = true;
+
+        var data = Build(env, definition);
+
+        Assert.Equal(new[] { "类别", "送检数", "数量合计", "单台均值", "占比" }, data.Columns.Select(c => c.Name));
+        Assert.Equal(new[] { "Text", "Number", "Number", "Number", "Number" }, data.Columns.Select(c => c.Type));
+        Assert.Equal(2, data.Rows.Count);
+
+        Assert.Equal("甲", data.Rows[0][0]);
+        Assert.Equal(2d, data.Rows[0][1]);
+        Assert.Equal(4d, data.Rows[0][2]);
+        Assert.Equal(2d, data.Rows[0][3]);
+        Assert.Equal(2d, data.Rows[0][4]);
+
+        Assert.Equal("乙", data.Rows[1][0]);
+        Assert.Equal(1d, data.Rows[1][1]);
+    }
+
+    [Fact]
+    public void Grouped_table_defaults_to_group_order()
+    {
+        using var env = new TestEnv();
+        var implicitOrder = Build(env, Grouped(new TableColumn { Name = "送检数", Kind = "agg", Agg = "count" }));
+
+        var explicitDefinition = Grouped(new TableColumn { Name = "送检数", Kind = "agg", Agg = "count" });
+        explicitDefinition.OrderBy = "类别";
+        var explicitOrder = Build(env, explicitDefinition);
+
+        Assert.Equal(2, implicitOrder.Rows.Count);
+        Assert.Equal(explicitOrder.Rows.Select(r => r[0]), implicitOrder.Rows.Select(r => r[0]));
+    }
+
+    [Fact]
+    public void Grouped_table_can_sort_by_an_expression_column()
+    {
+        using var env = new TestEnv();
+        var definition = Grouped(
+            new TableColumn { Name = "送检数", Kind = "agg", Agg = "count" },
+            new TableColumn { Name = "数量合计", Kind = "agg", Agg = "sum", Field = "数量" },
+            new TableColumn { Name = "评分", Kind = "expression", Expression = "[送检数] * 10 + [数量合计]" });
+        definition.OrderBy = "评分";
+        definition.Limit = 1;
+
+        var data = Build(env, definition);
+
+        Assert.Single(data.Rows);
+        Assert.Equal("乙", data.Rows[0][0]); // 1*10+2 = 12 < 2*10+4 = 24
+        Assert.Equal(12d, data.Rows[0][3]);
+    }
+
+    [Fact]
+    public void Grouped_table_supports_distinct_and_concat()
+    {
+        using var env = new TestEnv();
+        var definition = Grouped(
+            new TableColumn { Name = "名称数", Kind = "agg", Agg = "countDistinct", Field = "名称" },
+            new TableColumn { Name = "名称串接", Kind = "agg", Agg = "concat", Field = "名称" });
+        definition.OrderBy = "类别";
+
+        var data = Build(env, definition);
+
+        var jia = data.Rows.Single(r => (string)r[0]! == "甲");
+        Assert.Equal(2d, jia[1]);
+        Assert.Equal("A、C", jia[2]);
+        Assert.Equal("Text", data.Columns[2].Type);
+    }
+
+    // ------------------------------------------------------------ lookup
+
+    [Fact]
+    public void Builds_by_id_or_name()
+    {
+        using var env = new TestEnv();
+        env.Store.Tables.Add(Grouped(new TableColumn { Name = "送检数", Kind = "agg", Agg = "count" }));
+        env.Store.SaveAll();
+
+        var store = new ReportStore(env.Paths);
+        var engine = new TableEngine(store, new XlsxService(env.Paths));
+        using var db = new DuckDbSession();
+
+        Assert.Equal(2, engine.Build("tbl_grouped", db, null).Rows.Count);
+        Assert.Equal(2, engine.Build("汇总", db, null).Rows.Count);
+        Assert.Throws<KeyNotFoundException>(() => engine.Build("tbl_missing", db, null));
+    }
+
+    // ------------------------------------------------------------ validation
+
+    [Fact]
+    public void Rejects_aggregate_columns_in_a_detail_table()
+    {
+        using var env = new TestEnv();
+        var definition = Detail(new TableColumn { Name = "送检数", Kind = "agg", Agg = "count" });
+
+        var error = Assert.Throws<InvalidOperationException>(() => Build(env, definition));
+        Assert.Contains("分组字段", error.Message);
+    }
+
+    [Fact]
+    public void Rejects_detail_columns_in_a_grouped_table()
+    {
+        using var env = new TestEnv();
+        var definition = Grouped(new TableColumn { Name = "名称", Kind = "field", Field = "名称" });
+
+        var error = Assert.Throws<InvalidOperationException>(() => Build(env, definition));
+        Assert.Contains("分组汇总表", error.Message);
+    }
+
+    [Fact]
+    public void Rejects_duplicate_column_names()
+    {
+        using var env = new TestEnv();
+        var definition = Detail(
+            new TableColumn { Name = "名称", Kind = "field", Field = "名称" },
+            new TableColumn { Name = "名称", Kind = "field", Field = "类别" });
+
+        Assert.Contains("列名重复", Assert.Throws<InvalidOperationException>(() => Build(env, definition)).Message);
+    }
+
+    [Fact]
+    public void Rejects_unknown_fields()
+    {
+        using var env = new TestEnv();
+        var definition = Detail(new TableColumn { Name = "不存在", Kind = "field", Field = "不存在" });
+
+        Assert.Contains("不存在字段", Assert.Throws<InvalidOperationException>(() => Build(env, definition)).Message);
+    }
+
+    [Fact]
+    public void Rejects_expressions_that_reference_unknown_columns()
+    {
+        using var env = new TestEnv();
+        var definition = Grouped(
+            new TableColumn { Name = "送检数", Kind = "agg", Agg = "count" },
+            new TableColumn { Name = "比率", Kind = "expression", Expression = "[送检数] / [没有这列]" });
+
+        Assert.Contains("不存在的列", Assert.Throws<InvalidOperationException>(() => Build(env, definition)).Message);
+    }
+
+    [Fact]
+    public void Rejects_expressions_that_reference_a_later_expression_column()
+    {
+        using var env = new TestEnv();
+        var definition = Grouped(
+            new TableColumn { Name = "送检数", Kind = "agg", Agg = "count" },
+            new TableColumn { Name = "甲", Kind = "expression", Expression = "[乙] + 1" },
+            new TableColumn { Name = "乙", Kind = "expression", Expression = "[送检数] * 2" });
+
+        Assert.Contains("只能引用它前面", Assert.Throws<InvalidOperationException>(() => Build(env, definition)).Message);
+    }
+
+    [Fact]
+    public void Aggregate_columns_can_carry_their_own_filter()
+    {
+        using var env = new TestEnv();
+        var definition = Grouped(
+            new TableColumn { Name = "送检数", Kind = "agg", Agg = "count" },
+            new TableColumn
+            {
+                Name = "大额数", Kind = "agg", Agg = "count",
+                Filters = { new FilterDefinition { Field = "数量", Operator = ">=", Value = "2" } }
+            },
+            new TableColumn { Name = "大额占比", Kind = "expression", Expression = "[大额数] / [送检数]" });
+        definition.OrderBy = "送检数";
+        definition.Descending = true;
+
+        var data = Build(env, definition);
+
+        var jia = data.Rows.Single(r => (string)r[0]! == "甲");
+        Assert.Equal(2d, jia[1]);
+        Assert.Equal(1d, jia[2]);
+        Assert.Equal(0.5d, jia[3]);
+
+        var yi = data.Rows.Single(r => (string)r[0]! == "乙");
+        Assert.Equal(1d, yi[1]);
+        Assert.Equal(1d, yi[2]);
+        Assert.Equal(1d, yi[3]);
+    }
+
+    [Fact]
+    public void Column_and_table_filters_bind_parameters_in_order()
+    {
+        using var env = new TestEnv();
+        var definition = Grouped(
+            new TableColumn
+            {
+                Name = "指定名称数", Kind = "agg", Agg = "count",
+                Filters = { new FilterDefinition { Field = "名称", Operator = "=", Value = "{{p:name}}" } }
+            });
+        definition.Filters.Add(new FilterDefinition { Field = "数量", Operator = ">=", Value = "{{p:min}}" });
+
+        var data = Build(env, definition, new Dictionary<string, string> { ["name"] = "C", ["min"] = "2" });
+
+        var jia = data.Rows.Single(r => (string)r[0]! == "甲");
+        Assert.Equal(1d, jia[1]);
+    }
+
+    [Fact]
+    public void Warns_when_nothing_matches()
+    {
+        using var env = new TestEnv();
+        var definition = Detail(new TableColumn { Name = "名称", Kind = "field", Field = "名称" });
+        definition.Filters.Add(new FilterDefinition { Field = "类别", Operator = "=", Value = "不存在" });
+
+        var data = Build(env, definition);
+
+        Assert.Empty(data.Rows);
+        Assert.Contains(data.Warnings, w => w.Contains("没有匹配的数据行"));
+    }
+
+    // ------------------------------------------------------------ joins
+
+    [Fact]
+    public void Inner_join_reads_columns_from_both_sources()
+    {
+        using var env = new TestEnv();
+        var definition = new TableDefinition
+        {
+            Id = "tbl_join",
+            Name = "关联",
+            SourceId = TestEnv.SourceId,
+            Joins =
+            {
+                new TableJoin
+                {
+                    SourceId = TestEnv.MapSourceId,
+                    Alias = "m",
+                    Type = "inner",
+                    On = { new JoinField { Left = "ds_test.类别", Right = "m.类别" } }
+                }
+            },
+            Columns =
+            {
+                new TableColumn { Name = "名称", Kind = "field", Field = "名称" },
+                new TableColumn { Name = "负责人", Kind = "field", Field = "m.负责人" }
+            }
+        };
+
+        var data = Build(env, definition);
+
+        Assert.Equal(2, data.Rows.Count); // only 甲 rows join with the map
+        Assert.All(data.Rows, row => Assert.Equal("张三", row[1]));
+    }
+
+    [Fact]
+    public void Left_join_keeps_unmatched_rows()
+    {
+        using var env = new TestEnv();
+        var definition = new TableDefinition
+        {
+            Id = "tbl_left",
+            Name = "左关联",
+            SourceId = TestEnv.SourceId,
+            Joins =
+            {
+                new TableJoin
+                {
+                    SourceId = TestEnv.MapSourceId,
+                    Alias = "m",
+                    Type = "left",
+                    On = { new JoinField { Left = "ds_test.类别", Right = "m.类别" } }
+                }
+            },
+            Columns =
+            {
+                new TableColumn { Name = "名称", Kind = "field", Field = "名称" },
+                new TableColumn { Name = "负责人", Kind = "field", Field = "m.负责人" }
+            }
+        };
+
+        var data = Build(env, definition);
+
+        Assert.Equal(3, data.Rows.Count);
+        Assert.Null(data.Rows.Single(r => (string)r[0]! == "B")[1]);
+    }
+
+    [Fact]
+    public void Ambiguous_fields_must_be_qualified()
+    {
+        using var env = new TestEnv();
+        var definition = new TableDefinition
+        {
+            Id = "tbl_amb",
+            Name = "歧义",
+            SourceId = TestEnv.SourceId,
+            Joins = { new TableJoin { SourceId = TestEnv.MapSourceId, Alias = "m", On = { new JoinField { Left = "ds_test.类别", Right = "m.类别" } } } },
+            Columns = { new TableColumn { Name = "类别", Kind = "field", Field = "类别" } }
+        };
+
+        var error = Assert.Throws<InvalidOperationException>(() => Build(env, definition));
+        Assert.Contains("多个数据源", error.Message);
+    }
+
+    [Fact]
+    public void Joined_fields_can_be_grouped_and_aggregated()
+    {
+        using var env = new TestEnv();
+        var definition = new TableDefinition
+        {
+            Id = "tbl_group_join",
+            Name = "分组关联",
+            SourceId = TestEnv.SourceId,
+            GroupBy = "ds_test.类别",
+            Joins = { new TableJoin { SourceId = TestEnv.MapSourceId, Alias = "m", Type = "left", On = { new JoinField { Left = "ds_test.类别", Right = "m.类别" } } } },
+            Columns =
+            {
+                new TableColumn { Name = "送检数", Kind = "agg", Agg = "count" },
+                new TableColumn { Name = "负责人", Kind = "agg", Agg = "concat", Field = "m.负责人" }
+            },
+            OrderBy = "送检数",
+            Descending = true
+        };
+
+        var data = Build(env, definition);
+
+        Assert.Equal("类别", data.Columns[0].Name);
+        var jia = data.Rows.Single(r => (string)r[0]! == "甲");
+        Assert.Equal(2d, jia[1]);
+        Assert.Equal("张三、张三", jia[2]);
+        Assert.Equal("", data.Rows.Single(r => (string)r[0]! == "乙")[2]);
+    }
+
+    [Fact]
+    public void Unknown_join_alias_is_reported()
+    {
+        using var env = new TestEnv();
+        var definition = new TableDefinition
+        {
+            Id = "tbl_alias",
+            Name = "别名错误",
+            SourceId = TestEnv.SourceId,
+            Joins = { new TableJoin { SourceId = TestEnv.MapSourceId, Alias = "m", On = { new JoinField { Left = "ds_test.类别", Right = "m.类别" } } } },
+            Columns = { new TableColumn { Name = "负责人", Kind = "field", Field = "x.负责人" } }
+        };
+
+        Assert.Contains("未知的数据源别名", Assert.Throws<InvalidOperationException>(() => Build(env, definition)).Message);
+    }
+
+    // ------------------------------------------------------------ raw SQL
+
+    [Fact]
+    public void Sql_table_uses_the_query_schema()
+    {
+        using var env = new TestEnv();
+        var definition = new TableDefinition
+        {
+            Id = "tbl_sql",
+            Name = "SQL 表",
+            SourceIds = { TestEnv.SourceId },
+            Sql = "SELECT 名称, 数量 FROM \"ds_test\"",
+            OrderBy = "数量",
+            Descending = true,
+            Limit = 2
+        };
+
+        var data = Build(env, definition);
+
+        Assert.Equal(new[] { "名称", "数量" }, data.Columns.Select(c => c.Name));
+        Assert.Equal(new[] { "Text", "Number" }, data.Columns.Select(c => c.Type));
+        Assert.Equal(2, data.Rows.Count);
+        Assert.Equal("C", data.Rows[0][0]);
+        Assert.Equal(3d, data.Rows[0][1]);
+    }
+
+    [Fact]
+    public void Sql_table_select_star_hides_internal_row()
+    {
+        using var env = new TestEnv();
+        var definition = new TableDefinition
+        {
+            Id = "tbl_sql_star",
+            Name = "SQL 全列",
+            SourceIds = { TestEnv.SourceId },
+            Sql = "SELECT * FROM \"ds_test\""
+        };
+
+        var data = Build(env, definition);
+
+        Assert.DoesNotContain(data.Columns, c => string.Equals(c.Name, DuckDbSession.RowColumn, StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(data.Columns, c => c.Name == "名称");
+        Assert.Equal(3, data.Rows.Count);
+    }
+
+    [Fact]
+    public void Sql_table_applies_column_format_overrides()
+    {
+        using var env = new TestEnv();
+        var definition = new TableDefinition
+        {
+            Id = "tbl_sql_fmt",
+            Name = "SQL 格式",
+            SourceIds = { TestEnv.SourceId },
+            Sql = "SELECT 名称, 数量 FROM \"ds_test\"",
+            Columns = { new TableColumn { Name = "数量", Format = "0.00" } }
+        };
+
+        var data = Build(env, definition);
+
+        Assert.Equal("0.00", data.Columns[1].Format);
+        Assert.Null(data.Columns[0].Format);
+    }
+
+    [Fact]
+    public void Sql_table_expands_parameters()
+    {
+        using var env = new TestEnv();
+        var definition = new TableDefinition
+        {
+            Id = "tbl_sql_p",
+            Name = "SQL 参数",
+            SourceIds = { TestEnv.SourceId },
+            Sql = "SELECT 名称 FROM \"ds_test\" WHERE 数量 >= {{p:min}}"
+        };
+
+        var data = Build(env, definition, new Dictionary<string, string> { ["min"] = "2" });
+
+        Assert.Equal(new[] { "B", "C" }, data.Rows.Select(r => r[0]));
+    }
+
+    [Fact]
+    public void Sql_table_can_join_sources_in_the_query()
+    {
+        using var env = new TestEnv();
+        var definition = new TableDefinition
+        {
+            Id = "tbl_sql_join",
+            Name = "SQL 关联",
+            SourceIds = { TestEnv.SourceId, TestEnv.MapSourceId },
+            Sql = "SELECT t.名称, m.负责人 FROM \"ds_test\" AS t JOIN \"ds_map\" AS m ON t.类别 = m.类别"
+        };
+
+        var data = Build(env, definition);
+
+        Assert.Equal(2, data.Rows.Count);
+        Assert.All(data.Rows, row => Assert.Equal("张三", row[1]));
+    }
+
+    [Fact]
+    public void Sql_table_rejects_non_select_sql()
+    {
+        using var env = new TestEnv();
+        var definition = new TableDefinition
+        {
+            Id = "tbl_sql_bad",
+            Name = "坏 SQL",
+            SourceIds = { TestEnv.SourceId },
+            Sql = "DROP TABLE \"ds_test\""
+        };
+
+        Assert.Contains("SELECT", Assert.Throws<InvalidOperationException>(() => Build(env, definition)).Message);
+    }
+
+    [Fact]
+    public void Sql_table_requires_sources()
+    {
+        using var env = new TestEnv();
+        var definition = new TableDefinition { Id = "tbl_sql_nosrc", Name = "无源", Sql = "SELECT 1" };
+
+        Assert.Contains("数据源", Assert.Throws<InvalidOperationException>(() => Build(env, definition)).Message);
+    }
+
+    [Fact]
+    public void Rejects_a_group_field_that_collides_with_a_column_name()
+    {
+        using var env = new TestEnv();
+        var definition = Grouped(new TableColumn { Name = "类别", Kind = "agg", Agg = "count" });
+
+        Assert.Contains("重复", Assert.Throws<InvalidOperationException>(() => Build(env, definition)).Message);
+    }
+}

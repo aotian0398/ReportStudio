@@ -1,0 +1,1127 @@
+<template>
+  <div class="rs-page">
+    <div class="rs-page-header">
+      <div>
+        <h1 class="rs-page-title">数据源</h1>
+        <p class="rs-page-subtitle">管理 Excel、MySQL 与 SQLite 数据源，支持列选择、行筛选、SQL 片段与自定义 SQL 加工。</p>
+      </div>
+      <div class="rs-page-actions">
+        <v-btn variant="outlined" prepend-icon="mdi-refresh" :loading="loading" @click="load">刷新</v-btn>
+        <v-btn color="primary" prepend-icon="mdi-plus" @click="openNew">新增数据源</v-btn>
+      </div>
+    </div>
+
+    <div class="rs-search-card">
+      <div class="rs-search-row">
+        <v-select
+          v-model="projectFilter"
+          :items="projects"
+          label="按项目筛选"
+          density="compact"
+          variant="outlined"
+          hide-details
+          prepend-inner-icon="mdi-folder-outline"
+          class="rs-filter-select"
+        />
+        <v-text-field
+          v-model="keyword"
+          label="搜索数据源"
+          placeholder="名称、ID、文件或表名"
+          density="compact"
+          variant="outlined"
+          hide-details
+          clearable
+          prepend-inner-icon="mdi-magnify"
+          class="rs-search-input"
+        />
+        <v-spacer />
+        <span class="rs-count">共 <b>{{ filteredDatasources.length }}</b> 个数据源</span>
+      </div>
+    </div>
+
+    <v-card class="rs-list-card">
+      <v-card-title class="rs-table-toolbar">
+        <span>数据源列表</span>
+        <v-btn size="small" color="primary" variant="flat" prepend-icon="mdi-plus" @click="openNew">新增数据源</v-btn>
+      </v-card-title>
+      <v-card-text>
+        <v-progress-linear v-if="loading" indeterminate color="primary" rounded />
+        <v-alert v-else-if="error" type="error" variant="tonal" class="ma-4">{{ error }}</v-alert>
+        <div v-else-if="!filteredDatasources.length" class="rs-empty">
+          <div class="rs-empty-icon">
+            <v-icon icon="mdi-database-plus-outline" size="30" />
+          </div>
+          <div class="rs-empty-title">{{ keyword || projectFilter !== '全部项目' ? '没有匹配的数据源' : '还没有数据源' }}</div>
+          <div class="rs-empty-text">上传 Excel，或连接 MySQL / SQLite 数据库，即可开始配置度量值。</div>
+          <v-btn class="mt-4" color="primary" prepend-icon="mdi-plus" @click="openNew">新增数据源</v-btn>
+        </div>
+        <v-table v-else>
+          <thead>
+            <tr>
+              <th style="min-width: 230px">名称</th>
+              <th style="width: 100px">类型</th>
+              <th style="width: 120px">项目</th>
+              <th style="min-width: 250px">数据位置</th>
+              <th style="width: 150px">更新时间</th>
+              <th style="width: 210px">操作</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="ds in filteredDatasources" :key="ds.id">
+              <td>
+                <div class="rs-name-cell">
+                  <div class="rs-file-icon" :class="sourceTypeIconClass(ds)">
+                    <v-icon :icon="sourceTypeIcon(ds)" size="18" />
+                  </div>
+                  <div style="min-width: 0">
+                    <div class="name">{{ ds.name }}</div>
+                    <div class="sub">
+                      <span class="rs-code">{{ ds.id }}</span>
+                    </div>
+                  </div>
+                </div>
+              </td>
+              <td>
+                <v-chip size="x-small" variant="tonal" :color="sourceTypeColor(ds)">{{ sourceTypeLabel(ds) }}</v-chip>
+              </td>
+              <td>
+                <v-chip size="x-small" variant="tonal" color="primary">{{ ds.project || '默认项目' }}</v-chip>
+              </td>
+              <td>
+                <div class="rs-file-name" :title="sourceLocation(ds)">{{ sourceLocation(ds) }}</div>
+                <div class="rs-file-sub" :title="sourceDetail(ds)">{{ sourceDetail(ds) }}</div>
+              </td>
+              <td class="text-medium-emphasis text-no-wrap">{{ formatDateTime(ds.updatedAt) }}</td>
+              <td>
+                <div class="rs-row-actions">
+                  <v-btn size="small" variant="text" prepend-icon="mdi-eye-outline" @click="preview(ds)">预览</v-btn>
+                  <v-btn size="small" variant="text" prepend-icon="mdi-pencil-outline" @click="openEdit(ds)">编辑</v-btn>
+                  <v-menu location="bottom end" offset="4">
+                    <template #activator="{ props }">
+                      <v-btn v-bind="props" size="small" variant="text" icon="mdi-dots-horizontal" title="更多操作" aria-label="更多操作" />
+                    </template>
+                    <v-list density="compact" min-width="170">
+                      <v-list-item prepend-icon="mdi-tag-outline" title="复制引用标签" @click="copyTag(ds)" />
+                      <v-divider class="my-1" />
+                      <v-list-item
+                        prepend-icon="mdi-delete-outline"
+                        title="删除"
+                        base-color="error"
+                        @click="remove(ds)"
+                      />
+                    </v-list>
+                  </v-menu>
+                </div>
+              </td>
+            </tr>
+          </tbody>
+        </v-table>
+      </v-card-text>
+    </v-card>
+
+    <!-- Edit/Create modal -->
+    <v-dialog v-model="modalOpen" max-width="920" persistent scrollable>
+      <v-card>
+        <v-card-title>
+          <div class="dialog-title-row">
+            <div>
+              {{ editing ? '编辑数据源' : '新增数据源' }}
+              <div class="dialog-subtitle">配置 Excel 文件或数据库连接，以及可选的列、行过滤和 SQL 加工。</div>
+            </div>
+            <v-btn variant="text" icon="mdi-close" size="small" @click="closeModal" />
+          </div>
+        </v-card-title>
+        <v-card-text>
+          <v-tabs v-model="editTab" class="mb-4" color="primary">
+            <v-tab value="basic" prepend-icon="mdi-cog-outline">数据源设置</v-tab>
+            <v-tab value="sql" prepend-icon="mdi-console">二次加工 SQL</v-tab>
+          </v-tabs>
+          <v-window v-model="editTab">
+            <v-window-item value="basic">
+              <div class="rs-form-grid">
+                <v-select
+                  v-model="form.type"
+                  :items="typeOptions"
+                  item-title="title"
+                  item-value="value"
+                  label="数据源类型"
+                  class="mb-2"
+                  @update:model-value="onTypeChange"
+                />
+                <v-text-field v-model="form.project" label="项目" placeholder="默认项目" class="mb-2" />
+                <v-text-field v-model="form.name" label="名称" class="mb-2" />
+                <v-text-field
+                  v-model="form.id"
+                  label="ID（字母数字_-）"
+                  :disabled="editing"
+                  placeholder="ds_xxx"
+                  class="mb-2"
+                />
+
+                <template v-if="form.type === 'excel'">
+                  <v-text-field v-model.number="form.headerRow" label="表头行" type="number" min="1" class="mb-2" />
+
+                  <div class="span-2">
+                    <div class="text-body-2 mb-1">文件路径（相对 data 目录或绝对路径）</div>
+                    <div class="d-flex ga-2 align-center flex-wrap">
+                      <v-text-field
+                        v-model="form.filePath"
+                        variant="outlined"
+                        density="comfortable"
+                        hide-details
+                        class="flex-grow-1"
+                        placeholder="samples/巡检明细.xlsx"
+                      />
+                      <input ref="fileInputRef" type="file" accept=".xlsx,.xlsm,.db,.sqlite,.sqlite3" style="display: none" @change="onFileSelected" />
+                      <v-btn variant="outlined" :loading="uploading" prepend-icon="mdi-upload" @click="triggerUpload">
+                        {{ uploading ? '上传中…' : '上传 Excel' }}
+                      </v-btn>
+                    </div>
+                  </div>
+
+                  <div class="span-2">
+                    <div class="text-body-2 mb-1">工作表</div>
+                    <div class="d-flex ga-2 align-center flex-wrap">
+                      <v-select
+                        v-if="sheets.length"
+                        v-model="form.sheet"
+                        :items="sheets"
+                        label="选择工作表"
+                        variant="outlined"
+                        density="comfortable"
+                        hide-details
+                        class="flex-grow-1"
+                      />
+                      <v-text-field
+                        v-else
+                        v-model="form.sheet"
+                        variant="outlined"
+                        density="comfortable"
+                        hide-details
+                        class="flex-grow-1"
+                        placeholder="Sheet1"
+                      />
+                      <v-btn variant="outlined" prepend-icon="mdi-table-search" :loading="inspecting" :disabled="!form.filePath" @click="doInspect">
+                        {{ inspecting ? '读取中…' : '读取工作表' }}
+                      </v-btn>
+                    </div>
+                  </div>
+
+                  <div class="span-2">
+                    <div class="text-body-2 mb-1">合并文件（可选，需与主文件架构相同）</div>
+                    <div class="d-flex ga-2 align-center flex-wrap mb-2">
+                      <input
+                        ref="extraFilesRef"
+                        type="file"
+                        accept=".xlsx,.xlsm"
+                        multiple
+                        style="display: none"
+                        @change="onExtraFilesSelected"
+                      />
+                      <v-btn variant="outlined" prepend-icon="mdi-file-multiple" :loading="uploadingExtra" @click="triggerExtraUpload">
+                        {{ uploadingExtra ? '上传中…' : '上传合并文件' }}
+                      </v-btn>
+                      <v-text-field
+                        v-model="extraPathInput"
+                        variant="outlined"
+                        density="comfortable"
+                        hide-details
+                        class="flex-grow-1"
+                        placeholder="或输入文件路径，回车添加"
+                        @keyup.enter="addExtraPath"
+                      />
+                      <v-btn variant="text" prepend-icon="mdi-plus" @click="addExtraPath">添加</v-btn>
+                    </div>
+                    <div v-if="(form.extraFiles || []).length" class="d-flex flex-column ga-1">
+                      <div v-for="(file, index) in form.extraFiles" :key="file" class="d-flex align-center ga-2">
+                        <v-icon icon="mdi-microsoft-excel" size="16" color="teal" />
+                        <span class="text-body-2 flex-grow-1 text-truncate">{{ file }}</span>
+                        <v-btn icon="mdi-close" size="x-small" variant="text" @click="removeExtraFile(index)" />
+                      </div>
+                      <div class="text-caption text-medium-emphasis">
+                        共 {{ (form.extraFiles || []).length + (form.filePath ? 1 : 0) }} 个文件，按列名对齐后合并
+                      </div>
+                    </div>
+                    <v-text-field
+                      v-model="form.sourceFileNameColumn"
+                      label="来源列名（可选）"
+                      class="mt-2"
+                      density="comfortable"
+                      placeholder="例如：来源文件"
+                      hint="填写后合并结果会多一列，记录每行来自哪个文件"
+                      persistent-hint
+                    />
+                  </div>
+                </template>
+
+                <template v-else>
+                  <div v-if="form.type === 'sqlite'" class="span-2">
+                    <div class="text-body-2 mb-1">SQLite 数据库文件（相对 data 目录或绝对路径）</div>
+                    <div class="d-flex ga-2 align-center flex-wrap">
+                      <v-text-field
+                        v-model="form.filePath"
+                        variant="outlined"
+                        density="comfortable"
+                        hide-details
+                        class="flex-grow-1"
+                        placeholder="data/uploads/example.db"
+                      />
+                      <input ref="fileInputRef" type="file" accept=".xlsx,.xlsm,.db,.sqlite,.sqlite3" style="display: none" @change="onFileSelected" />
+                      <v-btn variant="outlined" :loading="uploading" prepend-icon="mdi-upload" @click="triggerUpload">
+                        {{ uploading ? '上传中…' : '上传 .db' }}
+                      </v-btn>
+                    </div>
+                  </div>
+
+                  <v-textarea
+                    v-if="form.type === 'mysql'"
+                    v-model="form.connectionString"
+                    label="MySQL 连接字符串"
+                    class="span-2 mb-2"
+                    rows="2"
+                    placeholder="Server=127.0.0.1;Port=3306;Database=mydb;User ID=root;Password=***;SslMode=None;AllowPublicKeyRetrieval=True"
+                    hide-details
+                  />
+                  <v-text-field
+                    v-else
+                    v-model="form.connectionString"
+                    label="连接字符串（可选，高级）"
+                    class="span-2 mb-2"
+                    placeholder="留空时使用上方数据库文件路径"
+                  />
+
+                  <div class="span-2 rs-form-section">
+                    <div class="rs-form-section-title">数据库查询</div>
+                    <div class="d-flex ga-2 align-center flex-wrap">
+                      <v-combobox
+                        v-model="form.table"
+                        :items="dbTables"
+                        label="表 / 视图"
+                        variant="outlined"
+                        density="comfortable"
+                        hide-details
+                        class="flex-grow-1"
+                        placeholder="选择或输入表名"
+                      />
+                      <v-btn variant="outlined" prepend-icon="mdi-table-search" :loading="inspecting" @click="doInspect">
+                        {{ inspecting ? '读取中…' : '读取表' }}
+                      </v-btn>
+                      <v-btn variant="outlined" prepend-icon="mdi-connection" :loading="testingConnection" @click="testConnection">
+                        测试连接
+                      </v-btn>
+                    </div>
+                    <v-textarea
+                      v-model="form.dbSql"
+                      label="查询 SQL（可选，填写后忽略表名）"
+                      variant="outlined"
+                      density="comfortable"
+                      rows="4"
+                      class="mt-3"
+                      placeholder="SELECT * FROM my_table WHERE status = 'active'"
+                      hint="只允许单条 SELECT / WITH 查询。"
+                      persistent-hint
+                    />
+                    <v-text-field
+                      v-model.number="form.maxRows"
+                      label="读取行数上限（可选）"
+                      type="number"
+                      min="1"
+                      class="mt-3"
+                      hint="留空表示读取全部行；数据量较大时建议设置上限。"
+                      persistent-hint
+                    />
+                    <v-alert type="info" variant="tonal" density="compact" class="mt-3">
+                      连接字符串会保存在当前租户配置中，建议为报表使用只读数据库账号。
+                    </v-alert>
+                    <v-alert v-if="modalInfo" type="success" variant="tonal" density="compact" class="mt-3">
+                      {{ modalInfo }}
+                    </v-alert>
+                  </div>
+                </template>
+
+                <v-text-field v-model="form.description" label="说明（可选）" class="span-2 mb-3" />
+
+                <div class="span-2 rs-form-section">
+                  <div class="rs-form-section-title">列选择（可选）</div>
+                  <div class="d-flex ga-2 align-center flex-wrap mb-2">
+                    <v-btn size="small" variant="outlined" prepend-icon="mdi-refresh" :loading="loadingColumns" @click="loadColumns">
+                      加载列
+                    </v-btn>
+                    <span class="text-caption rs-muted">不选择则保留全部列</span>
+                  </div>
+                  <v-select
+                    v-model="form.selectedColumns"
+                    :items="sourceColumns"
+                    label="保留的列（多选）"
+                    variant="outlined"
+                    density="compact"
+                    multiple
+                    chips
+                    clearable
+                    hide-details
+                  />
+                </div>
+
+                <div class="span-2">
+                  <div class="rs-form-section-title">行筛选条件（可选）</div>
+                  <div v-for="(flt, idx) in form.filters" :key="idx" class="d-flex ga-2 mb-2 align-center flex-wrap">
+                    <v-combobox
+                      v-model="flt.field"
+                      :items="sourceColumns"
+                      label="字段"
+                      variant="outlined"
+                      density="compact"
+                      hide-details
+                      style="max-width: 190px"
+                    />
+                    <v-select
+                      v-model="flt.operator"
+                      :items="['=', '!=', '>', '>=', '<', '<=', 'contains', 'notcontains', 'startswith', 'isnull', 'notnull', 'in', 'notin']"
+                      label="操作符"
+                      variant="outlined"
+                      density="compact"
+                      hide-details
+                      style="max-width: 150px"
+                    />
+                    <v-text-field
+                      v-model="flt.value"
+                      label="值"
+                      variant="outlined"
+                      density="compact"
+                      hide-details
+                      style="max-width: 190px"
+                      :disabled="flt.operator === 'isnull' || flt.operator === 'notnull'"
+                    />
+                    <v-btn size="small" variant="text" color="error" icon="mdi-delete-outline" @click="form.filters.splice(idx, 1)" />
+                  </div>
+                  <v-btn
+                    size="small"
+                    variant="outlined"
+                    prepend-icon="mdi-plus"
+                    @click="form.filters.push({ field: '', operator: '=', value: '' })"
+                  >
+                    添加条件
+                  </v-btn>
+                </div>
+
+                <div class="span-2">
+                  <div class="rs-form-section-title">SQL 筛选（WHERE 片段，可选）</div>
+                  <v-textarea
+                    v-model="form.rowFilterSql"
+                    label="SQL WHERE 片段"
+                    variant="outlined"
+                    density="comfortable"
+                    rows="2"
+                    hint="在加载后的数据上执行，使用 DuckDB 语法"
+                    persistent-hint
+                  />
+                </div>
+              </div>
+            </v-window-item>
+
+            <v-window-item value="sql">
+              <v-alert type="info" variant="tonal" density="compact" class="mb-4">
+                {{ isDb ? '在数据库查询结果加载后执行。' : '先在上方「数据源设置」中配置文件、工作表等读取参数。' }}
+                此处 SQL 会在加载后的数据表 <code>__raw</code> 上执行，例如
+                <code>SELECT * FROM __raw WHERE ...</code>。
+              </v-alert>
+              <v-textarea
+                v-model="form.customSql"
+                label="自定义 SQL（SELECT ...）"
+                variant="outlined"
+                rows="12"
+                placeholder="SELECT * FROM __raw WHERE ..."
+              />
+              <div class="mt-3 d-flex ga-2 flex-wrap">
+                <v-btn variant="outlined" prepend-icon="mdi-play-outline" :loading="previewLoading" @click="previewFromForm">
+                  执行并预览（最多 50 行）
+                </v-btn>
+              </div>
+            </v-window-item>
+          </v-window>
+          <v-alert v-if="modalError" type="error" variant="tonal" class="mt-4">{{ modalError }}</v-alert>
+        </v-card-text>
+        <v-card-actions>
+          <v-spacer />
+          <v-btn variant="text" @click="closeModal">取消</v-btn>
+          <v-btn color="primary" :loading="saving" prepend-icon="mdi-content-save-outline" @click="save">保存</v-btn>
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
+
+    <!-- Preview modal -->
+    <v-dialog v-model="previewOpen" max-width="1080">
+      <v-card>
+        <v-card-title>
+          <div class="dialog-title-row">
+            <div>
+              数据预览
+              <div class="dialog-subtitle">{{ previewTitle }}</div>
+            </div>
+            <v-btn variant="text" icon="mdi-close" size="small" @click="previewOpen = false" />
+          </div>
+        </v-card-title>
+        <v-card-text>
+          <v-progress-linear v-if="previewLoading" indeterminate color="primary" class="mb-4" />
+          <v-alert v-else-if="previewError" type="error" variant="tonal">{{ previewError }}</v-alert>
+          <div v-else>
+            <div class="d-flex align-center justify-space-between flex-wrap ga-2 mb-3">
+              <span class="rs-count">
+                共 <b>{{ previewData?.totalRows ?? 0 }}</b> 行，当前显示前
+                <b>{{ previewData?.rows?.length ?? 0 }}</b> 行
+              </span>
+              <v-chip size="x-small" variant="tonal" color="primary">{{ previewData?.columns?.length ?? 0 }} 列</v-chip>
+            </div>
+            <div style="overflow: auto">
+              <v-table density="compact">
+                <thead>
+                  <tr>
+                    <th v-for="c in previewData?.columns || []" :key="c.name">
+                      {{ c.name }}
+                      <span class="text-caption rs-muted">({{ c.type }})</span>
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr v-for="(row, idx) in previewData?.rows || []" :key="idx">
+                    <td v-for="(cell, ci) in row" :key="ci">{{ cell }}</td>
+                  </tr>
+                </tbody>
+              </v-table>
+            </div>
+          </div>
+        </v-card-text>
+        <v-card-actions>
+          <v-spacer />
+          <v-btn variant="text" @click="previewOpen = false">关闭</v-btn>
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { computed, onMounted, ref } from 'vue'
+import { apiFetch } from '../lib/api'
+import { fileNameOnly, formatDateTime } from '../lib/format'
+
+type DataSource = {
+  id: string
+  name: string
+  project?: string
+  type?: string
+  filePath: string
+  extraFiles?: string[]
+  sourceFileNameColumn?: string | null
+  connectionString?: string | null
+  table?: string | null
+  dbSql?: string | null
+  maxRows?: number | null
+  sheet?: string
+  headerRow?: number
+  description?: string
+  selectedColumns?: string[]
+  filters?: any[]
+  rowFilterSql?: string | null
+  customSql?: string | null
+  updatedAt?: string
+}
+
+const typeOptions = [
+  { title: 'Excel 文件', value: 'excel' },
+  { title: 'MySQL / MariaDB', value: 'mysql' },
+  { title: 'SQLite', value: 'sqlite' },
+]
+
+const loading = ref(true)
+const error = ref('')
+const datasources = ref<DataSource[]>([])
+const projectFilter = ref('全部项目')
+const keyword = ref('')
+
+const modalOpen = ref(false)
+const editing = ref(false)
+const saving = ref(false)
+const modalError = ref('')
+const modalInfo = ref('')
+const form = ref<any>({
+  id: '',
+  name: '',
+  project: '默认项目',
+  type: 'excel',
+  filePath: '',
+  extraFiles: [] as string[],
+  sourceFileNameColumn: '',
+  connectionString: '',
+  table: '',
+  dbSql: '',
+  maxRows: null as number | null,
+  sheet: '',
+  headerRow: 1,
+  description: '',
+  selectedColumns: [] as string[],
+  filters: [] as any[],
+  rowFilterSql: '',
+  customSql: '',
+})
+const sourceColumns = ref<string[]>([])
+const loadingColumns = ref(false)
+const editTab = ref('basic')
+
+const sheets = ref<string[]>([])
+const dbTables = ref<string[]>([])
+const uploading = ref(false)
+const uploadingExtra = ref(false)
+const extraFilesRef = ref<HTMLInputElement | null>(null)
+const extraPathInput = ref('')
+const inspecting = ref(false)
+const testingConnection = ref(false)
+const fileInputRef = ref<HTMLInputElement | null>(null)
+
+const isDb = computed(() => form.value.type !== 'excel')
+const isSqlite = computed(() => form.value.type === 'sqlite')
+const isMySql = computed(() => form.value.type === 'mysql')
+
+const previewOpen = ref(false)
+const previewLoading = ref(false)
+const previewError = ref('')
+const previewTitle = ref('')
+const previewData = ref<any>(null)
+
+const projects = computed(() => {
+  const set = new Set<string>()
+  datasources.value.forEach((d) => set.add(d.project || '默认项目'))
+  return ['全部项目', ...Array.from(set).sort()]
+})
+
+const filteredDatasources = computed(() => {
+  let items = datasources.value
+  if (projectFilter.value !== '全部项目') {
+    items = items.filter((d) => (d.project || '默认项目') === projectFilter.value)
+  }
+  const query = keyword.value.trim().toLowerCase()
+  if (query) {
+    items = items.filter((d) =>
+      [d.name, d.id, d.filePath, ...(d.extraFiles || []), d.sheet, d.type, d.table, d.dbSql, d.connectionString, d.description].some((value) =>
+        String(value || '').toLowerCase().includes(query),
+      ),
+    )
+  }
+  return items
+})
+
+function sourceTypeOf(ds: DataSource): string {
+  const type = (ds.type || 'excel').toLowerCase()
+  return type === 'mysql' || type === 'sqlite' ? type : 'excel'
+}
+
+function sourceTypeLabel(ds: DataSource): string {
+  const type = sourceTypeOf(ds)
+  return type === 'mysql' ? 'MySQL' : type === 'sqlite' ? 'SQLite' : 'Excel'
+}
+
+function sourceTypeColor(ds: DataSource): string {
+  const type = sourceTypeOf(ds)
+  return type === 'mysql' ? 'orange' : type === 'sqlite' ? 'blue' : 'teal'
+}
+
+function sourceTypeIcon(ds: DataSource): string {
+  const type = sourceTypeOf(ds)
+  return type === 'excel' ? 'mdi-microsoft-excel' : type === 'sqlite' ? 'mdi-database-outline' : 'mdi-database'
+}
+
+function sourceTypeIconClass(ds: DataSource): string {
+  const type = sourceTypeOf(ds)
+  return type === 'mysql' ? 'orange' : type === 'sqlite' ? 'blue' : ''
+}
+
+function sourceLocation(ds: DataSource): string {
+  const type = sourceTypeOf(ds)
+  if (type === 'mysql') return ds.dbSql ? '自定义查询 SQL' : ds.table || '未选择表'
+  if (type === 'sqlite') return fileNameOnly(ds.filePath) || 'SQLite 数据库'
+  const base = fileNameOnly(ds.filePath) || ds.filePath || '未设置文件'
+  const extra = (ds.extraFiles || []).length
+  return extra > 0 ? `${base} 等 ${extra + 1} 个文件` : base
+}
+
+function sourceDetail(ds: DataSource): string {
+  const type = sourceTypeOf(ds)
+  if (type === 'mysql') return ds.description || (ds.table ? `表：${ds.table}` : 'MySQL 数据库')
+  if (type === 'sqlite') {
+    const target = ds.table ? `表：${ds.table}` : ds.dbSql ? '自定义查询 SQL' : ''
+    return [target, ds.description].filter(Boolean).join(' · ') || ds.filePath
+  }
+  const sheet = ds.sheet ? `工作表：${ds.sheet}` : ''
+  return [sheet, ds.description].filter(Boolean).join(' · ') || ds.filePath
+}
+
+async function load() {
+  loading.value = true
+  error.value = ''
+  try {
+    const s = await apiFetch<any>('/api/state')
+    datasources.value = s.datasources || []
+  } catch (e: any) {
+    error.value = e?.message || '加载失败'
+  } finally {
+    loading.value = false
+  }
+}
+
+function openNew() {
+  editing.value = false
+  modalError.value = ''
+  modalInfo.value = ''
+  sheets.value = []
+  dbTables.value = []
+  sourceColumns.value = []
+  editTab.value = 'basic'
+  const defaultProject = projectFilter.value !== '全部项目' ? projectFilter.value : '默认项目'
+  form.value = {
+    id: '',
+    name: '',
+    project: defaultProject,
+    type: 'excel',
+    filePath: '',
+    extraFiles: [],
+    sourceFileNameColumn: '',
+    connectionString: '',
+    table: '',
+    dbSql: '',
+    maxRows: null,
+    sheet: '',
+    headerRow: 1,
+    description: '',
+    selectedColumns: [],
+    filters: [],
+    rowFilterSql: '',
+    customSql: '',
+  }
+  extraPathInput.value = ''
+  modalOpen.value = true
+}
+
+function openEdit(ds: DataSource) {
+  editing.value = true
+  modalError.value = ''
+  modalInfo.value = ''
+  sheets.value = []
+  dbTables.value = []
+  sourceColumns.value = []
+  editTab.value = 'basic'
+  form.value = {
+    id: ds.id,
+    name: ds.name,
+    project: ds.project || '默认项目',
+    type: ds.type || 'excel',
+    filePath: ds.filePath || '',
+    extraFiles: Array.isArray(ds.extraFiles) ? [...ds.extraFiles] : [],
+    sourceFileNameColumn: ds.sourceFileNameColumn || '',
+    connectionString: ds.connectionString || '',
+    table: ds.table || '',
+    dbSql: ds.dbSql || '',
+    maxRows: ds.maxRows || null,
+    sheet: ds.sheet || '',
+    headerRow: ds.headerRow || 1,
+    description: ds.description || '',
+    selectedColumns: Array.isArray(ds.selectedColumns) ? [...ds.selectedColumns] : [],
+    filters: Array.isArray(ds.filters) ? JSON.parse(JSON.stringify(ds.filters)) : [],
+    rowFilterSql: ds.rowFilterSql || '',
+    customSql: ds.customSql || '',
+  }
+  extraPathInput.value = ''
+  modalOpen.value = true
+}
+
+function onTypeChange() {
+  modalError.value = ''
+  modalInfo.value = ''
+  sheets.value = []
+  dbTables.value = []
+  sourceColumns.value = []
+}
+
+function baseDefinition(): any {
+  return {
+    id: form.value.id || 'tmp',
+    name: form.value.name || 'tmp',
+    project: form.value.project || '默认项目',
+    type: form.value.type || 'excel',
+    filePath: (form.value.filePath || '').trim(),
+    extraFiles: (form.value.extraFiles || []).map((f: string) => f.trim()).filter(Boolean),
+    sourceFileNameColumn: (form.value.sourceFileNameColumn || '').trim() || null,
+    connectionString: (form.value.connectionString || '').trim() || null,
+    table: (form.value.table || '').trim() || null,
+    dbSql: (form.value.dbSql || '').trim() || null,
+    maxRows: form.value.maxRows ? Number(form.value.maxRows) : null,
+    sheet: (form.value.sheet || '').trim(),
+    headerRow: Number(form.value.headerRow) || 1,
+  }
+}
+
+function fullDefinition(): any {
+  return {
+    ...baseDefinition(),
+    selectedColumns: form.value.selectedColumns || [],
+    filters: form.value.filters || [],
+    rowFilterSql: (form.value.rowFilterSql || '').trim() || null,
+    customSql: (form.value.customSql || '').trim() || null,
+  }
+}
+
+function closeModal() {
+  modalOpen.value = false
+}
+
+function triggerUpload() {
+  fileInputRef.value?.click()
+}
+
+function triggerExtraUpload() {
+  extraFilesRef.value?.click()
+}
+
+async function uploadFileToServer(file: File): Promise<string> {
+  const fd = new FormData()
+  fd.append('file', file)
+  const res = await fetch('/api/uploads', { method: 'POST', body: fd, credentials: 'include' })
+  const text = await res.text()
+  let data: any = null
+  try { data = text ? JSON.parse(text) : null } catch { data = text }
+  if (!res.ok) throw new Error((data && (data.error || data.message)) || `上传失败: ${res.status}`)
+  return data.path as string
+}
+
+function addExtraFile(path: string) {
+  const value = (path || '').trim()
+  if (!value) return
+  if (value.toLowerCase() === (form.value.filePath || '').trim().toLowerCase()) return
+  const list: string[] = form.value.extraFiles || []
+  if (list.some((f) => f.toLowerCase() === value.toLowerCase())) return
+  form.value.extraFiles = [...list, value]
+}
+
+function addExtraPath() {
+  if (!extraPathInput.value.trim()) return
+  addExtraFile(extraPathInput.value)
+  extraPathInput.value = ''
+}
+
+function removeExtraFile(index: number) {
+  const list = [...(form.value.extraFiles || [])]
+  list.splice(index, 1)
+  form.value.extraFiles = list
+}
+
+async function onExtraFilesSelected(e: Event) {
+  const input = e.target as HTMLInputElement
+  const files = Array.from(input.files || [])
+  if (!files.length) return
+  uploadingExtra.value = true
+  modalError.value = ''
+  try {
+    for (const file of files) addExtraFile(await uploadFileToServer(file))
+    modalInfo.value = `已添加 ${files.length} 个合并文件`
+  } catch (err: any) {
+    modalError.value = err?.message || '上传失败'
+  } finally {
+    uploadingExtra.value = false
+    if (input) input.value = ''
+  }
+}
+
+async function onFileSelected(e: Event) {
+  const input = e.target as HTMLInputElement
+  const file = input.files?.[0]
+  if (!file) return
+  uploading.value = true
+  modalError.value = ''
+  try {
+    const fd = new FormData()
+    fd.append('file', file)
+    const res = await fetch('/api/uploads', {
+      method: 'POST',
+      body: fd,
+      credentials: 'include',
+    })
+    const text = await res.text()
+    let data: any = null
+    try {
+      data = text ? JSON.parse(text) : null
+    } catch {
+      data = text
+    }
+    if (!res.ok) throw new Error((data && (data.error || data.message)) || `上传失败: ${res.status}`)
+    form.value.filePath = data.path
+    const ext = (file.name.split('.').pop() || '').toLowerCase()
+    const sqliteFile = ['db', 'sqlite', 'sqlite3'].includes(ext)
+    form.value.type = sqliteFile ? 'sqlite' : 'excel'
+    if (sqliteFile) {
+      form.value.sheet = ''
+      sheets.value = []
+      dbTables.value = []
+      sourceColumns.value = []
+    }
+    if (!form.value.name) {
+      form.value.name = file.name.replace(/\.[^.]+$/, '')
+    }
+    sheets.value = []
+    await doInspect()
+  } catch (e: any) {
+    modalError.value = e?.message || '上传失败'
+  } finally {
+    uploading.value = false
+    if (input) input.value = ''
+  }
+}
+
+async function loadColumns() {
+  if (!isDb.value && (!form.value.filePath?.trim() || !form.value.sheet?.trim())) {
+    modalError.value = '请先填写文件路径并选择工作表'
+    return
+  }
+  if (isDb.value && !form.value.table?.trim() && !form.value.dbSql?.trim()) {
+    modalError.value = '请先选择数据库表或填写查询 SQL'
+    return
+  }
+  loadingColumns.value = true
+  modalError.value = ''
+  try {
+    const def: any = {
+      ...baseDefinition(),
+      selectedColumns: [],
+      filters: [],
+      rowFilterSql: null,
+      customSql: null,
+    }
+    const res = await apiFetch<any>('/api/datasources/preview', {
+      method: 'POST',
+      body: JSON.stringify({ definition: def, limit: 0 }),
+    })
+    const cols = Array.isArray(res?.columns) ? res.columns.map((c: any) => c.name) : []
+    sourceColumns.value = cols
+    form.value.selectedColumns = cols
+  } catch (e: any) {
+    modalError.value = e?.message || '加载列失败'
+  } finally {
+    loadingColumns.value = false
+  }
+}
+
+async function previewFromForm() {
+  if (!isDb.value && !form.value.filePath?.trim()) {
+    modalError.value = '请先填写文件路径'
+    return
+  }
+  if (!isDb.value && !form.value.sheet?.trim()) {
+    modalError.value = '请先选择工作表'
+    return
+  }
+  if (isDb.value && !form.value.table?.trim() && !form.value.dbSql?.trim()) {
+    modalError.value = '请先选择数据库表或填写查询 SQL'
+    return
+  }
+  previewLoading.value = true
+  modalError.value = ''
+  try {
+    const def: any = fullDefinition()
+    const res = await apiFetch<any>('/api/datasources/preview', {
+      method: 'POST',
+      body: JSON.stringify({ definition: def, limit: 50 }),
+    })
+    previewTitle.value = form.value.name || form.value.id || '草稿'
+    previewData.value = res
+    previewOpen.value = true
+  } catch (e: any) {
+    modalError.value = e?.message || (typeof e === 'string' ? e : '预览失败')
+  } finally {
+    previewLoading.value = false
+  }
+}
+
+async function doInspect() {
+  if (isDb.value) {
+    if (isMySql.value && !form.value.connectionString?.trim()) {
+      modalError.value = '请先填写 MySQL 连接字符串'
+      return
+    }
+    if (isSqlite.value && !form.value.filePath?.trim() && !form.value.connectionString?.trim()) {
+      modalError.value = '请先选择 SQLite 数据库文件或填写连接字符串'
+      return
+    }
+    inspecting.value = true
+    modalError.value = ''
+    modalInfo.value = ''
+    try {
+      const info = await apiFetch<any>('/api/datasources/db/inspect', {
+        method: 'POST',
+        body: JSON.stringify({ definition: baseDefinition() }),
+      })
+      dbTables.value = info.tables || []
+      sourceColumns.value = info.columns || []
+      if (!form.value.table && dbTables.value.length) {
+        form.value.table = dbTables.value[0]
+      }
+      if (!sourceColumns.value.length && form.value.table) {
+        await loadColumns()
+      }
+      modalInfo.value = `连接成功，读取到 ${dbTables.value.length} 个表。`
+    } catch (e: any) {
+      modalError.value = e?.message || '数据库连接失败'
+    } finally {
+      inspecting.value = false
+    }
+    return
+  }
+
+  if (!form.value.filePath?.trim()) {
+    modalError.value = '请先填写或上传文件路径'
+    return
+  }
+  inspecting.value = true
+  modalError.value = ''
+  modalInfo.value = ''
+  try {
+    const info = await apiFetch<any>('/api/datasources/inspect', {
+      method: 'POST',
+      body: JSON.stringify({ filePath: form.value.filePath.trim() }),
+    })
+    sheets.value = info.sheets || []
+    if (sheets.value.length && !sheets.value.includes(form.value.sheet)) {
+      form.value.sheet = sheets.value[0]
+    }
+  } catch (e: any) {
+    modalError.value = e?.message || '读取工作表失败'
+  } finally {
+    inspecting.value = false
+  }
+}
+
+async function testConnection() {
+  if (!isDb.value) return
+  if (isMySql.value && !form.value.connectionString?.trim()) {
+    modalError.value = '请先填写 MySQL 连接字符串'
+    return
+  }
+  if (isSqlite.value && !form.value.filePath?.trim() && !form.value.connectionString?.trim()) {
+    modalError.value = '请先选择 SQLite 数据库文件或填写连接字符串'
+    return
+  }
+  testingConnection.value = true
+  modalError.value = ''
+  modalInfo.value = ''
+  try {
+    await apiFetch('/api/datasources/db/test', {
+      method: 'POST',
+      body: JSON.stringify({ definition: baseDefinition() }),
+    })
+    modalInfo.value = '连接测试成功。'
+  } catch (e: any) {
+    modalError.value = e?.message || '连接测试失败'
+  } finally {
+    testingConnection.value = false
+  }
+}
+
+async function save() {
+  modalError.value = ''
+  if (!form.value.name?.trim()) {
+    modalError.value = '请填写名称'
+    return
+  }
+  if (!isDb.value) {
+    if (!form.value.filePath?.trim()) {
+      modalError.value = '请填写文件路径'
+      return
+    }
+    if (!form.value.sheet?.trim()) {
+      modalError.value = '请填写工作表'
+      return
+    }
+  } else {
+    if (isMySql.value && !form.value.connectionString?.trim()) {
+      modalError.value = '请填写 MySQL 连接字符串'
+      return
+    }
+    if (isSqlite.value && !form.value.filePath?.trim() && !form.value.connectionString?.trim()) {
+      modalError.value = '请选择 SQLite 数据库文件或填写连接字符串'
+      return
+    }
+    if (!form.value.table?.trim() && !form.value.dbSql?.trim()) {
+      modalError.value = '请选择数据库表或填写查询 SQL'
+      return
+    }
+  }
+  if (!editing.value && !/^[A-Za-z0-9_-]{1,64}$/.test(form.value.id || '')) {
+    modalError.value = 'ID 只能包含字母、数字、下划线和短横线'
+    return
+  }
+  saving.value = true
+  try {
+    const def = fullDefinition()
+    const payload: any = {
+      ...def,
+      id: editing.value ? form.value.id : form.value.id?.trim() || 'ds_' + Math.random().toString(36).slice(2, 8),
+      name: form.value.name.trim(),
+      project: (form.value.project || '默认项目').trim(),
+      headerRowCount: 1,
+      range: null,
+      dataStartRow: null,
+      forwardFillMerged: true,
+      skipHiddenRows: true,
+      stopAtTotalRow: true,
+      typeOverrides: {},
+      description: form.value.description?.trim() || '',
+      filters: (form.value.filters || []).map((f: any) => ({
+        field: f.field,
+        operator: f.operator || '=',
+        value: f.value || '',
+      })),
+    }
+    await apiFetch('/api/datasources', { method: 'POST', body: JSON.stringify(payload) })
+    modalOpen.value = false
+    await load()
+  } catch (e: any) {
+    modalError.value = e?.message || '保存失败'
+  } finally {
+    saving.value = false
+  }
+}
+
+async function remove(ds: DataSource) {
+  if (!confirm(`删除数据源「${ds.name}」？`)) return
+  try {
+    await apiFetch(`/api/datasources/${encodeURIComponent(ds.id)}`, { method: 'DELETE' })
+    await load()
+  } catch (e: any) {
+    alert(e?.message || '删除失败')
+  }
+}
+
+async function preview(ds: DataSource) {
+  previewTitle.value = ds.name
+  previewOpen.value = true
+  previewLoading.value = true
+  previewError.value = ''
+  previewData.value = null
+  try {
+    previewData.value = await apiFetch(`/api/datasources/${encodeURIComponent(ds.id)}/preview?limit=30`, {
+      method: 'POST',
+    })
+  } catch (e: any) {
+    previewError.value = e?.message || '预览失败'
+  } finally {
+    previewLoading.value = false
+  }
+}
+
+function copyTag(ds: DataSource) {
+  const tag = `{{#t:${ds.id}}}`
+  navigator.clipboard
+    ?.writeText(tag)
+    .then(() => alert('已复制：' + tag))
+    .catch(() => alert('复制失败，请手动复制：' + tag))
+}
+
+onMounted(load)
+</script>
