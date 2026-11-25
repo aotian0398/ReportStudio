@@ -507,7 +507,7 @@
     </v-dialog>
 
     <!-- Preview modal -->
-    <v-dialog v-model="previewOpen" max-width="1080">
+    <v-dialog v-model="previewOpen" max-width="1620">
       <v-card>
         <v-card-title>
           <div class="dialog-title-row">
@@ -550,6 +550,8 @@
         </v-card-text>
         <v-card-actions>
           <v-spacer />
+          <v-btn variant="outlined" prepend-icon="mdi-microsoft-excel" :loading="exporting" @click="exportPreview('xlsx')">导出 Excel</v-btn>
+          <v-btn variant="outlined" prepend-icon="mdi-file-delimited-outline" :loading="exporting" @click="exportPreview('csv')">导出 CSV</v-btn>
           <v-btn variant="text" @click="previewOpen = false">关闭</v-btn>
         </v-card-actions>
       </v-card>
@@ -657,6 +659,9 @@ const previewLoading = ref(false)
 const previewError = ref('')
 const previewTitle = ref('')
 const previewData = ref<any>(null)
+/// Definition behind the current preview (saved source or unsaved draft), used for export.
+const previewDefinition = ref<any>(null)
+const exporting = ref(false)
 
 const projects = computed(() => {
   const set = new Set<string>()
@@ -1032,6 +1037,7 @@ async function previewFromForm() {
     })
     previewTitle.value = form.value.name || form.value.id || '草稿'
     previewData.value = res
+    previewDefinition.value = def
     previewOpen.value = true
   } catch (e: any) {
     modalError.value = e?.message || (typeof e === 'string' ? e : '预览失败')
@@ -1224,6 +1230,58 @@ async function remove(ds: DataSource) {
   }
 }
 
+async function exportPreview(format: 'xlsx' | 'csv') {
+  if (!previewDefinition.value) {
+    alert('没有可导出的数据源')
+    return
+  }
+  exporting.value = true
+  try {
+    await downloadExport('/api/datasources/export', {
+      definition: previewDefinition.value,
+      format,
+    }, format)
+  } catch (e: any) {
+    alert(e?.message || '导出失败')
+  } finally {
+    exporting.value = false
+  }
+}
+
+/// POSTs the export request and saves the response as a file, using the server file name.
+async function downloadExport(url: string, payload: any, fallbackName: string) {
+  const res = await fetch(url, {
+    method: 'POST',
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
+  if (!res.ok) {
+    let message = `导出失败: ${res.status}`
+    try {
+      const data = await res.json()
+      if (data && data.error) message = data.error
+    } catch {
+      // keep the status message
+    }
+    throw new Error(message)
+  }
+
+  const disposition = res.headers.get('Content-Disposition') || ''
+  const match = /filename\*=UTF-8''([^;]+)/i.exec(disposition) || /filename="?([^";]+)"?/i.exec(disposition)
+  const name = match ? decodeURIComponent(match[1]) : `export.${fallbackName}`
+
+  const blob = await res.blob()
+  const href = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = href
+  link.download = name
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+  setTimeout(() => URL.revokeObjectURL(href), 1000)
+}
+
 async function preview(ds: DataSource) {
   previewTitle.value = ds.name
   previewOpen.value = true
@@ -1231,6 +1289,7 @@ async function preview(ds: DataSource) {
   previewError.value = ''
   previewData.value = null
   try {
+    previewDefinition.value = ds
     previewData.value = await apiFetch(`/api/datasources/${encodeURIComponent(ds.id)}/preview?limit=30`, {
       method: 'POST',
     })

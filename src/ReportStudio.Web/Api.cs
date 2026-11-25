@@ -54,6 +54,21 @@ public sealed class TableTestRequest
     public Dictionary<string, string> Params { get; set; } = new();
 }
 
+/// <summary>Export a datasource (possibly an unsaved draft) as xlsx / csv.</summary>
+public sealed class ExportRequest
+{
+    public DataSourceDefinition Definition { get; set; } = new();
+    public string? Format { get; set; }
+}
+
+/// <summary>Export a table (saved or draft) as xlsx / csv.</summary>
+public sealed class TableExportRequest
+{
+    public TableDefinition Table { get; set; } = new();
+    public Dictionary<string, string>? Params { get; set; }
+    public string? Format { get; set; }
+}
+
 public static class ApiEndpoints
 {
     private static readonly Regex IdPattern = new("^[A-Za-z0-9_-]{1,64}$", RegexOptions.Compiled);
@@ -220,6 +235,28 @@ public static class ApiEndpoints
             if (source is null) return Results.NotFound(new { error = "数据源不存在" });
             try { return Results.Ok(xlsx.Preview(source, Math.Clamp(limit ?? 30, 1, 200))); }
             catch (Exception ex) { return Results.BadRequest(new { error = ex.Message }); }
+        });
+
+        api.MapPost("/datasources/export", (ExportRequest request, XlsxService xlsx) =>
+        {
+            if (!TryExportFormat(request.Format, out var format, out var contentType, out var extension, out var error))
+                return Results.BadRequest(new { error });
+
+            try
+            {
+                if (!TryExportRows(xlsx.Read(request.Definition), out var table, out var sizeError))
+                    return Results.BadRequest(new { error = sizeError! });
+
+                var displayName = string.IsNullOrWhiteSpace(request.Definition.Name) ? "datasource" : request.Definition.Name;
+                var bytes = format == "csv"
+                    ? TableExporter.ToCsv(table!)
+                    : TableExporter.ToXlsx(table!, displayName);
+                return Results.File(bytes, contentType, SafeFileName(displayName) + extension);
+            }
+            catch (Exception ex)
+            {
+                return Results.BadRequest(new { error = ex.Message });
+            }
         });
 
         api.MapPost("/uploads", async (HttpRequest request, AppPaths paths, IBlobStore blobs) =>
@@ -391,6 +428,29 @@ public static class ApiEndpoints
 
         api.MapDelete("/tables/{id}", (string id, ReportStore store) =>
             store.DeleteTable(id) ? Results.Ok(new { removed = 1 }) : Results.NotFound());
+
+        api.MapPost("/tables/export", (TableExportRequest request, TableEngine engine) =>
+        {
+            if (!TryExportFormat(request.Format, out var format, out var contentType, out var extension, out var error))
+                return Results.BadRequest(new { error });
+
+            try
+            {
+                using var db = new DuckDbSession();
+                if (!TryExportRows(engine.Build(request.Table, db, request.Params), out var table, out var sizeError))
+                    return Results.BadRequest(new { error = sizeError! });
+
+                var displayName = string.IsNullOrWhiteSpace(request.Table.Name) ? "table" : request.Table.Name;
+                var bytes = format == "csv"
+                    ? TableExporter.ToCsv(table!)
+                    : TableExporter.ToXlsx(table!, displayName);
+                return Results.File(bytes, contentType, SafeFileName(displayName) + extension);
+            }
+            catch (Exception ex)
+            {
+                return Results.BadRequest(new { error = ex.Message });
+            }
+        });
 
         api.MapPost("/tables/test", (TableTestRequest request, TableEngine engine) =>
         {
@@ -570,6 +630,45 @@ public static class ApiEndpoints
                 });
             return Results.Ok(files);
         });
+    }
+
+    /// <summary>Maps a requested export format to its content type and file extension.</summary>
+    private static bool TryExportFormat(string? format, out string normalized, out string contentType,
+        out string extension, out string? error)
+    {
+        switch ((format ?? "").Trim().ToLowerInvariant())
+        {
+            case "xlsx" or "excel":
+                normalized = "xlsx";
+                contentType = TableExporter.XlsxContentType;
+                extension = ".xlsx";
+                error = null;
+                return true;
+            case "csv":
+                normalized = "csv";
+                contentType = TableExporter.CsvContentType;
+                extension = ".csv";
+                error = null;
+                return true;
+            default:
+                normalized = "";
+                contentType = "";
+                extension = "";
+                error = "导出格式只支持 xlsx / csv";
+                return false;
+        }
+    }
+
+    /// <summary>Exports are built in memory; refuse huge results instead of exhausting the process.</summary>
+    private static bool TryExportRows(TableData table, out TableData? result, out string? error)
+    {
+        result = table;
+        error = null;
+        if (table.Rows.Count <= TableExporter.MaxRows) return true;
+
+        result = null;
+        error = $"数据量太大（{table.Rows.Count} 行），请先筛选后再导出（上限 {TableExporter.MaxRows} 行）";
+        return false;
     }
 
     private static List<string> NormalizeIds(IEnumerable<string>? ids) =>

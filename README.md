@@ -163,6 +163,12 @@ MySQL 8 在未启用 SSL 时通常需要 `AllowPublicKeyRetrieval=True`；生产
 
 处理顺序固定为：**读取 → 计算列 → 列选择 → 行过滤 → SQL 片段 → 自定义 SQL**。
 
+数据源和表格的**预览窗口**（工具栏「预览」）可以在看完前几十行后直接**导出 Excel / CSV**：
+
+- Excel：真正的 `.xlsx`，保留列类型与列格式（日期是日期、数字是数字、`#,##0.00` / `0.00%` 等格式会带过去），首行加粗、冻结并带筛选；
+- CSV：UTF-8 **带 BOM**（Excel 打开中文不乱码），按 RFC 4180 给含逗号 / 引号 / 换行的字段加引号，数值按列格式显示；
+- 导出的是**全部行**（不受预览的 30/50 行限制），超过 20 万行会提示先筛选；列定义随请求发送，所以未保存的草稿也能导出。
+
 ### 计算列
 
 在「数据源设置」的「计算列（可选）」里可以按行新增列：填**列名** + **SQL 表达式**（可选显示格式）。表达式在 DuckDB 里执行，日期/字符串/数学函数都能用；新列会先算出来，所以后面的列选择、行筛选、SQL 片段、自定义 SQL 都可以引用它。
@@ -689,6 +695,7 @@ ReportStudio/
 | `POST /api/datasources/db/inspect` | 读取数据库表清单与字段 |
 | `POST /api/datasources/preview` | 按临时定义预览数据（含列选择 / 过滤 / SQL 加工） |
 | `POST /api/datasources/{id}/preview` | 按已保存定义预览数据 |
+| `POST /api/datasources/export` | 把数据源导出为 `xlsx` / `csv`（body：`{"definition":…,"format":"xlsx"}`） |
 | `POST /api/uploads` | 上传 xlsx / xlsm 或 SQLite 数据库文件 |
 | `GET/POST /api/metrics` | 列出 / 新增或更新度量值 |
 | `GET /api/metrics/values` | 计算并返回全部度量值的当前结果 |
@@ -697,6 +704,7 @@ ReportStudio/
 | `GET/POST /api/tables` | 列出 / 新增或更新表格 |
 | `DELETE /api/tables/{id}` | 删除表格 |
 | `POST /api/tables/test` | 按草稿定义生成表格并预览前 50 行 |
+| `POST /api/tables/export` | 把表格导出为 `xlsx` / `csv`（body：`{"table":…,"params":{},"format":"csv"}`） |
 | `POST /api/templates/upload` | 上传 docx / html / pptx 模板（表单可带 `project`、`name`） |
 | `POST /api/templates/{id}` | 修改模板名称与所属项目 |
 | `POST /api/templates/{id}/scan` | 扫描标签 / 占位符（docx 完整扫描，html/pptx 占位符扫描） |

@@ -100,7 +100,7 @@
       </v-card-text>
     </v-card>
 
-    <v-dialog v-model="previewOpen" max-width="1080">
+    <v-dialog v-model="previewOpen" max-width="1620">
       <v-card>
         <v-card-title>
           <div class="dialog-title-row">
@@ -145,6 +145,8 @@
         </v-card-text>
         <v-card-actions>
           <v-spacer />
+          <v-btn variant="outlined" prepend-icon="mdi-microsoft-excel" :loading="exporting" @click="exportPreview('xlsx')">导出 Excel</v-btn>
+          <v-btn variant="outlined" prepend-icon="mdi-file-delimited-outline" :loading="exporting" @click="exportPreview('csv')">导出 CSV</v-btn>
           <v-btn variant="text" @click="previewOpen = false">关闭</v-btn>
         </v-card-actions>
       </v-card>
@@ -461,6 +463,9 @@ const draftPreviewError = ref('')
 const draftPreviewData = ref<any>(null)
 
 const previewOpen = ref(false)
+/// Table definition behind the current preview (saved or draft), used for export.
+const previewTable = ref<any>(null)
+const exporting = ref(false)
 const previewLoading = ref(false)
 const previewError = ref('')
 const previewTitle = ref('')
@@ -666,7 +671,52 @@ async function save() {
   }
 }
 
+async function exportPreview(format: 'xlsx' | 'csv') {
+  if (!previewTable.value) {
+    alert('没有可导出的表格')
+    return
+  }
+  exporting.value = true
+  try {
+    const res = await fetch('/api/tables/export', {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ table: previewTable.value, params: {}, format }),
+    })
+    if (!res.ok) {
+      let message = `导出失败: ${res.status}`
+      try {
+        const data = await res.json()
+        if (data && data.error) message = data.error
+      } catch {
+        // keep the status message
+      }
+      throw new Error(message)
+    }
+
+    const disposition = res.headers.get('Content-Disposition') || ''
+    const match = /filename\*=UTF-8''([^;]+)/i.exec(disposition) || /filename="?([^";]+)"?/i.exec(disposition)
+    const name = match ? decodeURIComponent(match[1]) : `export.${format}`
+
+    const blob = await res.blob()
+    const href = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = href
+    link.download = name
+    document.body.appendChild(link)
+    link.click()
+    link.remove()
+    setTimeout(() => URL.revokeObjectURL(href), 1000)
+  } catch (e: any) {
+    alert(e?.message || '导出失败')
+  } finally {
+    exporting.value = false
+  }
+}
+
 async function preview(t: any) {
+  previewTable.value = t
   previewTitle.value = t && typeof t === 'object' ? t.name || t.id || '表格' : String(t || '表格')
   previewOpen.value = true
   previewLoading.value = true
