@@ -172,20 +172,83 @@
               </template>
 
               <template v-else-if="selectedCard.type === 'chart'">
-                <v-select
-                  v-model="selectedCard.metricId"
-                  :items="metricOptions"
-                  label="度量值（分组序列）"
-                  density="compact"
-                  variant="outlined"
-                  hide-details
-                  class="prop-field"
-                  @update:model-value="touchCardData"
-                />
-                <v-select v-model="selectedCard.chartType" :items="chartTypeOptions" label="图表类型" density="compact" variant="outlined" hide-details class="prop-field" @update:model-value="markDirty" />
+                <v-select v-model="selectedCard.chartType" :items="chartTypeOptions" label="图表类型" density="compact" variant="outlined" hide-details class="prop-field" @update:model-value="touchCardData" />
+
+                <template v-if="isPointChart">
+                  <v-select
+                    v-model="selectedCard.tableId"
+                    :items="tableOptions"
+                    label="数据表格（X / Y 从此表取）"
+                    density="compact"
+                    variant="outlined"
+                    hide-details
+                    class="prop-field"
+                    @update:model-value="touchCardData"
+                  />
+                  <div class="prop-grid">
+                    <v-combobox
+                      v-model="selectedCard.xColumn"
+                      :items="pointColumnOptions"
+                      label="X 列（数值）"
+                      density="compact"
+                      variant="outlined"
+                      hide-details
+                      clearable
+                      @update:model-value="touchCardData"
+                    />
+                    <v-combobox
+                      v-model="selectedCard.yColumn"
+                      :items="pointColumnOptions"
+                      label="Y 列（数值）"
+                      density="compact"
+                      variant="outlined"
+                      hide-details
+                      clearable
+                      @update:model-value="touchCardData"
+                    />
+                  </div>
+                  <div class="prop-grid">
+                    <v-combobox
+                      v-if="isBubbleChart"
+                      v-model="selectedCard.sizeColumn"
+                      :items="pointColumnOptions"
+                      label="气泡大小列"
+                      density="compact"
+                      variant="outlined"
+                      hide-details
+                      clearable
+                      @update:model-value="touchCardData"
+                    />
+                    <v-combobox
+                      v-model="selectedCard.labelColumn"
+                      :items="pointColumnOptions"
+                      label="标签列（可选）"
+                      density="compact"
+                      variant="outlined"
+                      hide-details
+                      clearable
+                      @update:model-value="touchCardData"
+                    />
+                  </div>
+                  <div class="panel-hint">不选列时自动取表格的前两个数值列；气泡图再取一个数值列作大小，取不到就固定半径。</div>
+                </template>
+
+                <template v-else>
+                  <v-select
+                    v-model="selectedCard.metricId"
+                    :items="metricOptions"
+                    label="度量值（分组序列）"
+                    density="compact"
+                    variant="outlined"
+                    hide-details
+                    class="prop-field"
+                    @update:model-value="touchCardData"
+                  />
+                </template>
+
                 <v-text-field v-model="selectedCard.format" label="数值格式（可留空）" density="compact" variant="outlined" hide-details class="prop-field" @update:model-value="touchCardData" />
                 <div class="prop-grid">
-                  <v-checkbox v-model="selectedCard.showLegend" label="图例" density="compact" hide-details @update:model-value="markDirty" />
+                  <v-checkbox v-if="!isPointChart" v-model="selectedCard.showLegend" label="图例" density="compact" hide-details @update:model-value="markDirty" />
                   <v-checkbox v-model="selectedCard.showValues" label="显示数值" density="compact" hide-details @update:model-value="markDirty" />
                 </div>
                 <v-text-field v-model="selectedCard.chartColor" type="color" label="主色" density="compact" variant="outlined" hide-details class="prop-field" @update:model-value="markDirty" />
@@ -219,6 +282,19 @@
                   <v-checkbox v-model="selectedCard.italic" label="斜体" density="compact" hide-details @update:model-value="markDirty" />
                 </div>
                 <v-select v-model="selectedCard.align" :items="alignOptions" label="对齐" density="compact" variant="outlined" hide-details class="prop-field" @update:model-value="markDirty" />
+
+                <div class="prop-title">占位符</div>
+                <div class="panel-hint">在文本里写 <code v-pre>{{key}}</code>，下面给每个 key 绑定一个标量度量值。</div>
+                <div v-for="(ph, i) in selectedCard.placeholders || []" :key="i" class="placeholder-row">
+                  <v-text-field v-model="ph.key" label="key" density="compact" variant="outlined" hide-details @update:model-value="markDirty" />
+                  <v-select v-model="ph.metricId" :items="scalarMetricOptions" label="度量值" density="compact" variant="outlined" hide-details @update:model-value="touchCardData" />
+                  <v-text-field v-model="ph.format" label="格式" density="compact" variant="outlined" hide-details @update:model-value="touchCardData" />
+                  <v-btn icon="mdi-close" size="x-small" variant="text" title="删除占位符" @click="removePlaceholder(i)" />
+                </div>
+                <div class="d-flex ga-2 mt-2">
+                  <v-btn size="small" variant="outlined" prepend-icon="mdi-plus" @click="addPlaceholder">添加占位符</v-btn>
+                  <v-btn size="small" variant="text" prepend-icon="mdi-format-text" :disabled="!(selectedCard.placeholders || []).length" @click="insertPlaceholderTokens">插入到文本</v-btn>
+                </div>
               </template>
 
               <template v-else-if="selectedCard.type === 'image'">
@@ -236,12 +312,16 @@
 
               <div class="prop-title">外观</div>
               <div class="prop-grid">
-                <v-text-field v-model="selectedCard.background" type="color" label="背景" density="compact" variant="outlined" hide-details @update:model-value="markDirty" />
+                <v-text-field v-model="selectedCard.background" type="color" label="背景" :disabled="selectedCard.transparent" density="compact" variant="outlined" hide-details @update:model-value="markDirty" />
                 <v-text-field v-model="selectedCard.borderColor" type="color" label="边框" density="compact" variant="outlined" hide-details @update:model-value="markDirty" />
               </div>
               <div class="prop-grid">
                 <v-text-field v-model.number="selectedCard.cornerRadius" type="number" label="圆角" density="compact" variant="outlined" hide-details @update:model-value="markDirty" />
                 <v-checkbox v-model="selectedCard.shadow" label="阴影" density="compact" hide-details @update:model-value="markDirty" />
+              </div>
+              <div class="prop-grid">
+                <v-checkbox v-model="selectedCard.transparent" label="透明背景" density="compact" hide-details @update:model-value="markDirty" />
+                <v-text-field v-model.number="selectedCard.padding" type="number" min="0" max="64" label="内边距" density="compact" variant="outlined" hide-details @update:model-value="markDirty" />
               </div>
 
               <div class="prop-actions">
@@ -334,10 +414,13 @@ const cardTypes = [
 
 const chartTypeOptions = [
   { title: '柱状图', value: 'bar' },
+  { title: '横向柱状图', value: 'barh' },
   { title: '折线图', value: 'line' },
   { title: '面积图', value: 'area' },
   { title: '饼图', value: 'pie' },
   { title: '环形图', value: 'donut' },
+  { title: '散点图', value: 'scatter' },
+  { title: '气泡图', value: 'bubble' },
 ]
 const alignOptions = [
   { title: '左对齐', value: 'left' },
@@ -372,6 +455,24 @@ const currentCanvas = computed(() => {
 const selectedCard = computed(() => {
   const cards = currentCanvas.value?.cards || []
   return cards.find((c: any) => c.id === selectedCardId.value) || null
+})
+
+/// Scatter / bubble charts take their points from a table, not from a metric series.
+const isPointChart = computed(() => {
+  const card = selectedCard.value
+  return card?.type === 'chart' && (card.chartType === 'scatter' || card.chartType === 'bubble')
+})
+
+const isBubbleChart = computed(() => isPointChart.value && selectedCard.value?.chartType === 'bubble')
+
+/// Columns offered for X / Y / size / label — the selected table's configured columns.
+const pointColumnOptions = computed(() => {
+  const tableId = selectedCard.value?.tableId
+  const table = (state.value?.tables || []).find((t: any) => t?.id === tableId)
+  return (table?.columns || [])
+    .map((c: any) => (typeof c === 'string' ? c : c?.name))
+    .filter((name: any) => !!name)
+    .map((name: string) => ({ title: name, value: name }))
 })
 
 const canvasStyle = computed(() => {
@@ -425,6 +526,49 @@ function touchCard() {
 function touchCardData() {
   markDirty()
   scheduleData()
+}
+
+function addPlaceholder() {
+  const card = selectedCard.value
+  if (!card) return
+  if (!Array.isArray(card.placeholders)) card.placeholders = []
+
+  const used = new Set(card.placeholders.map((p: any) => String(p?.key || '')))
+  let index = card.placeholders.length + 1
+  let key = `k${index}`
+  while (used.has(key)) {
+    index += 1
+    key = `k${index}`
+  }
+
+  card.placeholders.push({
+    key,
+    metricId: scalarMetricOptions.value[0]?.value || null,
+    format: null,
+    prefix: null,
+    suffix: null,
+  })
+  touchCardData()
+}
+
+function removePlaceholder(index: number) {
+  const card = selectedCard.value
+  if (!card || !Array.isArray(card.placeholders)) return
+  card.placeholders.splice(index, 1)
+  touchCardData()
+}
+
+function insertPlaceholderTokens() {
+  const card = selectedCard.value
+  if (!card) return
+  const tokens = (card.placeholders || [])
+    .map((p: any) => String(p?.key || '').trim())
+    .filter((key: string) => key.length > 0)
+    .map((key: string) => `{{${key}}}`)
+  if (!tokens.length) return
+
+  card.text = `${card.text || ''}${card.text ? ' ' : ''}${tokens.join(' ')}`
+  markDirty()
 }
 
 function setStartCanvas(canvas: any) {
@@ -1123,6 +1267,14 @@ onBeforeUnmount(() => {
   grid-template-columns: 1fr 1fr;
   gap: 8px;
   margin-bottom: 10px;
+}
+
+.placeholder-row {
+  display: grid;
+  grid-template-columns: 76px 1fr 76px 28px;
+  gap: 6px;
+  align-items: center;
+  margin-bottom: 6px;
 }
 
 .prop-title {

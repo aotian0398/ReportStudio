@@ -172,6 +172,217 @@ public class DashboardTests
     }
 
     [Fact]
+    public void Text_card_placeholders_resolve_to_metric_values()
+    {
+        using var env = new TestEnv();
+        var dashboard = SampleDashboard();
+        var card = dashboard.Canvases[0].Cards[3]; // text card
+        card.Text = "共 {{total}} 台，甲类 {{jia}}，缺失 {{missing}}";
+        card.Placeholders.Add(new DashboardTextPlaceholder { Key = "total", MetricId = "m_count", Prefix = "[", Suffix = "]" });
+        card.Placeholders.Add(new DashboardTextPlaceholder { Key = "jia", MetricId = "m_jia", Format = "0.00" });
+        card.Placeholders.Add(new DashboardTextPlaceholder { Key = "missing", MetricId = "m_does_not_exist" });
+
+        using var db = new DuckDbSession();
+        var data = Evaluator(env).Evaluate(dashboard, dashboard.Canvases[0], db);
+
+        Assert.Null(data["card_text"].Error);
+        Assert.Equal("[3]", data["card_text"].Placeholders["total"]);
+        Assert.Equal("2.00", data["card_text"].Placeholders["jia"]);
+        Assert.Equal("—", data["card_text"].Placeholders["missing"]); // a missing metric renders as a dash, not an error
+    }
+
+    [Fact]
+    public void Scatter_and_bubble_cards_read_points_from_a_table()
+    {
+        using var env = new TestEnv();
+        env.Store.Tables.Add(new TableDefinition
+        {
+            Id = "tbl_points",
+            Name = "散点表",
+            SourceId = TestEnv.SourceId,
+            GroupBy = "类别",
+            Columns =
+            {
+                new TableColumn { Name = "数量", Kind = "agg", Agg = "sum", Field = "数量" },
+                new TableColumn { Name = "条数", Kind = "agg", Agg = "count" }
+            }
+        });
+
+        var canvas = new DashboardCanvas
+        {
+            Id = "canvas_points",
+            Name = "散点",
+            Cards =
+            {
+                new DashboardCard
+                {
+                    Id = "card_scatter", Type = "chart", ChartType = "scatter", TableId = "tbl_points",
+                    XColumn = "条数", YColumn = "数量", LabelColumn = "类别"
+                },
+                new DashboardCard
+                {
+                    Id = "card_bubble", Type = "chart", ChartType = "bubble", TableId = "tbl_points",
+                    XColumn = "条数", YColumn = "数量", SizeColumn = "条数", LabelColumn = "类别"
+                }
+            }
+        };
+        var dashboard = new DashboardDefinition { Id = "dash_points", Name = "散点看板", Canvases = { canvas } };
+
+        using var db = new DuckDbSession();
+        var data = Evaluator(env).Evaluate(dashboard, canvas, db);
+
+        var scatter = data["card_scatter"].Metric;
+        Assert.NotNull(scatter);
+        Assert.Equal("条数", scatter!.XAxis);
+        Assert.Equal("数量", scatter.YAxis);
+
+        // Group order follows DuckDB's collation, so look the points up by label.
+        var byLabel = scatter.Points.ToDictionary(p => p.Label);
+        Assert.Equal(2, byLabel.Count);
+        Assert.Equal(2, byLabel["甲"].X);   // 甲: 2 rows
+        Assert.Equal(4, byLabel["甲"].Y);   // 甲: 数量 1 + 3
+        Assert.Equal(1, byLabel["乙"].X);
+
+        var bubble = data["card_bubble"].Metric;
+        Assert.NotNull(bubble);
+        Assert.Equal("条数", bubble!.SizeAxis);
+        var bubbleByLabel = bubble.Points.ToDictionary(p => p.Label);
+        Assert.Equal(2, bubbleByLabel["甲"].Size);
+        Assert.True(bubbleByLabel["甲"].Size > bubbleByLabel["乙"].Size);
+    }
+
+    [Fact]
+    public void Html_export_marks_transparent_cards_padding_and_placeholders()
+    {
+        var dashboard = new DashboardDefinition { Id = "dash_t", Name = "透明", Width = 600, Height = 400 };
+        dashboard.Canvases.Add(new DashboardCanvas
+        {
+            Id = "c1",
+            Name = "总览",
+            IsStart = true,
+            Cards =
+            {
+                new DashboardCard
+                {
+                    Id = "card_text", Type = "text", Text = "共 {{total}} 台",
+                    Transparent = true, Padding = 24,
+                    Placeholders = { new DashboardTextPlaceholder { Key = "total", MetricId = "m_count" } }
+                }
+            }
+        });
+        var data = new Dictionary<string, DashboardCardData>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["card_text"] = new()
+            {
+                CardId = "card_text",
+                Placeholders = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { ["total"] = "3" }
+            }
+        };
+
+        var html = DashboardHtmlRenderer.Render(dashboard, dashboard.Canvases,
+            (_, card) => data.GetValueOrDefault(card.Id), new Dictionary<string, string>(), navigation: false);
+
+        Assert.Contains("background:transparent", html);
+        Assert.Contains("padding:24px", html);
+        Assert.Contains("共 3 台", html);
+    }
+
+    [Fact]
+    public void Html_export_renders_horizontal_bars_and_scatter_points()
+    {
+        var dashboard = new DashboardDefinition { Id = "dash_c", Name = "图表", Width = 600, Height = 400 };
+        dashboard.Canvases.Add(new DashboardCanvas
+        {
+            Id = "c1",
+            Name = "总览",
+            IsStart = true,
+            Cards =
+            {
+                new DashboardCard { Id = "card_barh", Type = "chart", ChartType = "barh", Title = "横向" },
+                new DashboardCard { Id = "card_scatter", Type = "chart", ChartType = "scatter", Title = "散点" }
+            }
+        });
+        var data = new Dictionary<string, DashboardCardData>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["card_barh"] = new()
+            {
+                CardId = "card_barh",
+                Metric = new DashboardMetricData
+                {
+                    IsSeries = true,
+                    Categories = new List<string> { "甲", "乙" },
+                    Values = new List<double> { 2, 1 },
+                    ValueLabels = new List<string> { "2", "1" }
+                }
+            },
+            ["card_scatter"] = new()
+            {
+                CardId = "card_scatter",
+                Metric = new DashboardMetricData
+                {
+                    IsSeries = true,
+                    // The evaluator fills Categories/Values from the points; the renderer's
+                    // "no data" guard reads Values, so mirror that shape here.
+                    Categories = new List<string> { "甲", "乙" },
+                    Values = new List<double> { 4, 2 },
+                    ValueLabels = new List<string> { "4", "2" },
+                    Points = new List<DashboardPointData>
+                    {
+                        new() { Label = "甲", X = 2, Y = 4 },
+                        new() { Label = "乙", X = 1, Y = 2 }
+                    }
+                }
+            }
+        };
+
+        var html = DashboardHtmlRenderer.Render(dashboard, dashboard.Canvases,
+            (_, card) => data.GetValueOrDefault(card.Id), new Dictionary<string, string>(), navigation: false);
+
+        Assert.Contains("横向", html);
+        Assert.Contains("<circle", html);                  // scatter points
+        Assert.Contains("甲", html);
+        Assert.Contains("<rect", html);                    // horizontal bars
+
+        // barh puts the categories on the left (end-anchored); a vertical bar chart labels the
+        // category axis with text-anchor="middle".
+        var series = new DashboardCardData
+        {
+            CardId = "card",
+            Metric = new DashboardMetricData
+            {
+                IsSeries = true,
+                Categories = new List<string> { "甲", "乙" },
+                Values = new List<double> { 2, 1 },
+                ValueLabels = new List<string> { "2", "1" }
+            }
+        };
+
+        var barh = RenderSingleChart("barh", series);
+        Assert.Contains("text-anchor=\"end\"", barh);
+        Assert.DoesNotContain("text-anchor=\"middle\"", barh);
+
+        var bar = RenderSingleChart("bar", series);
+        Assert.Contains("text-anchor=\"middle\"", bar);
+    }
+
+    /// <summary>Renders a single chart card so a chart type's markup can be asserted in isolation.</summary>
+    private static string RenderSingleChart(string chartType, DashboardCardData data)
+    {
+        var dashboard = new DashboardDefinition { Id = "dash_one", Name = "单图", Width = 600, Height = 400 };
+        dashboard.Canvases.Add(new DashboardCanvas
+        {
+            Id = "c1",
+            Name = "总览",
+            IsStart = true,
+            Cards = { new DashboardCard { Id = "card", Type = "chart", ChartType = chartType } }
+        });
+
+        return DashboardHtmlRenderer.Render(dashboard, dashboard.Canvases,
+            (_, card) => string.Equals(card.Id, "card", StringComparison.OrdinalIgnoreCase) ? data : null,
+            new Dictionary<string, string>(), navigation: false);
+    }
+
+    [Fact]
     public void Store_round_trips_dashboards()
     {
         using var env = new TestEnv();
