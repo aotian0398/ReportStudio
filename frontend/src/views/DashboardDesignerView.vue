@@ -469,10 +469,12 @@ const isBubbleChart = computed(() => isPointChart.value && selectedCard.value?.c
 const pointColumnOptions = computed(() => {
   const tableId = selectedCard.value?.tableId
   const table = (state.value?.tables || []).find((t: any) => t?.id === tableId)
+  // Plain strings: a v-combobox with object items stores the whole {title,value} object,
+  // which the API cannot deserialize into the string column property.
   return (table?.columns || [])
     .map((c: any) => (typeof c === 'string' ? c : c?.name))
     .filter((name: any) => !!name)
-    .map((name: string) => ({ title: name, value: name }))
+    .map((name: string) => name)
 })
 
 const canvasStyle = computed(() => {
@@ -643,6 +645,28 @@ function scheduleData() {
   dataTimer = setTimeout(loadData, 350)
 }
 
+/// Scatter / bubble column bindings must be strings (or empty). Older drafts or a widget
+/// returning an object would otherwise fail JSON deserialization on the server.
+function normalizeCardColumns() {
+  const canvases = dashboard.value?.canvases || []
+  for (const canvas of canvases) {
+    for (const card of canvas?.cards || []) {
+      for (const field of ['xColumn', 'yColumn', 'sizeColumn', 'labelColumn']) {
+        const value = card?.[field]
+        if (typeof value === 'string') {
+          const trimmed = value.trim()
+          card[field] = trimmed.length > 0 ? trimmed : null
+        } else if (value && typeof value === 'object') {
+          const fallback = (value as any).value ?? (value as any).title ?? null
+          card[field] = typeof fallback === 'string' && fallback.trim().length > 0 ? fallback.trim() : null
+        } else if (value !== null && value !== undefined) {
+          card[field] = null
+        }
+      }
+    }
+  }
+}
+
 watch(selectedCanvasId, async () => {
   selectedCardId.value = ''
   await nextTick()
@@ -654,6 +678,7 @@ watch(selectedCanvasId, async () => {
 
 async function save(silent = false) {
   if (!dashboard.value) return false
+  normalizeCardColumns()
   saving.value = true
   try {
     const saved = await apiFetch<any>('/api/dashboards', {
