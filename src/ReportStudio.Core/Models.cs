@@ -181,7 +181,10 @@ public sealed class TableJoin
 {
     public string SourceId { get; set; } = "";
 
-    /// <summary>Table alias; defaults to the datasource ID.</summary>
+    /// <summary>datasource | table — what <see cref="SourceId"/> points at.</summary>
+    public string? Kind { get; set; }
+
+    /// <summary>Table alias; defaults to the source ID.</summary>
     public string? Alias { get; set; }
 
     /// <summary>inner | left | right | full</summary>
@@ -201,7 +204,10 @@ public sealed class TableDefinition : IDefinition
     public string Project { get; set; } = ProjectDefaults.DefaultName;
     public string SourceId { get; set; } = "";
 
-    /// <summary>Extra datasources joined to <see cref="SourceId"/>.</summary>
+    /// <summary>datasource | table — what <see cref="SourceId"/> points at.</summary>
+    public string? SourceKind { get; set; }
+
+    /// <summary>Extra sources joined to <see cref="SourceId"/> (datasources, or tables when the join kind is "table").</summary>
     public List<TableJoin> Joins { get; set; } = new();
 
     public string? GroupBy { get; set; }

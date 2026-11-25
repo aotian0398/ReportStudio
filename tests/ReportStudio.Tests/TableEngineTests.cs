@@ -412,7 +412,7 @@ public class TableEngineTests
         };
 
         var error = Assert.Throws<InvalidOperationException>(() => Build(env, definition));
-        Assert.Contains("多个数据源", error.Message);
+        Assert.Contains("多个来源", error.Message);
     }
 
     [Fact]
@@ -458,6 +458,100 @@ public class TableEngineTests
         };
 
         Assert.Contains("未知的数据源别名", Assert.Throws<InvalidOperationException>(() => Build(env, definition)).Message);
+    }
+
+    [Fact]
+    public void Table_can_use_another_table_as_its_source()
+    {
+        using var env = new TestEnv();
+        env.Store.Tables.Add(new TableDefinition
+        {
+            Id = "tbl_base", Name = "基础明细", SourceId = TestEnv.SourceId,
+            Columns =
+            {
+                new TableColumn { Name = "名称", Kind = "field", Field = "名称" },
+                new TableColumn { Name = "类别", Kind = "field", Field = "类别" }
+            }
+        });
+        env.Store.Tables.Add(new TableDefinition
+        {
+            Id = "tbl_map", Name = "类别负责人", SourceId = TestEnv.MapSourceId,
+            Columns =
+            {
+                new TableColumn { Name = "类别", Kind = "field", Field = "类别" },
+                new TableColumn { Name = "负责人", Kind = "field", Field = "负责人" }
+            }
+        });
+
+        var definition = new TableDefinition
+        {
+            Id = "tbl_over_table", Name = "表上再建表", SourceKind = "table", SourceId = "tbl_base",
+            Joins =
+            {
+                new TableJoin
+                {
+                    Kind = "table", SourceId = "tbl_map", Alias = "m", Type = "left",
+                    On = { new JoinField { Left = "tbl_base.类别", Right = "m.类别" } }
+                }
+            },
+            Columns =
+            {
+                new TableColumn { Name = "名称", Kind = "field", Field = "名称" },
+                new TableColumn { Name = "负责人", Kind = "field", Field = "m.负责人" }
+            }
+        };
+
+        var data = Build(env, definition);
+
+        Assert.Equal(3, data.Rows.Count);
+        Assert.Equal("张三", data.Rows[0][1]);
+        Assert.Null(data.Rows[1][1]);   // B/乙 has no owner
+        Assert.Empty(data.Warnings);
+    }
+
+    [Fact]
+    public void Table_join_cycles_are_rejected()
+    {
+        using var env = new TestEnv();
+        var first = new TableDefinition
+        {
+            Id = "tbl_cycle_a", Name = "环A", SourceKind = "table", SourceId = "tbl_cycle_b",
+            Columns = { new TableColumn { Name = "名称", Kind = "field", Field = "名称" } }
+        };
+        var second = new TableDefinition
+        {
+            Id = "tbl_cycle_b", Name = "环B", SourceKind = "table", SourceId = "tbl_cycle_a",
+            Columns = { new TableColumn { Name = "名称", Kind = "field", Field = "名称" } }
+        };
+        env.Store.Tables.Add(first);
+        env.Store.Tables.Add(second);
+
+        var error = Assert.Throws<InvalidOperationException>(() => Build(env, first));
+        Assert.Contains("循环引用", error.Message);
+    }
+
+    [Fact]
+    public void Duplicate_join_keys_are_reported_as_a_warning()
+    {
+        using var env = new TestEnv();
+        var definition = new TableDefinition
+        {
+            Id = "tbl_dup", Name = "重复键", SourceId = TestEnv.SourceId,
+            Joins =
+            {
+                new TableJoin
+                {
+                    SourceId = TestEnv.SourceId, Alias = "b", Type = "left",
+                    On = { new JoinField { Left = "ds_test.类别", Right = "b.类别" } }
+                }
+            },
+            Columns = { new TableColumn { Name = "名称", Kind = "field", Field = "ds_test.名称" } }
+        };
+
+        var data = Build(env, definition);
+
+        Assert.Contains(data.Warnings, w => w.Contains("不唯一"));
+        Assert.Equal(5, data.Rows.Count);   // 甲(2×2) + 乙(1×1)
     }
 
     // ------------------------------------------------------------ raw SQL

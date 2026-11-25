@@ -54,6 +54,14 @@ public sealed class TableTestRequest
     public Dictionary<string, string> Params { get; set; } = new();
 }
 
+/// <summary>Ask which columns a datasource or table produces (used by the join builder).</summary>
+public sealed class SourceColumnsRequest
+{
+    public string? Kind { get; set; }
+    public string? Id { get; set; }
+    public Dictionary<string, string>? Params { get; set; }
+}
+
 /// <summary>Export a datasource (possibly an unsaved draft) as xlsx / csv.</summary>
 public sealed class ExportRequest
 {
@@ -409,9 +417,11 @@ public static class ApiEndpoints
                 foreach (var column in input.Columns ?? new List<TableColumn>())
                     column.Format = string.IsNullOrWhiteSpace(column.Format) ? null : column.Format.Trim();
 
+                input.SourceKind = IsTableKind(input.SourceKind) ? "table" : "datasource";
                 foreach (var join in input.Joins ?? new List<TableJoin>())
                 {
                     join.SourceId = join.SourceId.Trim();
+                    join.Kind = IsTableKind(join.Kind) ? "table" : "datasource";
                     join.Alias = string.IsNullOrWhiteSpace(join.Alias) ? null : join.Alias.Trim();
                     join.Type = string.IsNullOrWhiteSpace(join.Type) ? "inner" : join.Type.Trim().ToLowerInvariant();
                     join.On = (join.On ?? new List<JoinField>())
@@ -428,6 +438,43 @@ public static class ApiEndpoints
 
         api.MapDelete("/tables/{id}", (string id, ReportStore store) =>
             store.DeleteTable(id) ? Results.Ok(new { removed = 1 }) : Results.NotFound());
+
+        api.MapPost("/sources/columns", (SourceColumnsRequest request, ReportStore store, XlsxService xlsx,
+            TableEngine engine) =>
+        {
+            var id = (request.Id ?? "").Trim();
+            if (id.Length == 0) return Results.BadRequest(new { error = "缺少来源 ID" });
+
+            try
+            {
+                TableData table;
+                if (IsTableKind(request.Kind))
+                {
+                    var definition = store.Tables.FirstOrDefault(t =>
+                                         string.Equals(t.Id, id, StringComparison.OrdinalIgnoreCase))
+                                     ?? throw new InvalidOperationException($"表格不存在：{id}");
+                    using var db = new DuckDbSession();
+                    table = engine.Build(definition, db, request.Params);
+                }
+                else
+                {
+                    var source = store.DataSources.FirstOrDefault(d =>
+                                     string.Equals(d.Id, id, StringComparison.OrdinalIgnoreCase))
+                                 ?? throw new InvalidOperationException($"数据源不存在：{id}");
+                    table = xlsx.Read(source);
+                }
+
+                return Results.Ok(new
+                {
+                    columns = table.Columns.Select(c => new { name = c.Name, type = c.Type, format = c.Format }),
+                    rowCount = table.Rows.Count
+                });
+            }
+            catch (Exception ex)
+            {
+                return Results.BadRequest(new { error = ex.Message });
+            }
+        });
 
         api.MapPost("/tables/export", (TableExportRequest request, TableEngine engine) =>
         {
@@ -632,6 +679,42 @@ public static class ApiEndpoints
         });
     }
 
+    private static bool IsTableKind(string? kind) =>
+        string.Equals((kind ?? "").Trim(), "table", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>True when a table joins itself, directly or through other tables.</summary>
+    private static bool HasTableCycle(TableDefinition definition, ReportStore store)
+    {
+        var state = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase); // 1 = visiting, 2 = done
+
+        bool Visit(TableDefinition table)
+        {
+            if (state.TryGetValue(table.Id, out var value)) return value == 1;
+
+            state[table.Id] = 1;
+            foreach (var (kind, id) in SourceRefs(table))
+            {
+                if (!IsTableKind(kind)) continue;
+                var next = string.Equals(id, definition.Id, StringComparison.OrdinalIgnoreCase)
+                    ? definition
+                    : store.Tables.FirstOrDefault(t => string.Equals(t.Id, id, StringComparison.OrdinalIgnoreCase));
+                if (next is null) continue;
+                if (Visit(next)) return true;
+            }
+            state[table.Id] = 2;
+            return false;
+        }
+
+        return Visit(definition);
+    }
+
+    private static IEnumerable<(string? Kind, string Id)> SourceRefs(TableDefinition table)
+    {
+        if (!string.IsNullOrWhiteSpace(table.SourceId)) yield return (table.SourceKind, table.SourceId);
+        foreach (var join in table.Joins ?? new List<TableJoin>())
+            if (!string.IsNullOrWhiteSpace(join.SourceId)) yield return (join.Kind, join.SourceId);
+    }
+
     /// <summary>Maps a requested export format to its content type and file extension.</summary>
     private static bool TryExportFormat(string? format, out string normalized, out string contentType,
         out string extension, out string? error)
@@ -700,6 +783,9 @@ public static class ApiEndpoints
         if (string.IsNullOrWhiteSpace(input.Name)) return "请填写表格名称";
 
         bool SourceExists(string id) => store.DataSources.Any(d => string.Equals(d.Id, id, StringComparison.OrdinalIgnoreCase));
+        bool AnyExists(string? kind, string id) => IsTableKind(kind)
+            ? store.Tables.Any(t => string.Equals(t.Id, id, StringComparison.OrdinalIgnoreCase))
+            : SourceExists(id);
 
         if (input.IsSql)
         {
@@ -714,9 +800,24 @@ public static class ApiEndpoints
             return null;
         }
 
-        if (string.IsNullOrWhiteSpace(input.SourceId)) return "请选择数据源";
-        if (!SourceExists(input.SourceId)) return $"数据源不存在：{input.SourceId}";
+        if (string.IsNullOrWhiteSpace(input.SourceId)) return "请选择主来源";
+        if (!AnyExists(input.SourceKind, input.SourceId))
+            return IsTableKind(input.SourceKind) ? $"表格不存在：{input.SourceId}" : $"数据源不存在：{input.SourceId}";
         if (input.Columns is null || input.Columns.Count == 0) return "请至少配置一列";
+
+        // Join sources may be datasources or other tables; both need to exist and have a key.
+        foreach (var join in input.Joins ?? new List<TableJoin>())
+        {
+            if (string.IsNullOrWhiteSpace(join.SourceId)) return "关联来源需要选择数据源或表格";
+            if (!AnyExists(join.Kind, join.SourceId))
+                return IsTableKind(join.Kind) ? $"关联的表格不存在：{join.SourceId}" : $"关联的数据源不存在：{join.SourceId}";
+            if (!(join.On ?? new List<JoinField>()).Any(pair =>
+                    !string.IsNullOrWhiteSpace(pair.Left) && !string.IsNullOrWhiteSpace(pair.Right)))
+                return $"关联「{join.Alias ?? join.SourceId}」需要至少一个关联字段";
+        }
+
+        if (HasTableCycle(input, store))
+            return "表格关联存在循环引用：表格不能直接或间接关联自己";
 
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var column in input.Columns)
@@ -744,14 +845,6 @@ public static class ApiEndpoints
         if (input.IsGrouped && names.Contains(input.GroupBy!.Trim()))
             return $"分组字段「{input.GroupBy.Trim()}」与列名重复，请修改列名";
 
-        foreach (var join in input.Joins ?? new List<TableJoin>())
-        {
-            if (string.IsNullOrWhiteSpace(join.SourceId)) return "关联数据源不能为空";
-            if (!SourceExists(join.SourceId)) return $"数据源不存在：{join.SourceId}";
-            var hasKey = (join.On ?? new List<JoinField>())
-                .Any(pair => !string.IsNullOrWhiteSpace(pair.Left) && !string.IsNullOrWhiteSpace(pair.Right));
-            if (!hasKey) return $"关联「{join.Alias ?? join.SourceId}」需要至少一个关联条件";
-        }
         return null;
     }
 

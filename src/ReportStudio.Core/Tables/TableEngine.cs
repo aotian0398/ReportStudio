@@ -24,7 +24,15 @@ public sealed class TableEngine
         _xlsx = xlsx;
     }
 
-    private sealed record LoadedSource(string Alias, DataSourceDefinition Source, TableData Table);
+    /// <summary>
+    /// A source materialised inside the DuckDB session: <paramref name="SqlName"/> is the table
+    /// (or view) name SQL refers to, <paramref name="Display"/> is what errors call it.
+    /// </summary>
+    private sealed record LoadedSource(string Alias, string SqlName, string Display, TableData Table);
+
+    /// <summary>A join source resolved to either a datasource or another table definition.</summary>
+    private sealed record ResolvedSource(string Kind, string Id, string Display,
+        DataSourceDefinition? DataSource, TableDefinition? Table, string Owner);
 
     /// <summary>One snapshot table aligned onto the current result by a key column.</summary>
     private sealed class CompareSource
@@ -46,13 +54,25 @@ public sealed class TableEngine
     }
 
     public TableData Build(TableDefinition definition, DuckDbSession db, IReadOnlyDictionary<string, string>? parameters,
-        SnapshotContext? snapshots = null)
+        SnapshotContext? snapshots = null, HashSet<string>? tablePath = null)
     {
-        var result = definition.IsSql
-            ? BuildSql(definition, db, parameters, snapshots)
-            : BuildStructured(definition, db, parameters, snapshots);
-        ApplyDefaultNumberFormat(result, definition);
-        return result;
+        var path = tablePath ?? new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (!path.Add(definition.Id))
+            throw new InvalidOperationException(
+                $"表格存在循环引用：{string.Join(" → ", path)} → {definition.Id}");
+
+        try
+        {
+            var result = definition.IsSql
+                ? BuildSql(definition, db, parameters, snapshots)
+                : BuildStructured(definition, db, parameters, snapshots, path);
+            ApplyDefaultNumberFormat(result, definition);
+            return result;
+        }
+        finally
+        {
+            path.Remove(definition.Id);
+        }
     }
 
     /// <summary>Table-level default format fills numeric columns that do not set their own.</summary>
@@ -148,14 +168,15 @@ public sealed class TableEngine
     // ---------------------------------------------------------------- structured
 
     private TableData BuildStructured(TableDefinition definition, DuckDbSession db, IReadOnlyDictionary<string, string>? parameters,
-        SnapshotContext? snapshots)
+        SnapshotContext? snapshots, HashSet<string> tablePath)
     {
-        var scope = LoadScope(definition, db);
+        var (scope, joinWarnings) = LoadScope(definition, db, parameters, snapshots, tablePath);
         var columns = definition.Columns ?? new List<TableColumn>();
         if (columns.Count == 0)
             throw new InvalidOperationException($"表格「{definition.Name}」没有配置列。");
 
         var result = new TableData { Name = definition.Name };
+        result.Warnings.AddRange(joinWarnings);
         var select = new List<string>();
         var args = new List<object?>();
         var expressionIndexes = new List<int>();
@@ -408,26 +429,116 @@ public sealed class TableEngine
 
     // ---------------------------------------------------------------- scope (joins)
 
-    private List<LoadedSource> LoadScope(TableDefinition definition, DuckDbSession db)
+    private (List<LoadedSource> Scope, List<string> Warnings) LoadScope(TableDefinition definition, DuckDbSession db,
+        IReadOnlyDictionary<string, string>? parameters, SnapshotContext? snapshots, HashSet<string> tablePath)
     {
-        var baseSource = RequireSource(definition.SourceId, definition.Name);
-        var scope = new List<LoadedSource> { new(baseSource.Id, baseSource, Load(baseSource, db)) };
+        var warnings = new List<string>();
+        var baseSource = ResolveSource(definition.SourceKind, definition.SourceId, definition.Name);
+        var scope = new List<LoadedSource>
+        {
+            LoadResolved(baseSource, baseSource.Id, db, parameters, snapshots, tablePath)
+        };
 
         foreach (var join in definition.Joins ?? new List<TableJoin>())
         {
             if (string.IsNullOrWhiteSpace(join.SourceId)) continue;
-            var source = RequireSource(join.SourceId, definition.Name);
-            var alias = string.IsNullOrWhiteSpace(join.Alias) ? source.Id : join.Alias.Trim();
+            var resolved = ResolveSource(join.Kind, join.SourceId, definition.Name);
+            var alias = string.IsNullOrWhiteSpace(join.Alias) ? resolved.Id : join.Alias!.Trim();
             if (scope.Any(s => string.Equals(s.Alias, alias, StringComparison.OrdinalIgnoreCase)))
-                throw new InvalidOperationException($"关联数据源的别名重复：{alias}");
-            scope.Add(new LoadedSource(alias, source, Load(source, db)));
+                throw new InvalidOperationException($"关联来源的别名重复：{alias}");
+
+            var loaded = LoadResolved(resolved, alias, db, parameters, snapshots, tablePath);
+            warnings.AddRange(JoinKeyWarnings(join, loaded));
+            scope.Add(loaded);
         }
-        return scope;
+        return (scope, warnings);
+    }
+
+    /// <summary>Resolves a source id to a datasource or a table definition, according to its kind.</summary>
+    private ResolvedSource ResolveSource(string? kind, string id, string owner)
+    {
+        var key = (id ?? "").Trim();
+        if (key.Length == 0)
+            throw new InvalidOperationException($"表格「{owner}」需要选择主来源。");
+
+        if (IsTableKind(kind))
+        {
+            var table = _store.Tables.FirstOrDefault(t =>
+                            string.Equals(t.Id, key, StringComparison.OrdinalIgnoreCase) ||
+                            string.Equals(t.Name, key, StringComparison.OrdinalIgnoreCase))
+                        ?? throw new InvalidOperationException($"表格「{owner}」关联的表格不存在：{key}");
+            return new ResolvedSource("table", table.Id, $"表格「{table.Name}」", null, table, owner);
+        }
+
+        var datasource = _store.DataSources.FirstOrDefault(d => string.Equals(d.Id, key, StringComparison.OrdinalIgnoreCase))
+                         ?? throw new InvalidOperationException($"表格「{owner}」的数据源不存在：{key}");
+        return new ResolvedSource("datasource", datasource.Id, $"数据源「{datasource.Name}」", datasource, null, owner);
+    }
+
+    private static bool IsTableKind(string? kind)
+    {
+        var text = (kind ?? "").Trim();
+        return string.Equals(text, "table", StringComparison.OrdinalIgnoreCase) ||
+               string.Equals(text, "tbl", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>Materialises a source in the session; tables are built recursively and registered under the join key.</summary>
+    private LoadedSource LoadResolved(ResolvedSource source, string alias, DuckDbSession db,
+        IReadOnlyDictionary<string, string>? parameters, SnapshotContext? snapshots, HashSet<string> tablePath)
+    {
+        if (source.Table is null)
+        {
+            var data = _xlsx.Read(source.DataSource!);
+            var name = db.EnsureTable(source.DataSource!.Id, data);
+            return new LoadedSource(alias, name, source.Display, data);
+        }
+
+        var built = Build(source.Table, db, parameters, snapshots, tablePath);
+        var sqlName = db.EnsureTable($"table:{source.Table.Id}:{alias}", built);
+        return new LoadedSource(alias, sqlName, source.Display, built);
+    }
+
+    /// <summary>
+    /// Warns when the joined source has duplicate keys, because every duplicate multiplies the
+    /// rows of the result (a very common way to get inflated totals).
+    /// </summary>
+    private static IEnumerable<string> JoinKeyWarnings(TableJoin join, LoadedSource joined)
+    {
+        var keys = (join.On ?? new List<JoinField>())
+            .Select(pair => StripAlias(pair.Right))
+            .Where(field => field.Length > 0)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Select(field => (Field: field, Index: joined.Table.IndexOf(field)))
+            .Where(pair => pair.Index >= 0)
+            .ToList();
+        if (keys.Count == 0 || joined.Table.Rows.Count < 2) yield break;
+
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var duplicates = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var row in joined.Table.Rows)
+        {
+            var key = string.Join('\u001f',
+                keys.Select(pair => pair.Index < row.Length
+                    ? Convert.ToString(row[pair.Index], CultureInfo.InvariantCulture) ?? ""
+                    : ""));
+            if (!seen.Add(key)) duplicates.Add(key);
+        }
+        if (duplicates.Count == 0) yield break;
+
+        yield return $"{joined.Display}的关联键「{string.Join("、", keys.Select(pair => pair.Field))}」不唯一" +
+                     $"（{duplicates.Count} 个键重复），结果行可能多于主表；建议先按该键聚合成一行，或改用唯一键关联。";
+    }
+
+    private static string StripAlias(string? field)
+    {
+        var text = (field ?? "").Trim();
+        var dot = text.IndexOf('.');
+        return dot > 0 ? text[(dot + 1)..].Trim() : text;
     }
 
     private string FromClause(List<LoadedSource> scope, TableDefinition definition)
     {
-        var sql = $"{DuckDbSession.Q(scope[0].Source.Id)} AS {DuckDbSession.Q(scope[0].Alias)}";
+        var sql = $"{DuckDbSession.Q(scope[0].SqlName)} AS {DuckDbSession.Q(scope[0].Alias)}";
         var joins = definition.Joins ?? new List<TableJoin>();
         for (var i = 1; i < scope.Count; i++)
         {
@@ -447,7 +558,7 @@ public sealed class TableEngine
                 "inner" or "" => "INNER JOIN",
                 _ => throw new InvalidOperationException($"不支持的关联方式：{join.Type}")
             };
-            sql += $" {type} {DuckDbSession.Q(scope[i].Source.Id)} AS {DuckDbSession.Q(scope[i].Alias)} ON {string.Join(" AND ", on)}";
+            sql += $" {type} {DuckDbSession.Q(scope[i].SqlName)} AS {DuckDbSession.Q(scope[i].Alias)} ON {string.Join(" AND ", on)}";
         }
         return sql;
     }
@@ -474,7 +585,7 @@ public sealed class TableEngine
         if (matches.Count == 0) throw new InvalidOperationException($"不存在字段「{field}」。");
         if (matches.Count > 1)
             throw new InvalidOperationException(
-                $"字段「{field}」在多个数据源中都存在，请写成 别名.字段（可用别名：{string.Join("、", matches.Select(m => m.Source.Alias))}）。");
+                $"字段「{field}」在多个来源中都存在，请写成 别名.字段（可用别名：{string.Join("、", matches.Select(m => m.Source.Alias))}）。");
         return ResolveInSource(matches[0].Source, field);
     }
 
@@ -482,7 +593,7 @@ public sealed class TableEngine
     {
         var index = source.Table.IndexOf(field);
         if (index < 0)
-            throw new InvalidOperationException($"数据源「{source.Source.Name}」中不存在字段「{field}」。");
+            throw new InvalidOperationException($"{source.Display}中不存在字段「{field}」。");
         var column = source.Table.Columns[index];
         return ($"{DuckDbSession.Q(source.Alias)}.{DuckDbSession.Q(column.Name)}", column.Type,
             FirstValue(source.Table, index));

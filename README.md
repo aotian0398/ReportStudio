@@ -452,9 +452,40 @@ LEFT JOIN "ds_stations" AS s ON t."所属站点" = s."站点"
 - 表达式列（如合格率）单独设格式，不受表级默认影响。
 - 同一套格式同时用于 DOCX / HTML / PPTX 和表格预览，避免各处显示不一致。
 
-#### 关联多个数据源（JOIN）
+#### 关联多个来源（JOIN，可视化配置）
 
-“关联数据源”里可以叠加任意多个表，每行配置：数据源、别名（默认等于数据源 ID）、连接方式（内/左/右/全）、一组关联条件。
+表格编辑页的「关联（可选，可加多个）」是一个可视化 builder，不用写 JSON：
+
+| 配置 | 说明 |
+| --- | --- |
+| 主来源类型 / 主来源 | 可以是**数据源**，也可以是已保存的**表格**（表上建表） |
+| 关联来源 | 每行一个：类型（数据源 / 表格）、来源、别名（默认等于来源 ID）、关联方式（内/左/右/全） |
+| 关联字段 | 左侧选主来源的字段，右侧选关联来源的字段，等值连接 |
+
+- **关联键不唯一会给出警告**：例如关联来源每个站点有多行，结果行会被放大（预览里会看到「关联键「站点」不唯一（5 个键重复）」）。要避免就先把多的一侧聚合成一行再关联。
+- **循环引用会被拒绝**：表格 A 关联表格 B、B 又（间接）关联 A 时，保存直接返回 400。
+- 主来源和关联来源的**列**由 `POST /api/sources/columns` 提供，界面上的字段下拉就是用它拉取的（不需要先保存表格）。
+- 关联方式：内连接只保留两边都匹配的行；左连接保留主来源全部行；右 / 全连接同理。
+
+等价 JSON（`datasources.json` / `tables.json` 里的样子）：
+
+```jsonc
+{
+  "sourceKind": "table",          // 或 "datasource"
+  "sourceId": "tbl_site",
+  "joins": [
+    {
+      "kind": "table",            // 或 "datasource"
+      "sourceId": "tbl_owner",
+      "alias": "o",
+      "type": "left",
+      "on": [{ "left": "tbl_site.所属站点", "right": "o.所属站点" }]
+    }
+  ]
+}
+```
+
+旧的“参与关联的表”说明仍然适用：
 
 - 关联条件写 `别名.字段`，例如 `ds_devices.所属站点 = stations.站点`。
 - 列、筛选、分组里取值时，字段名不带别名会自动在已关联的表中查找；**多个表都有同名字段时必须写别名**，否则会报“字段在多个数据源中都存在”。
@@ -705,6 +736,7 @@ ReportStudio/
 | `DELETE /api/tables/{id}` | 删除表格 |
 | `POST /api/tables/test` | 按草稿定义生成表格并预览前 50 行 |
 | `POST /api/tables/export` | 把表格导出为 `xlsx` / `csv`（body：`{"table":…,"params":{},"format":"csv"}`） |
+| `POST /api/sources/columns` | 查询数据源或表格的列与行数（body：`{"kind":"table","id":"tbl_x"}`），关联配置的字段下拉用它 |
 | `POST /api/templates/upload` | 上传 docx / html / pptx 模板（表单可带 `project`、`name`） |
 | `POST /api/templates/{id}` | 修改模板名称与所属项目 |
 | `POST /api/templates/{id}/scan` | 扫描标签 / 占位符（docx 完整扫描，html/pptx 占位符扫描） |

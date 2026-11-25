@@ -193,12 +193,22 @@
           <template v-if="mode === 'structured'">
             <div class="rs-form-grid">
               <v-select
+                v-model="form.sourceKind"
+                :items="sourceKindOptions"
+                item-title="title"
+                item-value="value"
+                label="主来源类型"
+                class="mb-2"
+                @update:model-value="onBaseSourceChange"
+              />
+              <v-select
                 v-model="form.sourceId"
-                :items="datasources"
+                :items="sourceOptions(form.sourceKind)"
                 item-title="name"
                 item-value="id"
-                label="主数据源"
+                label="主来源"
                 class="mb-2"
+                @update:model-value="onBaseSourceChange"
               />
               <v-text-field v-model="form.groupBy" label="分组字段（可选，留空为明细）" class="mb-2" />
               <v-text-field v-model="form.orderBy" label="排序字段（可选）" class="mb-2" />
@@ -244,16 +254,81 @@
             </div>
 
             <div class="rs-form-section">
-              <div class="rs-form-section-title">关联（Joins）JSON（可选，高级）</div>
-              <v-textarea
-                v-model="joinsText"
-                label="Joins JSON 数组"
-                variant="outlined"
-                density="comfortable"
-                rows="3"
-                hint='例如 [{"sourceId":"ds2","alias":"b","type":"left","on":[{"left":"key","right":"key"}]}]'
-                persistent-hint
-              />
+              <div class="rs-form-section-title">关联（可选，可加多个）</div>
+              <div v-for="(join, idx) in form.joins" :key="idx" class="mb-3">
+                <div class="d-flex ga-2 flex-wrap align-center mb-2">
+                  <v-select
+                    v-model="join.kind"
+                    :items="sourceKindOptions"
+                    item-title="title"
+                    item-value="value"
+                    label="类型"
+                    density="compact"
+                    variant="outlined"
+                    hide-details
+                    style="max-width: 110px"
+                    @update:model-value="onJoinKindChange(join)"
+                  />
+                  <v-select
+                    v-model="join.sourceId"
+                    :items="sourceOptions(join.kind)"
+                    item-title="name"
+                    item-value="id"
+                    label="关联来源"
+                    density="compact"
+                    variant="outlined"
+                    hide-details
+                    class="flex-grow-1"
+                    @update:model-value="onJoinSourceChange(join)"
+                  />
+                  <v-text-field
+                    v-model="join.alias"
+                    label="别名（留空用来源 ID）"
+                    density="compact"
+                    variant="outlined"
+                    hide-details
+                    style="max-width: 160px"
+                  />
+                  <v-select
+                    v-model="join.type"
+                    :items="joinTypeOptions"
+                    item-title="title"
+                    item-value="value"
+                    label="关联方式"
+                    density="compact"
+                    variant="outlined"
+                    hide-details
+                    style="max-width: 130px"
+                  />
+                  <v-btn icon="mdi-delete-outline" size="small" variant="text" color="error" @click="form.joins.splice(idx, 1)" />
+                </div>
+                <div class="d-flex ga-2 flex-wrap align-center">
+                  <v-combobox
+                    v-model="join.left"
+                    :items="baseColumns"
+                    label="主来源字段"
+                    density="compact"
+                    variant="outlined"
+                    hide-details
+                    class="flex-grow-1"
+                  />
+                  <span class="text-caption rs-muted">=</span>
+                  <v-combobox
+                    v-model="join.right"
+                    :items="join._columns || []"
+                    label="关联来源字段"
+                    density="compact"
+                    variant="outlined"
+                    hide-details
+                    class="flex-grow-1"
+                  />
+                </div>
+              </div>
+              <v-btn size="small" variant="outlined" prepend-icon="mdi-plus" @click="addJoin">添加关联</v-btn>
+              <div class="text-caption rs-muted mt-2">
+                主来源和关联来源都可以是<strong>数据源</strong>或已保存的<strong>表格</strong>；按字段等值连接。
+                内连接只保留两边都匹配的行，左连接保留主来源全部行。关联来源的键若不唯一，结果行会变多（预览会提示）。
+              </div>
             </div>
           </template>
 
@@ -476,6 +551,7 @@ const form = ref<any>({
   name: '',
   project: '默认项目',
   sourceId: '',
+  sourceKind: 'datasource',
   groupBy: '',
   orderBy: '',
   descending: false,
@@ -492,7 +568,98 @@ const form = ref<any>({
   compareAppendMissing: true,
   numberFormat: '',
 })
-const joinsText = ref('')
+/// Columns of the base source, offered as the left side of a join.
+const baseColumns = ref<string[]>([])
+
+const sourceKindOptions = [
+  { title: '数据源', value: 'datasource' },
+  { title: '表格', value: 'table' },
+]
+
+const joinTypeOptions = [
+  { title: '内连接', value: 'inner' },
+  { title: '左连接', value: 'left' },
+  { title: '右连接', value: 'right' },
+  { title: '全连接', value: 'full' },
+]
+
+function sourceOptions(kind: string) {
+  return kind === 'table' ? tables.value : datasources.value
+}
+
+function stripAlias(field: any): string {
+  const text = String(field ?? '').trim()
+  const dot = text.indexOf('.')
+  return dot > 0 ? text.slice(dot + 1).trim() : text
+}
+
+/// Stored joins use "alias.field" pairs; the form edits one visible pair and keeps extras.
+function toJoinRows(joins: any[]): any[] {
+  return (joins || []).map((join: any) => {
+    const pairs = Array.isArray(join?.on) ? join.on.filter((p: any) => p) : []
+    const first = pairs[0] || {}
+    return {
+      kind: join?.kind === 'table' ? 'table' : 'datasource',
+      sourceId: join?.sourceId || '',
+      alias: join?.alias || '',
+      type: join?.type || 'inner',
+      left: stripAlias(first.left),
+      right: stripAlias(first.right),
+      extraOn: pairs.slice(1),
+      _columns: [] as string[],
+    }
+  })
+}
+
+async function fetchColumns(kind: string, id: string): Promise<string[]> {
+  if (!id) return []
+  try {
+    const res = await apiFetch<any>('/api/sources/columns', {
+      method: 'POST',
+      body: JSON.stringify({ kind, id }),
+    })
+    return (res.columns || []).map((c: any) => c.name).filter(Boolean)
+  } catch {
+    return []
+  }
+}
+
+async function refreshBaseColumns() {
+  baseColumns.value = await fetchColumns(form.value.sourceKind, form.value.sourceId)
+}
+
+async function refreshJoinColumns(join: any) {
+  join._columns = await fetchColumns(join.kind, join.sourceId)
+}
+
+function addJoin() {
+  form.value.joins.push({
+    kind: 'datasource',
+    sourceId: '',
+    alias: '',
+    type: 'left',
+    left: '',
+    right: '',
+    extraOn: [],
+    _columns: [],
+  })
+}
+
+function onBaseSourceChange() {
+  void refreshBaseColumns()
+}
+
+function onJoinKindChange(join: any) {
+  join.sourceId = ''
+  join._columns = []
+  join.left = ''
+  join.right = ''
+}
+
+function onJoinSourceChange(join: any) {
+  if (!join.alias) join.alias = join.sourceId || ''
+  void refreshJoinColumns(join)
+}
 
 async function load() {
   loading.value = true
@@ -520,6 +687,7 @@ function openNew() {
     name: '',
     project: '默认项目',
     sourceId: datasources.value[0]?.id || '',
+    sourceKind: 'datasource',
     groupBy: '',
     orderBy: '',
     descending: false,
@@ -536,7 +704,8 @@ function openNew() {
     compareAppendMissing: true,
     numberFormat: '',
   }
-  joinsText.value = '[]'
+  baseColumns.value = []
+  void refreshBaseColumns()
   modalOpen.value = true
 }
 
@@ -552,12 +721,13 @@ function openEdit(t: any) {
     name: t.name || '',
     project: t.project || '默认项目',
     sourceId: t.sourceId || '',
+    sourceKind: t.sourceKind === 'table' ? 'table' : 'datasource',
     groupBy: t.groupBy || '',
     orderBy: t.orderBy || '',
     descending: !!t.descending,
     limit: t.limit ?? null,
     columns: Array.isArray(t.columns) ? JSON.parse(JSON.stringify(t.columns)) : [],
-    joins: Array.isArray(t.joins) ? JSON.parse(JSON.stringify(t.joins)) : [],
+    joins: toJoinRows(Array.isArray(t.joins) ? JSON.parse(JSON.stringify(t.joins)) : []),
     sql: t.sql || '',
     sourceIds: Array.isArray(t.sourceIds) ? [...t.sourceIds] : [],
     description: t.description || '',
@@ -568,7 +738,9 @@ function openEdit(t: any) {
     compareAppendMissing: t.compareAppendMissing !== false,
     numberFormat: t.numberFormat || '',
   }
-  joinsText.value = JSON.stringify(form.value.joins || [], null, 2)
+  baseColumns.value = []
+  void refreshBaseColumns()
+  for (const join of form.value.joins) void refreshJoinColumns(join)
   modalOpen.value = true
 }
 
@@ -591,13 +763,23 @@ function formatText(value: any): string | null {
 }
 
 function buildTablePayload() {
-  let joins: any[] = []
-  try {
-    joins = joinsText.value.trim() ? JSON.parse(joinsText.value) : []
-    if (!Array.isArray(joins)) throw new Error('joins 必须是数组')
-  } catch (e: any) {
-    throw new Error('Joins JSON 解析失败: ' + (e?.message || '格式错误'))
-  }
+  const baseAlias = form.value.sourceId || ''
+  const joins = (form.value.joins || [])
+    .filter((join: any) => join && join.sourceId)
+    .map((join: any) => {
+      const alias = (join.alias || '').trim() || join.sourceId
+      const on = [
+        { left: `${baseAlias}.${join.left || ''}`, right: `${alias}.${join.right || ''}` },
+        ...(Array.isArray(join.extraOn) ? join.extraOn : []),
+      ]
+      return {
+        kind: join.kind === 'table' ? 'table' : 'datasource',
+        sourceId: join.sourceId,
+        alias,
+        type: join.type || 'inner',
+        on,
+      }
+    })
   return {
     id: editing.value ? form.value.id : form.value.id?.trim() || 'tbl_draft',
     version: editingVersion.value,
@@ -605,6 +787,7 @@ function buildTablePayload() {
     project: (form.value.project || '默认项目').trim(),
     description: form.value.description?.trim() || '',
     sourceId: form.value.sourceId || null,
+    sourceKind: form.value.sourceKind === 'table' ? 'table' : 'datasource',
     joins,
     groupBy: form.value.groupBy?.trim() || null,
     columns: (form.value.columns || []).map((c: any) => ({ ...c, format: formatText(c.format) })),
@@ -650,6 +833,23 @@ async function save() {
   if (!editing.value && !/^[A-Za-z0-9_-]{1,64}$/.test(form.value.id || '')) {
     modalError.value = 'ID 只能包含字母、数字、下划线和短横线'
     return
+  }
+  if (mode.value === 'structured') {
+    if (!form.value.sourceId) {
+      modalError.value = '请选择主来源'
+      return
+    }
+    for (let i = 0; i < (form.value.joins || []).length; i += 1) {
+      const join = form.value.joins[i]
+      if (!join.sourceId) {
+        modalError.value = `第 ${i + 1} 个关联需要选择来源`
+        return
+      }
+      if (!join.left || !join.right) {
+        modalError.value = `第 ${i + 1} 个关联需要选择关联字段`
+        return
+      }
+    }
   }
   let payload: any
   try {
