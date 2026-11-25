@@ -99,6 +99,23 @@ public static class SqlGuard
     }
 
     /// <summary>
+    /// Validates a computed-column scalar expression: one expression, no statement separators
+    /// and no comments (it is pasted into a SELECT list).
+    /// </summary>
+    public static string ValidateExpression(string? expression, string owner)
+    {
+        var text = (expression ?? "").Trim();
+        if (text.Length == 0)
+            throw new InvalidOperationException($"{owner} 的表达式不能为空。");
+        if (text.Length > 2000)
+            throw new InvalidOperationException($"{owner} 的表达式太长（上限 2000 字符）。");
+        if (text.Contains(';') || text.Contains("--", StringComparison.Ordinal) ||
+            text.Contains("/*", StringComparison.Ordinal))
+            throw new InvalidOperationException($"{owner} 的表达式不能包含分号或注释。");
+        return text;
+    }
+
+    /// <summary>
     /// Splits a script on <c>;</c> while ignoring separators inside quotes and comments.
     /// Empty statements (for example from a trailing semicolon) are dropped.
     /// </summary>

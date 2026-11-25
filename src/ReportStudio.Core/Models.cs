@@ -66,6 +66,12 @@ public sealed class DataSourceDefinition : IDefinition
     /// <summary>Optional SQL WHERE fragment applied after loading (DuckDB syntax), e.g. amount &gt; 100 AND status = 'OK'.</summary>
     public string? RowFilterSql { get; set; }
 
+    /// <summary>
+    /// Extra columns computed right after loading (before column selection / filters / SQL),
+    /// e.g. <c>{"name":"登记日期","expression":"CAST(\"登记时间\" AS DATE)","format":"yyyy-MM-dd"}</c>.
+    /// </summary>
+    public List<ComputedColumn> ComputedColumns { get; set; } = new();
+
     /// <summary>If set, load the source then run this full SELECT (DuckDB) to produce the dataset.</summary>
     public string? CustomSql { get; set; }
 
@@ -106,6 +112,19 @@ public sealed class DataSourceDefinition : IDefinition
     /// <summary>True when this source merges more than one Excel file.</summary>
     [JsonIgnore]
     public bool IsMerged => ExcelFiles.Count > 1;
+}
+
+/// <summary>One computed column of a datasource: a SQL scalar expression evaluated per row.</summary>
+public sealed class ComputedColumn
+{
+    /// <summary>Column name in the resulting dataset.</summary>
+    public string Name { get; set; } = "";
+
+    /// <summary>DuckDB scalar expression, e.g. <c>CAST("登记时间" AS DATE)</c>.</summary>
+    public string Expression { get; set; } = "";
+
+    /// <summary>Optional display format for the new column (Excel-style).</summary>
+    public string? Format { get; set; }
 }
 
 public sealed class FilterDefinition

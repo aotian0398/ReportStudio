@@ -334,6 +334,113 @@ public class XlsxServiceTests
         Assert.Equal("汇总", Convert.ToString(table.Rows[2][2]));
     }
 
+    // ------------------------------------------------------------ computed columns
+
+    [Fact]
+    public void Computed_columns_are_added_with_their_format()
+    {
+        using var env = new TestEnv();
+        var source = new DataSourceDefinition
+        {
+            Id = "ds_cc",
+            Name = "计算列",
+            FilePath = "samples/测试明细.xlsx",
+            Sheet = "明细",
+            ComputedColumns =
+            {
+                new ComputedColumn { Name = "登记日期", Expression = "CAST(\"日期\" AS DATE)", Format = "yyyy-MM-dd" },
+                new ComputedColumn { Name = "数量翻倍", Expression = "\"数量\" * 2", Format = "#,##0" }
+            }
+        };
+
+        var table = new XlsxService(env.Files).Read(source);
+
+        Assert.Equal(new[] { "名称", "类别", "数量", "日期", "登记日期", "数量翻倍" },
+            table.Columns.Select(c => c.Name));
+        Assert.Equal("Date", table.Columns[4].Type);
+        Assert.Equal("yyyy-MM-dd", table.Columns[4].Format);
+        Assert.Equal("#,##0", table.Columns[5].Format);
+        Assert.Equal(2d, Convert.ToDouble(table.Rows[0][5]));   // 1 * 2
+        Assert.Equal(6d, Convert.ToDouble(table.Rows[2][5]));   // 3 * 2
+    }
+
+    [Fact]
+    public void Computed_columns_can_be_filtered_on()
+    {
+        using var env = new TestEnv();
+        var source = new DataSourceDefinition
+        {
+            Id = "ds_cc_filter",
+            Name = "计算列过滤",
+            FilePath = "samples/测试明细.xlsx",
+            Sheet = "明细",
+            ComputedColumns =
+            {
+                new ComputedColumn { Name = "档位", Expression = "CASE WHEN \"数量\" >= 2 THEN '大' ELSE '小' END" }
+            },
+            Filters = { new FilterDefinition { Field = "档位", Operator = "=", Value = "大" } }
+        };
+
+        var table = new XlsxService(env.Files).Read(source);
+
+        Assert.Equal(2, table.Rows.Count);          // B (2) and C (3)
+        Assert.All(table.Rows, row => Assert.Equal("大", Convert.ToString(row[4])));
+    }
+
+    [Fact]
+    public void Computed_columns_reject_duplicates_bad_names_and_statements()
+    {
+        using var env = new TestEnv();
+        DataSourceDefinition Source(params ComputedColumn[] columns) => new()
+        {
+            Id = "ds_cc_bad",
+            Name = "计算列非法",
+            FilePath = "samples/测试明细.xlsx",
+            Sheet = "明细",
+            ComputedColumns = columns.ToList()
+        };
+
+        var duplicateOfSource = Assert.Throws<InvalidOperationException>(() =>
+            new XlsxService(env.Files).Read(Source(new ComputedColumn { Name = "名称", Expression = "1" })));
+        Assert.Contains("重名", duplicateOfSource.Message);
+
+        var duplicateNames = Assert.Throws<InvalidOperationException>(() =>
+            new XlsxService(env.Files).Read(Source(
+                new ComputedColumn { Name = "A", Expression = "1" },
+                new ComputedColumn { Name = "a", Expression = "2" })));
+        Assert.Contains("重复", duplicateNames.Message);
+
+        var statement = Assert.Throws<InvalidOperationException>(() =>
+            new XlsxService(env.Files).Read(Source(new ComputedColumn { Name = "X", Expression = "1; DROP TABLE t" })));
+        Assert.Contains("分号", statement.Message);
+    }
+
+    [Fact]
+    public void Computed_columns_can_be_used_by_custom_sql()
+    {
+        using var env = new TestEnv();
+        var source = new DataSourceDefinition
+        {
+            Id = "ds_cc_sql",
+            Name = "计算列+SQL",
+            FilePath = "samples/测试明细.xlsx",
+            Sheet = "明细",
+            ComputedColumns =
+            {
+                new ComputedColumn { Name = "年月", Expression = "strftime(CAST(\"日期\" AS TIMESTAMP), '%Y-%m')" },
+                new ComputedColumn { Name = "登记日期", Expression = "CAST(\"日期\" AS DATE)" }
+            },
+            CustomSql = "SELECT \"名称\", \"年月\", \"登记日期\" FROM __raw WHERE \"年月\" = '2026-01'"
+        };
+
+        var table = new XlsxService(env.Files).Read(source);
+
+        var row = Assert.Single(table.Rows);
+        Assert.Equal("A", Convert.ToString(row[0]));
+        Assert.Equal("2026-01", Convert.ToString(row[1]));
+        Assert.NotNull(row[2]);
+    }
+
     [Fact]
     public void Custom_sql_script_can_use_and_alter_a_view()
     {

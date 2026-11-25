@@ -366,6 +366,23 @@
 
                 <v-text-field v-model="form.description" label="说明（可选）" class="span-2 mb-3" />
 
+                <div class="span-2">
+                  <div class="rs-form-section-title">计算列（可选）</div>
+                  <div class="text-caption rs-muted mb-2">
+                    读取后在内存里按表达式增加一列（DuckDB 语法），列选择、行筛选和 SQL 都能引用它。
+                    例如列名 <code>登记日期</code>、表达式 <code>CAST(&quot;登记时间&quot; AS DATE)</code>。
+                  </div>
+                  <div v-for="(col, idx) in form.computedColumns" :key="idx" class="d-flex ga-2 mb-2 align-center flex-wrap">
+                    <v-text-field v-model="col.name" label="列名" density="compact" variant="outlined" hide-details style="max-width: 170px" />
+                    <v-text-field v-model="col.expression" label="表达式（DuckDB）" density="compact" variant="outlined" hide-details class="flex-grow-1" placeholder='CAST("登记时间" AS DATE)' />
+                    <v-text-field v-model="col.format" label="格式（可选）" density="compact" variant="outlined" hide-details style="max-width: 150px" placeholder="yyyy-MM-dd" />
+                    <v-btn icon="mdi-delete-outline" size="small" variant="text" color="error" @click="form.computedColumns.splice(idx, 1)" />
+                  </div>
+                  <v-btn size="small" variant="outlined" prepend-icon="mdi-plus" @click="form.computedColumns.push({ name: '', expression: '', format: '' })">
+                    添加计算列
+                  </v-btn>
+                </div>
+
                 <template v-if="!isDerived">
                 <div class="span-2 rs-form-section">
                   <div class="rs-form-section-title">列选择（可选）</div>
@@ -565,6 +582,7 @@ type DataSource = {
   filters?: any[]
   rowFilterSql?: string | null
   customSql?: string | null
+  computedColumns?: { name?: string; expression?: string; format?: string | null }[]
   updatedAt?: string
   version?: number
 }
@@ -765,6 +783,7 @@ function openNew() {
     rowFilterSql: '',
     customSql: '',
     sourceIds: [],
+    computedColumns: [],
   }
   extraPathInput.value = ''
   modalOpen.value = true
@@ -799,6 +818,9 @@ function openEdit(ds: DataSource) {
     rowFilterSql: ds.rowFilterSql || '',
     customSql: ds.customSql || '',
     sourceIds: Array.isArray(ds.sourceIds) ? [...ds.sourceIds] : [],
+    computedColumns: Array.isArray(ds.computedColumns)
+      ? ds.computedColumns.map((c: any) => ({ name: c.name || '', expression: c.expression || '', format: c.format || '' }))
+      : [],
   }
   extraPathInput.value = ''
   modalOpen.value = true
@@ -828,6 +850,13 @@ function baseDefinition(): any {
     sheet: (form.value.sheet || '').trim(),
     headerRow: Number(form.value.headerRow) || 1,
     sourceIds: isDerived.value ? (form.value.sourceIds || []).filter(Boolean) : [],
+    computedColumns: (form.value.computedColumns || [])
+      .filter((c: any) => (c?.name || '').trim() || (c?.expression || '').trim())
+      .map((c: any) => ({
+        name: (c.name || '').trim(),
+        expression: (c.expression || '').trim(),
+        format: (c.format || '').trim() || null,
+      })),
   }
 }
 
@@ -1133,6 +1162,21 @@ async function save() {
       return
     }
   }
+  const computedColumns = (form.value.computedColumns || [])
+    .filter((c: any) => (c?.name || '').trim() || (c?.expression || '').trim())
+  for (let i = 0; i < computedColumns.length; i += 1) {
+    const col = computedColumns[i]
+    if (!(col.name || '').trim() || !(col.expression || '').trim()) {
+      modalError.value = `第 ${i + 1} 个计算列需要同时填写列名和表达式`
+      return
+    }
+  }
+  const computedNames = computedColumns.map((c: any) => (c.name || '').trim().toLowerCase())
+  if (new Set(computedNames).size !== computedNames.length) {
+    modalError.value = '计算列名称重复'
+    return
+  }
+
   if (!editing.value && !/^[A-Za-z0-9_-]{1,64}$/.test(form.value.id || '')) {
     modalError.value = 'ID 只能包含字母、数字、下划线和短横线'
     return

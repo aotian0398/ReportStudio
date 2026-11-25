@@ -693,7 +693,12 @@ public sealed class TableEngine
             return type switch
             {
                 "Number" => Convert.ToDouble(value, CultureInfo.InvariantCulture),
-                "Date" => value is DateTime dt ? dt : Convert.ToDateTime(value, CultureInfo.InvariantCulture),
+                "Date" => value switch
+                {
+                    DateTime dt => dt,
+                    DateOnly date => date.ToDateTime(TimeOnly.MinValue),
+                    _ => Convert.ToDateTime(value, CultureInfo.InvariantCulture)
+                },
                 "Bool" => Convert.ToBoolean(value, CultureInfo.InvariantCulture),
                 _ => Convert.ToString(value, CultureInfo.InvariantCulture)
             };

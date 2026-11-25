@@ -168,6 +168,28 @@ public sealed class DerivedDatasourceTests : IDisposable
     }
 
     [Fact]
+    public void Computed_columns_are_applied_to_a_derived_source()
+    {
+        var derived = AddDerived("ds_cc_derived", new[] { TestEnv.SourceId },
+            "SELECT \"名称\", \"数量\" FROM \"ds_test\" ORDER BY \"名称\"");
+        derived.ComputedColumns.Add(new ComputedColumn
+        {
+            Name = "数量x10",
+            Expression = "\"数量\" * 10",
+            Format = "#,##0"
+        });
+
+        var table = Xlsx().Read(derived);
+
+        Assert.Equal(new[] { "名称", "数量", "数量x10" }, table.Columns.Select(c => c.Name));
+        var byName = table.Rows.ToDictionary(
+            row => Convert.ToString(row[0])!,
+            row => Convert.ToDouble(row[2]));
+        Assert.Equal(10d, byName["A"]);   // A: 1 * 10
+        Assert.Equal(30d, byName["C"]);   // C: 3 * 10
+    }
+
+    [Fact]
     public void Derived_sql_can_be_a_multi_statement_script()
     {
         var derived = AddDerived("ds_script", new[] { TestEnv.SourceId },

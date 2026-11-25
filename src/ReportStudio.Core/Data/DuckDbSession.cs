@@ -77,7 +77,12 @@ public sealed class DuckDbSession : IDisposable
                 appender.AppendValue(Convert.ToDouble(value, CultureInfo.InvariantCulture));
                 break;
             case "Date":
-                appender.AppendValue(value is DateTime dt ? dt : Convert.ToDateTime(value, CultureInfo.InvariantCulture));
+                appender.AppendValue(value switch
+                {
+                    DateTime dt => dt,
+                    DateOnly date => date.ToDateTime(TimeOnly.MinValue),
+                    _ => Convert.ToDateTime(value, CultureInfo.InvariantCulture)
+                });
                 break;
             case "Bool":
                 appender.AppendValue(Convert.ToBoolean(value, CultureInfo.InvariantCulture));
@@ -160,11 +165,24 @@ public sealed class DuckDbSession : IDisposable
         {
             var row = new object?[reader.FieldCount];
             for (var i = 0; i < reader.FieldCount; i++)
-                row[i] = reader.IsDBNull(i) ? null : reader.GetValue(i);
+                row[i] = reader.IsDBNull(i) ? null : NormalizeValue(reader.GetValue(i));
             rows.Add(row);
         }
         return (columns, rows);
     }
+
+    /// <summary>
+    /// DuckDB returns DATE as <see cref="DateOnly"/> and TIME as <see cref="TimeOnly"/>, while
+    /// the rest of the app (Excel, database sources, snapshots, appenders) works with
+    /// <see cref="DateTime"/> / <see cref="TimeSpan"/>. Convert at the boundary so a value read
+    /// from one query can be registered as a table again without surprises.
+    /// </summary>
+    private static object? NormalizeValue(object? value) => value switch
+    {
+        DateOnly date => date.ToDateTime(TimeOnly.MinValue),
+        TimeOnly time => time.ToTimeSpan(),
+        _ => value
+    };
 
     private static string AppType(string databaseType) => databaseType.ToUpperInvariant() switch
     {

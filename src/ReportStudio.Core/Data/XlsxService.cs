@@ -74,7 +74,10 @@ public sealed class XlsxService
             : "";
         var sqlKey2 = ds.RowFilterSql ?? "";
         var customKey = ds.CustomSql ?? "";
-        var key = $"{string.Join(";", references)}|{ds.Sheet}|{ds.HeaderRow}|{ds.HeaderRowCount}|{ds.Range}|{ds.DataStartRow}|{ds.ForwardFillMerged}|{ds.SkipHiddenRows}|{ds.StopAtTotalRow}|{string.Join(",", ds.TypeOverrides.OrderBy(x => x.Key).Select(x => $"{x.Key}={x.Value}"))}|SRC:{ds.SourceFileNameColumn}|SEL:{selKey}|F:{filtKey}|SQL:{sqlKey2}|CSQL:{customKey}";
+        var computedKey = string.Join(";", (ds.ComputedColumns ?? new List<ComputedColumn>())
+            .Where(c => !string.IsNullOrWhiteSpace(c.Name))
+            .Select(c => $"{c.Name}={c.Expression}|{c.Format}"));
+        var key = $"{string.Join(";", references)}|{ds.Sheet}|{ds.HeaderRow}|{ds.HeaderRowCount}|{ds.Range}|{ds.DataStartRow}|{ds.ForwardFillMerged}|{ds.SkipHiddenRows}|{ds.StopAtTotalRow}|{string.Join(",", ds.TypeOverrides.OrderBy(x => x.Key).Select(x => $"{x.Key}={x.Value}"))}|SRC:{ds.SourceFileNameColumn}|SEL:{selKey}|F:{filtKey}|SQL:{sqlKey2}|CSQL:{customKey}|CC:{computedKey}";
 
         if (_cache.TryGetValue(key, out var cached) && cached.Signature == signature)
             return cached.Table;
@@ -86,6 +89,7 @@ public sealed class XlsxService
             .ToList();
 
         var table = files.Count == 1 ? ReadCore(files[0], ds) : ReadMerged(files, ds);
+        table = ApplyComputedColumns(table, ds);
         table = ApplyPostProcessing(table, ds);
         if (!string.IsNullOrWhiteSpace(ds.CustomSql))
         {
@@ -135,7 +139,8 @@ public sealed class XlsxService
                 _loadedFiles.TryAdd($"derived:{source.Id}", 0);
             }
 
-            return RunScript(db, ds.CustomSql, ds.Name, warnings: null);
+            var derived = RunScript(db, ds.CustomSql, ds.Name, warnings: null);
+            return ApplyComputedColumns(derived, ds);
         }
         catch (InvalidOperationException)
         {
@@ -291,6 +296,7 @@ public sealed class XlsxService
 
         _loadedFiles.TryAdd($"{ds.Type}:{ds.Name}", 0);
         var table = _database.Read(ds);
+        table = ApplyComputedColumns(table, ds);
         table = ApplyPostProcessing(table, ds);
         if (!string.IsNullOrWhiteSpace(ds.CustomSql))
         {
@@ -532,6 +538,72 @@ public sealed class XlsxService
             return null;
         }
         return value;
+    }
+
+    /// <summary>
+    /// Adds the configured computed columns right after loading — before column selection,
+    /// filters and SQL, so all of them can reference the new columns. The expressions run in
+    /// DuckDB, so date / string / numeric functions are available.
+    /// </summary>
+    private static TableData ApplyComputedColumns(TableData table, DataSourceDefinition ds)
+    {
+        var configured = (ds.ComputedColumns ?? new List<ComputedColumn>())
+            .Where(c => !string.IsNullOrWhiteSpace(c.Name) || !string.IsNullOrWhiteSpace(c.Expression))
+            .ToList();
+        if (configured.Count == 0) return table;
+
+        var computed = new List<ComputedColumn>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var column in configured)
+        {
+            var name = (column.Name ?? "").Trim();
+            if (name.Length == 0)
+                throw new InvalidOperationException($"数据源「{ds.Name}」有计算列缺少列名。");
+            if (name.Length > 60)
+                throw new InvalidOperationException($"数据源「{ds.Name}」的计算列名太长：{name}");
+            if (!seen.Add(name))
+                throw new InvalidOperationException($"数据源「{ds.Name}」的计算列「{name}」重复。");
+            if (table.Columns.Any(c => string.Equals(c.Name, name, StringComparison.OrdinalIgnoreCase)))
+                throw new InvalidOperationException($"数据源「{ds.Name}」的计算列「{name}」与已有列重名。");
+
+            var expression = SqlGuard.ValidateExpression(column.Expression, $"计算列「{name}」");
+            computed.Add(new ComputedColumn
+            {
+                Name = name,
+                Expression = expression,
+                Format = string.IsNullOrWhiteSpace(column.Format) ? null : column.Format!.Trim()
+            });
+        }
+
+        try
+        {
+            using var db = new DuckDbSession();
+            db.EnsureTable("__cols", table);
+            var projection = string.Join(", ", computed.Select(c =>
+                $"{c.Expression} AS {DuckDbSession.Q(c.Name)}"));
+            var (columns, rows) = db.Table($"SELECT *, {projection} FROM \"__cols\"");
+
+            var result = new TableData { Name = table.Name };
+            result.Warnings.AddRange(table.Warnings);
+            result.Columns.AddRange(columns.Select(c => new ColumnInfo { Name = c.Name, Type = c.Type }));
+            result.Rows.AddRange(rows);
+
+            foreach (var column in computed)
+            {
+                var index = result.Columns.FindIndex(c =>
+                    string.Equals(c.Name, column.Name, StringComparison.OrdinalIgnoreCase));
+                if (index >= 0 && column.Format is not null) result.Columns[index].Format = column.Format;
+            }
+            return DropInternalRow(result);
+        }
+        catch (InvalidOperationException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            throw new InvalidOperationException($"数据源「{ds.Name}」的计算列执行失败：{ex.Message}", ex);
+        }
     }
 
     private static TableData ApplyPostProcessing(TableData table, DataSourceDefinition ds)

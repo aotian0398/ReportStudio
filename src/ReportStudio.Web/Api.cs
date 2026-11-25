@@ -120,6 +120,33 @@ public static class ApiEndpoints
                 input.Filters = new List<FilterDefinition>();
                 input.RowFilterSql = null;
             }
+
+            // Computed columns: trimmed, de-duplicated and validated up front so a bad
+            // expression fails the save instead of the next read.
+            input.ComputedColumns = (input.ComputedColumns ?? new List<ComputedColumn>())
+                .Where(c => c is not null &&
+                            (!string.IsNullOrWhiteSpace(c.Name) || !string.IsNullOrWhiteSpace(c.Expression)))
+                .Select(c => new ComputedColumn
+                {
+                    Name = (c.Name ?? "").Trim(),
+                    Expression = (c.Expression ?? "").Trim(),
+                    Format = string.IsNullOrWhiteSpace(c.Format) ? null : c.Format!.Trim()
+                })
+                .ToList();
+            if (input.ComputedColumns.Count > 20)
+                return Results.BadRequest(new { error = "计算列最多 20 个" });
+            for (var i = 0; i < input.ComputedColumns.Count; i++)
+            {
+                var column = input.ComputedColumns[i];
+                if (column.Name.Length == 0 || column.Name.Length > 60)
+                    return Results.BadRequest(new { error = $"第 {i + 1} 个计算列需要 1–60 个字符的列名" });
+                try { column.Expression = SqlGuard.ValidateExpression(column.Expression, $"第 {i + 1} 个计算列"); }
+                catch (Exception ex) { return Results.BadRequest(new { error = ex.Message }); }
+            }
+            if (input.ComputedColumns.Select(c => c.Name)
+                    .Distinct(StringComparer.OrdinalIgnoreCase).Count() != input.ComputedColumns.Count)
+                return Results.BadRequest(new { error = "计算列名称重复" });
+
             input.ConnectionString = string.IsNullOrWhiteSpace(input.ConnectionString) ? null : input.ConnectionString.Trim();
             input.Table = string.IsNullOrWhiteSpace(input.Table) ? null : input.Table.Trim();
             input.MaxRows = input.MaxRows is > 0 ? input.MaxRows : null;
