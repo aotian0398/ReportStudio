@@ -158,7 +158,7 @@ MySQL 8 在未启用 SSL 时通常需要 `AllowPublicKeyRetrieval=True`；生产
 | 列选择 | 只保留勾选的列，顺序即勾选顺序；不选表示保留全部 |
 | 行过滤 | 字段 + 运算符 + 值，在内存中执行，运算符与度量值过滤一致 |
 | SQL 片段 | DuckDB 的 WHERE 片段，例如 `amount > 100 AND status = 'OK'` |
-| 自定义 SQL | 加载并加工后整表再跑一条 `SELECT`，源表名固定为 `__raw` |
+| 自定义 SQL | 加载并加工后整表交给 SQL 脚本处理，源表名固定为 `__raw`；可多条语句（`;` 分隔），最后一条必须是查询 |
 
 处理顺序固定为：**读取 → 列选择 → 行过滤 → SQL 片段 → 自定义 SQL**。
 
@@ -170,7 +170,21 @@ GROUP BY 月份
 ORDER BY 月份
 ```
 
-自定义 SQL 同样只允许单条 `SELECT` / `WITH`。
+自定义 SQL 可以是**多条语句**，用 `;` 分隔：
+
+- 前面的语句用来准备中间结果，只允许 `CREATE [OR REPLACE] [TEMP] TABLE ... AS SELECT ...` 与 `DROP TABLE [IF EXISTS] ...`；
+- **最后一条必须是 `SELECT` / `WITH`**，它决定这个数据源最终的列和数据；
+- 中间表只存在于本次读取的内存库里，不会写盘；DuckDB 也关闭了外部访问，读不到本地文件或网络。
+
+```sql
+CREATE TEMP TABLE oct AS
+SELECT * FROM __raw WHERE "月份" = '2026-10';
+
+SELECT "所属站点", COUNT(*) AS "送检数"
+FROM oct
+GROUP BY "所属站点"
+ORDER BY "送检数" DESC;
+```
 
 ### 派生数据源（以其它数据源为输入）
 
@@ -199,7 +213,7 @@ LEFT JOIN "ds_stations" AS s ON t."所属站点" = s."站点"
 
 规则：
 
-- 只允许单条 `SELECT` / `WITH`（DuckDB 执行），与其它 SQL 一致。
+- 与「自定义 SQL」一样**可以写多条语句**（`;` 分隔）：前面可以用 `CREATE TEMP TABLE ... AS SELECT ...` 准备中间结果，最后一条必须是 `SELECT` / `WITH`。
 - **刷新顺序**：读取派生数据源时**先刷新它的依赖**（依赖本身也可能是派生的，递归到最底层），再执行本层 SQL；任何一层的数据文件变了都会反映到结果里，派生结果不做缓存。
 - 支持多层派生与多依赖 JOIN；循环依赖在保存和读取时都会被拒绝。
 - 保存时校验：至少一个依赖、不能依赖自身、依赖必须存在、依赖链不能成环。

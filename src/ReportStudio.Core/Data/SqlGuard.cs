@@ -1,14 +1,31 @@
 using System.Globalization;
+using System.Text;
 using System.Text.RegularExpressions;
 
 namespace ReportStudio.Data;
 
 /// <summary>
-/// Guardrails for hand-written SQL: one SELECT/WITH statement, no statement chaining.
+/// Guardrails for hand-written SQL.
+/// <para>
+/// <see cref="Validate"/> keeps the single-statement rule used by metrics and tables.
+/// <see cref="ValidateScript"/> allows a datasource script — several statements separated by
+/// <c>;</c> — but only statements that cannot reach outside the in-memory DuckDB database:
+/// <c>SELECT</c> / <c>WITH</c>, <c>CREATE [OR REPLACE] [TEMP] TABLE ... AS ...</c> and
+/// <c>DROP TABLE [IF EXISTS] ...</c>. The last statement must return rows.
+/// </para>
 /// DuckDB also runs with external access disabled (see <see cref="DuckDbSession"/>).
 /// </summary>
 public static class SqlGuard
 {
+    private static readonly Regex CreateTableScript = new(
+        @"^CREATE\s+(OR\s+REPLACE\s+)?(TEMP\s+|TEMPORARY\s+)?TABLE\s+(IF\s+NOT\s+EXISTS\s+)?",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    private static readonly Regex DropTableScript = new(
+        @"^DROP\s+TABLE\s+(IF\s+EXISTS\s+)?",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    /// <summary>Single SELECT/WITH statement (metrics, tables, database source queries).</summary>
     public static string Validate(string? sql, string owner)
     {
         var text = (sql ?? "").Trim();
@@ -20,9 +37,185 @@ public static class SqlGuard
         if (text.Contains(';'))
             throw new InvalidOperationException($"{owner} 的 SQL 只能包含一条语句（不要使用分号分隔）。");
 
-        var keyword = new string(text.TakeWhile(char.IsLetter).ToArray()).ToUpperInvariant();
+        var keyword = FirstKeyword(text);
         if (keyword is not ("SELECT" or "WITH"))
             throw new InvalidOperationException($"{owner} 的 SQL 必须是 SELECT 或 WITH 查询。");
+        return text;
+    }
+
+    /// <summary>
+    /// Validates a datasource script: one or more statements separated by <c>;</c>.
+    /// Intermediate statements may create temporary tables; the last one must be a query.
+    /// Returns the statements with surrounding whitespace trimmed.
+    /// </summary>
+    public static IReadOnlyList<string> ValidateScript(string? sql, string owner)
+    {
+        var statements = SplitStatements(sql);
+        if (statements.Count == 0)
+            throw new InvalidOperationException($"{owner} 的 SQL 不能为空。");
+
+        for (var i = 0; i < statements.Count; i++)
+        {
+            var statement = statements[i];
+            var keyword = FirstKeyword(statement);
+            var allowed = keyword switch
+            {
+                "SELECT" or "WITH" => true,
+                "CREATE" => CreateTableScript.IsMatch(StripLeadingComments(statement)),
+                "DROP" => DropTableScript.IsMatch(StripLeadingComments(statement)),
+                _ => false
+            };
+
+            if (!allowed)
+                throw new InvalidOperationException(
+                    $"{owner} 的第 {i + 1} 条语句不支持：只允许 SELECT / WITH、CREATE [OR REPLACE] [TEMP] TABLE ... AS ...、DROP TABLE。");
+        }
+
+        var lastKeyword = FirstKeyword(statements[^1]);
+        if (lastKeyword is not ("SELECT" or "WITH"))
+            throw new InvalidOperationException(
+                $"{owner} 的最后一条语句必须是 SELECT 或 WITH 查询（前面的语句可以用 CREATE TEMP TABLE ... AS SELECT ... 准备数据）。");
+
+        return statements;
+    }
+
+    /// <summary>
+    /// Splits a script on <c>;</c> while ignoring separators inside quotes and comments.
+    /// Empty statements (for example from a trailing semicolon) are dropped.
+    /// </summary>
+    public static IReadOnlyList<string> SplitStatements(string? sql)
+    {
+        var text = sql ?? "";
+        var statements = new List<string>();
+        var current = new StringBuilder();
+        var inSingleQuote = false;
+        var inDoubleQuote = false;
+        var inLineComment = false;
+        var inBlockComment = false;
+
+        for (var i = 0; i < text.Length; i++)
+        {
+            var ch = text[i];
+            var next = i + 1 < text.Length ? text[i + 1] : '\0';
+
+            if (inLineComment)
+            {
+                current.Append(ch);
+                if (ch == '\n') inLineComment = false;
+                continue;
+            }
+
+            if (inBlockComment)
+            {
+                current.Append(ch);
+                if (ch == '*' && next == '/')
+                {
+                    current.Append('/');
+                    i++;
+                    inBlockComment = false;
+                }
+                continue;
+            }
+
+            if (inSingleQuote)
+            {
+                current.Append(ch);
+                if (ch == '\'')
+                {
+                    if (next == '\'')
+                    {
+                        current.Append('\'');
+                        i++;
+                    }
+                    else inSingleQuote = false;
+                }
+                continue;
+            }
+
+            if (inDoubleQuote)
+            {
+                current.Append(ch);
+                if (ch == '"')
+                {
+                    if (next == '"')
+                    {
+                        current.Append('"');
+                        i++;
+                    }
+                    else inDoubleQuote = false;
+                }
+                continue;
+            }
+
+            switch (ch)
+            {
+                case '\'':
+                    inSingleQuote = true;
+                    current.Append(ch);
+                    break;
+                case '"':
+                    inDoubleQuote = true;
+                    current.Append(ch);
+                    break;
+                case '-' when next == '-':
+                    inLineComment = true;
+                    current.Append(ch);
+                    break;
+                case '/' when next == '*':
+                    inBlockComment = true;
+                    current.Append(ch);
+                    break;
+                case ';':
+                    AddStatement(current, statements);
+                    break;
+                default:
+                    current.Append(ch);
+                    break;
+            }
+        }
+
+        AddStatement(current, statements);
+        return statements;
+    }
+
+    private static void AddStatement(StringBuilder buffer, List<string> statements)
+    {
+        var statement = buffer.ToString().Trim();
+        buffer.Clear();
+        if (statement.Length > 0 && FirstKeyword(statement).Length > 0)
+            statements.Add(statement);
+    }
+
+    /// <summary>First SQL keyword after leading whitespace and comments.</summary>
+    private static string FirstKeyword(string sql)
+    {
+        var text = StripLeadingComments(sql);
+        var length = 0;
+        while (length < text.Length && char.IsLetter(text[length])) length++;
+        return text[..length].ToUpperInvariant();
+    }
+
+    private static string StripLeadingComments(string sql)
+    {
+        var text = (sql ?? "").TrimStart();
+        while (text.Length > 0)
+        {
+            if (text.StartsWith("--", StringComparison.Ordinal))
+            {
+                var newline = text.IndexOf('\n');
+                text = newline < 0 ? "" : text[(newline + 1)..].TrimStart();
+                continue;
+            }
+
+            if (text.StartsWith("/*", StringComparison.Ordinal))
+            {
+                var end = text.IndexOf("*/", StringComparison.Ordinal);
+                text = end < 0 ? "" : text[(end + 2)..].TrimStart();
+                continue;
+            }
+
+            break;
+        }
         return text;
     }
 }

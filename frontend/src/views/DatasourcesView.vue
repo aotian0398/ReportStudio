@@ -450,16 +450,21 @@
               <v-alert v-if="isDerived" type="info" variant="tonal" density="compact" class="mb-4">
                 SQL 直接跑在所选依赖数据源上：每个数据源的 ID 就是表名（加双引号），例如
                 <code>SELECT * FROM &quot;ds_devices&quot; WHERE ...</code>。
-                只允许单条 <code>SELECT</code> / <code>WITH</code>；读取时会先刷新依赖数据源，再执行这里的 SQL。
+                读取时会先刷新依赖数据源，再执行这里的 SQL。
               </v-alert>
               <v-alert v-else type="info" variant="tonal" density="compact" class="mb-4">
                 {{ isDb ? '在数据库查询结果加载后执行。' : '先在上方「数据源设置」中配置文件、工作表等读取参数。' }}
                 此处 SQL 会在加载后的数据表 <code>__raw</code> 上执行，例如
                 <code>SELECT * FROM __raw WHERE ...</code>。
               </v-alert>
+              <v-alert type="info" variant="tonal" density="compact" class="mb-4">
+                可以写<b>多条语句</b>，用 <code>;</code> 分隔：前面的语句常用
+                <code>CREATE TEMP TABLE 名 AS SELECT ...</code> 准备中间结果（也可以用 <code>DROP TABLE</code>），
+                最后一条必须是 <code>SELECT</code> / <code>WITH</code> 查询，它决定数据源的列和数据。
+              </v-alert>
               <v-textarea
                 v-model="form.customSql"
-                :label="isDerived ? '派生 SQL（SELECT ... FROM &quot;数据源ID&quot;）' : '自定义 SQL（SELECT ...）'"
+                :label="isDerived ? '派生 SQL（可多条，; 分隔）' : '自定义 SQL（可多条，; 分隔）'"
                 variant="outlined"
                 rows="12"
                 :placeholder="isDerived ? 'SELECT * FROM &quot;ds_devices&quot; WHERE ...' : 'SELECT * FROM __raw WHERE ...'"

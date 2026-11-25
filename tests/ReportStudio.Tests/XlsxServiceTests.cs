@@ -281,6 +281,48 @@ public class XlsxServiceTests
         wb.SaveAs(path);
     }
 
+    // ------------------------------------------------------------ custom SQL scripts
+
+    [Fact]
+    public void Custom_sql_script_runs_multiple_statements()
+    {
+        using var env = new TestEnv();
+        var source = new DataSourceDefinition
+        {
+            Id = "ds_script",
+            Name = "脚本数据源",
+            FilePath = "samples/测试明细.xlsx",
+            Sheet = "明细",
+            CustomSql = """
+                CREATE TEMP TABLE keep AS SELECT "名称", "数量" FROM __raw WHERE "数量" >= 2;
+                SELECT "名称", "数量" FROM keep ORDER BY "名称"
+                """
+        };
+
+        var table = new XlsxService(env.Files).Read(source);
+
+        Assert.Equal(new[] { "名称", "数量" }, table.Columns.Select(c => c.Name));
+        Assert.Equal(2, table.Rows.Count);
+        Assert.Equal(new[] { "B", "C" }, table.Rows.Select(r => Convert.ToString(r[0])));
+    }
+
+    [Fact]
+    public void Custom_sql_script_must_end_with_a_query()
+    {
+        using var env = new TestEnv();
+        var source = new DataSourceDefinition
+        {
+            Id = "ds_script2",
+            Name = "脚本数据源2",
+            FilePath = "samples/测试明细.xlsx",
+            Sheet = "明细",
+            CustomSql = "CREATE TEMP TABLE keep AS SELECT 1 AS a"
+        };
+
+        var error = Assert.Throws<InvalidOperationException>(() => new XlsxService(env.Files).Read(source));
+        Assert.Contains("最后一条语句", error.Message);
+    }
+
     private static void SetCell(IXLCell cell, object? value)
     {
         switch (value)

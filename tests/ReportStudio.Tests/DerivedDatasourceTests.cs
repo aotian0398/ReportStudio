@@ -167,5 +167,22 @@ public sealed class DerivedDatasourceTests : IDisposable
         Assert.Equal(2, table.Rows.Count);
     }
 
+    [Fact]
+    public void Derived_sql_can_be_a_multi_statement_script()
+    {
+        var derived = AddDerived("ds_script", new[] { TestEnv.SourceId },
+            """
+            CREATE TEMP TABLE big AS SELECT "名称", "类别", "数量" FROM "ds_test" WHERE "数量" >= 2;
+            SELECT "类别", SUM("数量") AS "合计" FROM big GROUP BY "类别" ORDER BY "类别"
+            """);
+
+        var table = Xlsx().Read(derived);
+
+        var totals = table.Rows.ToDictionary(r => Convert.ToString(r[0])!, r => Convert.ToDouble(r[1]));
+        Assert.Equal(2, totals.Count);
+        Assert.Equal(3d, totals["甲"]);   // C: 3
+        Assert.Equal(2d, totals["乙"]);   // B: 2
+    }
+
     public void Dispose() => _env.Dispose();
 }

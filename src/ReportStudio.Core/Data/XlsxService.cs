@@ -135,12 +135,7 @@ public sealed class XlsxService
                 _loadedFiles.TryAdd($"derived:{source.Id}", 0);
             }
 
-            var sql = SqlGuard.Validate(ds.CustomSql, $"派生数据源「{ds.Name}」的 SQL");
-            var (columns, rows) = db.Table(sql);
-            var result = new TableData { Name = ds.Name };
-            result.Columns.AddRange(columns.Select(c => new ColumnInfo { Name = c.Name, Type = c.Type }));
-            result.Rows.AddRange(rows);
-            return DropInternalRow(result);
+            return RunScript(db, ds.CustomSql, ds.Name, warnings: null);
         }
         catch (InvalidOperationException)
         {
@@ -664,17 +659,32 @@ public sealed class XlsxService
     {
         try
         {
-            var sql = SqlGuard.Validate(customSql, "数据源自定义SQL");
             using var db = new DuckDbSession();
             db.EnsureTable("__raw", raw);
-            var (cols, rows) = db.Table(sql);
-            var newCols = cols.Select(c => new ColumnInfo { Name = c.Name, Type = c.Type }).ToList();
-            return DropInternalRow(new TableData { Name = name, Columns = newCols, Rows = rows.ToList(), Warnings = raw.Warnings });
+            return RunScript(db, customSql, name, raw.Warnings);
         }
         catch (Exception ex)
         {
             throw new InvalidOperationException($"自定义SQL执行失败：{ex.Message}", ex);
         }
+    }
+
+    /// <summary>
+    /// Runs a datasource SQL script: every statement except the last executes as a command
+    /// (typically <c>CREATE TEMP TABLE ... AS SELECT ...</c>), the last one must return rows.
+    /// </summary>
+    private static TableData RunScript(DuckDbSession db, string sql, string name, IReadOnlyList<string>? warnings)
+    {
+        var statements = SqlGuard.ValidateScript(sql, $"数据源「{name}」");
+        for (var i = 0; i < statements.Count - 1; i++)
+            db.ExecuteScript(statements[i]);
+
+        var (columns, rows) = db.Table(statements[^1]);
+        var table = new TableData { Name = name };
+        if (warnings is not null) table.Warnings.AddRange(warnings);
+        table.Columns.AddRange(columns.Select(c => new ColumnInfo { Name = c.Name, Type = c.Type }));
+        table.Rows.AddRange(rows);
+        return DropInternalRow(table);
     }
 
     /// <summary>

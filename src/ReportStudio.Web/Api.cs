@@ -136,7 +136,13 @@ public static class ApiEndpoints
             input.RowFilterSql = string.IsNullOrWhiteSpace(input.RowFilterSql) ? null : input.RowFilterSql.Trim();
             if (!string.IsNullOrWhiteSpace(input.CustomSql))
             {
-                try { input.CustomSql = SqlGuard.Validate(input.CustomSql, "数据源自定义SQL"); }
+                try
+                {
+                    // Datasource SQL may be a script (statements separated by ';'): the last one
+                    // must return rows, earlier ones may prepare temporary tables.
+                    SqlGuard.ValidateScript(input.CustomSql, "数据源自定义SQL");
+                    input.CustomSql = input.CustomSql.Trim();
+                }
                 catch (Exception ex) { return Results.BadRequest(new { error = ex.Message }); }
             }
             else input.CustomSql = null;

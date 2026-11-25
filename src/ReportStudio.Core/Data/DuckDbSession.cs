@@ -123,6 +123,9 @@ public sealed class DuckDbSession : IDisposable
         return result;
     }
 
+    /// <summary>Runs a statement that returns no result set (CREATE / DROP in a datasource script).</summary>
+    public void ExecuteScript(string sql) => Execute(sql);
+
     /// <summary>Runs a query and returns raw rows (values converted to CLR types by the caller).</summary>
     public List<object?[]> Query(string sql, params object?[] args)
     {
