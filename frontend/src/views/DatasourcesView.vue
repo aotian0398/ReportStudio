@@ -254,6 +254,31 @@
                   </div>
                 </template>
 
+                <template v-else-if="form.type === 'derived'">
+                  <div class="span-2">
+                    <div class="rs-form-section-title">依赖数据源（可多选）</div>
+                    <v-select
+                      v-model="form.sourceIds"
+                      :items="derivedSourceOptions"
+                      item-title="title"
+                      item-value="value"
+                      label="作为输入的数据源"
+                      variant="outlined"
+                      density="comfortable"
+                      multiple
+                      chips
+                      closable-chips
+                      hide-details
+                      class="mb-2"
+                    />
+                    <div class="text-caption rs-muted">
+                      写 SQL 时直接把这些数据源的 ID 当表名（加双引号），例如
+                      <code>SELECT * FROM &quot;ds_devices&quot; WHERE &quot;月份&quot; = &apos;2026-10&apos;</code>。
+                      SQL 在「二次加工 SQL」标签页填写；刷新数据时会先刷新依赖数据源，再执行这里的结果。
+                    </div>
+                  </div>
+                </template>
+
                 <template v-else>
                   <div v-if="form.type === 'sqlite'" class="span-2">
                     <div class="text-body-2 mb-1">SQLite 数据库文件（相对 data 目录或绝对路径）</div>
@@ -341,6 +366,7 @@
 
                 <v-text-field v-model="form.description" label="说明（可选）" class="span-2 mb-3" />
 
+                <template v-if="!isDerived">
                 <div class="span-2 rs-form-section">
                   <div class="rs-form-section-title">列选择（可选）</div>
                   <div class="d-flex ga-2 align-center flex-wrap mb-2">
@@ -416,21 +442,27 @@
                     persistent-hint
                   />
                 </div>
+                </template>
               </div>
             </v-window-item>
 
             <v-window-item value="sql">
-              <v-alert type="info" variant="tonal" density="compact" class="mb-4">
+              <v-alert v-if="isDerived" type="info" variant="tonal" density="compact" class="mb-4">
+                SQL 直接跑在所选依赖数据源上：每个数据源的 ID 就是表名（加双引号），例如
+                <code>SELECT * FROM &quot;ds_devices&quot; WHERE ...</code>。
+                只允许单条 <code>SELECT</code> / <code>WITH</code>；读取时会先刷新依赖数据源，再执行这里的 SQL。
+              </v-alert>
+              <v-alert v-else type="info" variant="tonal" density="compact" class="mb-4">
                 {{ isDb ? '在数据库查询结果加载后执行。' : '先在上方「数据源设置」中配置文件、工作表等读取参数。' }}
                 此处 SQL 会在加载后的数据表 <code>__raw</code> 上执行，例如
                 <code>SELECT * FROM __raw WHERE ...</code>。
               </v-alert>
               <v-textarea
                 v-model="form.customSql"
-                label="自定义 SQL（SELECT ...）"
+                :label="isDerived ? '派生 SQL（SELECT ... FROM &quot;数据源ID&quot;）' : '自定义 SQL（SELECT ...）'"
                 variant="outlined"
                 rows="12"
-                placeholder="SELECT * FROM __raw WHERE ..."
+                :placeholder="isDerived ? 'SELECT * FROM &quot;ds_devices&quot; WHERE ...' : 'SELECT * FROM __raw WHERE ...'"
               />
               <div class="mt-3 d-flex ga-2 flex-wrap">
                 <v-btn variant="outlined" prepend-icon="mdi-play-outline" :loading="previewLoading" @click="previewFromForm">
@@ -510,6 +542,7 @@ type DataSource = {
   name: string
   project?: string
   type?: string
+  sourceIds?: string[]
   filePath: string
   extraFiles?: string[]
   sourceFileNameColumn?: string | null
@@ -532,6 +565,7 @@ const typeOptions = [
   { title: 'Excel 文件', value: 'excel' },
   { title: 'MySQL / MariaDB', value: 'mysql' },
   { title: 'SQLite', value: 'sqlite' },
+  { title: '其他数据源（SQL 派生）', value: 'derived' },
 ]
 
 const loading = ref(true)
@@ -580,9 +614,17 @@ const inspecting = ref(false)
 const testingConnection = ref(false)
 const fileInputRef = ref<HTMLInputElement | null>(null)
 
-const isDb = computed(() => form.value.type !== 'excel')
+const isDerived = computed(() => form.value.type === 'derived')
+const isDb = computed(() => !isDerived.value && form.value.type !== 'excel')
 const isSqlite = computed(() => form.value.type === 'sqlite')
 const isMySql = computed(() => form.value.type === 'mysql')
+
+/// Inputs offered for a derived source: every other datasource (cycles are rejected server-side).
+const derivedSourceOptions = computed(() =>
+  (datasources.value || [])
+    .filter((d) => d.id !== (form.value.id || '').trim())
+    .map((d) => ({ title: `${d.name}（${d.id}）`, value: d.id })),
+)
 
 const previewOpen = ref(false)
 const previewLoading = ref(false)
@@ -614,33 +656,45 @@ const filteredDatasources = computed(() => {
 
 function sourceTypeOf(ds: DataSource): string {
   const type = (ds.type || 'excel').toLowerCase()
-  return type === 'mysql' || type === 'sqlite' ? type : 'excel'
+  return type === 'mysql' || type === 'sqlite' || type === 'derived' ? type : 'excel'
 }
 
 function sourceTypeLabel(ds: DataSource): string {
   const type = sourceTypeOf(ds)
-  return type === 'mysql' ? 'MySQL' : type === 'sqlite' ? 'SQLite' : 'Excel'
+  if (type === 'mysql') return 'MySQL'
+  if (type === 'sqlite') return 'SQLite'
+  return type === 'derived' ? 'SQL 派生' : 'Excel'
 }
 
 function sourceTypeColor(ds: DataSource): string {
   const type = sourceTypeOf(ds)
-  return type === 'mysql' ? 'orange' : type === 'sqlite' ? 'blue' : 'teal'
+  if (type === 'mysql') return 'orange'
+  if (type === 'sqlite') return 'blue'
+  return type === 'derived' ? 'deep-purple' : 'teal'
 }
 
 function sourceTypeIcon(ds: DataSource): string {
   const type = sourceTypeOf(ds)
-  return type === 'excel' ? 'mdi-microsoft-excel' : type === 'sqlite' ? 'mdi-database-outline' : 'mdi-database'
+  if (type === 'excel') return 'mdi-microsoft-excel'
+  if (type === 'sqlite') return 'mdi-database-outline'
+  return type === 'derived' ? 'mdi-source-branch' : 'mdi-database'
 }
 
 function sourceTypeIconClass(ds: DataSource): string {
   const type = sourceTypeOf(ds)
-  return type === 'mysql' ? 'orange' : type === 'sqlite' ? 'blue' : ''
+  if (type === 'mysql') return 'orange'
+  if (type === 'sqlite') return 'blue'
+  return type === 'derived' ? 'purple' : ''
 }
 
 function sourceLocation(ds: DataSource): string {
   const type = sourceTypeOf(ds)
   if (type === 'mysql') return ds.dbSql ? '自定义查询 SQL' : ds.table || '未选择表'
   if (type === 'sqlite') return fileNameOnly(ds.filePath) || 'SQLite 数据库'
+  if (type === 'derived') {
+    const count = (ds.sourceIds || []).length
+    return count > 0 ? `依赖 ${count} 个数据源` : '未选择依赖数据源'
+  }
   const base = fileNameOnly(ds.filePath) || ds.filePath || '未设置文件'
   const extra = (ds.extraFiles || []).length
   return extra > 0 ? `${base} 等 ${extra + 1} 个文件` : base
@@ -652,6 +706,9 @@ function sourceDetail(ds: DataSource): string {
   if (type === 'sqlite') {
     const target = ds.table ? `表：${ds.table}` : ds.dbSql ? '自定义查询 SQL' : ''
     return [target, ds.description].filter(Boolean).join(' · ') || ds.filePath
+  }
+  if (type === 'derived') {
+    return [ds.customSql ? 'SQL 派生' : '未填写 SQL', ds.description].filter(Boolean).join(' · ')
   }
   const sheet = ds.sheet ? `工作表：${ds.sheet}` : ''
   return [sheet, ds.description].filter(Boolean).join(' · ') || ds.filePath
@@ -699,6 +756,7 @@ function openNew() {
     filters: [],
     rowFilterSql: '',
     customSql: '',
+    sourceIds: [],
   }
   extraPathInput.value = ''
   modalOpen.value = true
@@ -732,6 +790,7 @@ function openEdit(ds: DataSource) {
     filters: Array.isArray(ds.filters) ? JSON.parse(JSON.stringify(ds.filters)) : [],
     rowFilterSql: ds.rowFilterSql || '',
     customSql: ds.customSql || '',
+    sourceIds: Array.isArray(ds.sourceIds) ? [...ds.sourceIds] : [],
   }
   extraPathInput.value = ''
   modalOpen.value = true
@@ -760,6 +819,7 @@ function baseDefinition(): any {
     maxRows: form.value.maxRows ? Number(form.value.maxRows) : null,
     sheet: (form.value.sheet || '').trim(),
     headerRow: Number(form.value.headerRow) || 1,
+    sourceIds: isDerived.value ? (form.value.sourceIds || []).filter(Boolean) : [],
   }
 }
 
@@ -1033,7 +1093,16 @@ async function save() {
     modalError.value = '请填写名称'
     return
   }
-  if (!isDb.value) {
+  if (isDerived.value) {
+    if (!(form.value.sourceIds || []).length) {
+      modalError.value = '请至少选择一个依赖数据源'
+      return
+    }
+    if (!form.value.customSql?.trim()) {
+      modalError.value = '请填写派生 SQL'
+      return
+    }
+  } else if (!isDb.value) {
     if (!form.value.filePath?.trim()) {
       modalError.value = '请填写文件路径'
       return

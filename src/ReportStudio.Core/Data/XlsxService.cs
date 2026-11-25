@@ -10,6 +10,7 @@ namespace ReportStudio.Data;
 public sealed class XlsxService
 {
     private readonly IDataFileStore _files;
+    private readonly ReportStore? _store;
     private readonly ConcurrentDictionary<string, CacheEntry> _cache = new();
     private readonly ConcurrentDictionary<string, TableData> _databaseCache = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, byte> _loadedFiles = new(StringComparer.OrdinalIgnoreCase);
@@ -20,9 +21,10 @@ public sealed class XlsxService
     /// <summary>Files read by this (scoped) instance, recorded in snapshots for provenance.</summary>
     public IReadOnlyCollection<string> LoadedFiles => _loadedFiles.Keys.ToList();
 
-    public XlsxService(IDataFileStore files)
+    public XlsxService(IDataFileStore files, ReportStore? store = null)
     {
         _files = files;
+        _store = store;
         _database = new DatabaseSourceReader(files);
     }
 
@@ -37,10 +39,22 @@ public sealed class XlsxService
         };
     }
 
-    public TableData Read(DataSourceDefinition ds)
-    {
-        if (ds.IsDatabase) return ReadDatabase(ds);
+    /// <summary>
+    /// Reads a datasource. A derived source (type = derived) reads its dependencies first —
+    /// recursively, so a chain refreshes bottom-up — then runs its SQL over them.
+    /// </summary>
+    public TableData Read(DataSourceDefinition ds) =>
+        ReadInternal(ds, new HashSet<string>(StringComparer.OrdinalIgnoreCase));
 
+    private TableData ReadInternal(DataSourceDefinition ds, HashSet<string> path)
+    {
+        if (ds.IsDerived) return ReadDerived(ds, path);
+        if (ds.IsDatabase) return ReadDatabase(ds);
+        return ReadFile(ds);
+    }
+
+    private TableData ReadFile(DataSourceDefinition ds)
+    {
         var references = ds.ExcelFiles;
         if (references.Count == 0)
             throw new InvalidOperationException($"数据源「{ds.Name}」没有配置文件。");
@@ -79,6 +93,67 @@ public sealed class XlsxService
         }
         _cache[key] = new CacheEntry(signature, table);
         return table;
+    }
+
+    /// <summary>
+    /// Runs <see cref="DataSourceDefinition.CustomSql"/> over the configured dependencies.
+    /// Each dependency is read through <see cref="ReadInternal"/> first (so an edited xlsx or a
+    /// changed upstream derived source is picked up), and the result is never cached: the SQL is
+    /// cheap, and caching it would hide upstream changes.
+    /// </summary>
+    private TableData ReadDerived(DataSourceDefinition ds, HashSet<string> path)
+    {
+        var key = string.IsNullOrWhiteSpace(ds.Id) ? ds.Name : ds.Id.Trim();
+        if (!path.Add(key))
+            throw new InvalidOperationException($"数据源「{ds.Name}」存在循环依赖：{string.Join(" → ", path)} → {key}");
+
+        try
+        {
+            if (_store is null)
+                throw new InvalidOperationException($"数据源「{ds.Name}」是派生数据源，但当前上下文无法解析依赖数据源。");
+
+            var sources = (ds.SourceIds ?? new List<string>())
+                .Where(id => !string.IsNullOrWhiteSpace(id))
+                .Select(id => id.Trim())
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            if (sources.Count == 0)
+                throw new InvalidOperationException($"派生数据源「{ds.Name}」需要至少选择一个依赖数据源。");
+            if (string.IsNullOrWhiteSpace(ds.CustomSql))
+                throw new InvalidOperationException($"派生数据源「{ds.Name}」需要填写 SQL。");
+
+            using var db = new DuckDbSession();
+            foreach (var sourceId in sources)
+            {
+                var source = _store.DataSources.FirstOrDefault(d =>
+                                 string.Equals(d.Id, sourceId, StringComparison.OrdinalIgnoreCase))
+                             ?? throw new InvalidOperationException($"派生数据源「{ds.Name}」依赖的数据源不存在：{sourceId}");
+
+                // Dependencies refresh first; a derived dependency recurses with the same path set.
+                var table = ReadInternal(source, path);
+                db.EnsureTable(source.Id, table);
+                _loadedFiles.TryAdd($"derived:{source.Id}", 0);
+            }
+
+            var sql = SqlGuard.Validate(ds.CustomSql, $"派生数据源「{ds.Name}」的 SQL");
+            var (columns, rows) = db.Table(sql);
+            var result = new TableData { Name = ds.Name };
+            result.Columns.AddRange(columns.Select(c => new ColumnInfo { Name = c.Name, Type = c.Type }));
+            result.Rows.AddRange(rows);
+            return DropInternalRow(result);
+        }
+        catch (InvalidOperationException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            throw new InvalidOperationException($"派生数据源「{ds.Name}」的 SQL 执行失败：{ex.Message}", ex);
+        }
+        finally
+        {
+            path.Remove(key);
+        }
     }
 
     /// <summary>Keeps the leases alive for the whole read; a remote store deletes its temp copy on dispose.</summary>

@@ -19,8 +19,11 @@ public sealed class DataSourceDefinition : IDefinition
     public string Name { get; set; } = "";
     public string Project { get; set; } = ProjectDefaults.DefaultName;
 
-    /// <summary>excel | sqlite | mysql</summary>
+    /// <summary>excel | sqlite | mysql | derived（derived = 以其它数据源为输入的 SQL）</summary>
     public string Type { get; set; } = "excel";
+
+    /// <summary>Datasources this one reads from when <see cref="Type"/> is "derived".</summary>
+    public List<string> SourceIds { get; set; } = new();
 
     /// <summary>Excel file path, or SQLite database path.</summary>
     public string FilePath { get; set; } = "";
@@ -79,8 +82,12 @@ public sealed class DataSourceDefinition : IDefinition
     [JsonIgnore]
     public bool IsDatabase => IsSqlite || IsMySql;
 
+    /// <summary>A derived source takes several datasources as input and runs <see cref="CustomSql"/> over them.</summary>
     [JsonIgnore]
-    public bool IsExcel => !IsDatabase;
+    public bool IsDerived => string.Equals(Type, "derived", StringComparison.OrdinalIgnoreCase);
+
+    [JsonIgnore]
+    public bool IsExcel => !IsDatabase && !IsDerived;
 
     /// <summary>Primary Excel file followed by any extra files, as configured (relative or absolute).</summary>
     [JsonIgnore]

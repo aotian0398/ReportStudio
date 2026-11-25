@@ -102,6 +102,24 @@ public static class ApiEndpoints
         api.MapPost("/datasources", (DataSourceDefinition input, ReportStore store, AppPaths paths) =>
         {
             input.Type = NormalizeSourceType(input.Type);
+            input.SourceIds = input.Type == "derived" ? NormalizeIds(input.SourceIds) : new List<string>();
+            if (input.Type == "derived")
+            {
+                // A derived source reads no file of its own: the SQL and its dependencies are
+                // everything, so file / database settings and post-processing are ignored.
+                input.FilePath = "";
+                input.ExtraFiles = new List<string>();
+                input.ConnectionString = null;
+                input.Table = null;
+                input.DbSql = null;
+                input.MaxRows = null;
+                input.Sheet = "";
+                input.Range = null;
+                input.DataStartRow = null;
+                input.SelectedColumns = new List<string>();
+                input.Filters = new List<FilterDefinition>();
+                input.RowFilterSql = null;
+            }
             input.ConnectionString = string.IsNullOrWhiteSpace(input.ConnectionString) ? null : input.ConnectionString.Trim();
             input.Table = string.IsNullOrWhiteSpace(input.Table) ? null : input.Table.Trim();
             input.MaxRows = input.MaxRows is > 0 ? input.MaxRows : null;
@@ -110,7 +128,7 @@ public static class ApiEndpoints
             input.ExtraFiles = input.Type == "excel"
                 ? NormalizeFileList(input.ExtraFiles, input.FilePath)
                 : new List<string>();
-            var error = ValidateDataSource(input, paths);
+            var error = ValidateDataSource(input, paths, store);
             if (error is not null) return Results.BadRequest(new { error });
             input.Project = ProjectDefaults.Normalize(input.Project);
             input.SelectedColumns = input.SelectedColumns ?? new List<string>();
@@ -605,13 +623,29 @@ public static class ApiEndpoints
         return null;
     }
 
-    private static string? ValidateDataSource(DataSourceDefinition input, AppPaths paths)
+    private static string? ValidateDataSource(DataSourceDefinition input, AppPaths paths, ReportStore store)
     {
         if (!IdPattern.IsMatch(input.Id ?? "")) return "数据源ID只能包含字母、数字、下划线和短横线";
         if (string.IsNullOrWhiteSpace(input.Name)) return "请填写数据源名称";
 
         var type = NormalizeSourceType(input.Type);
         input.Type = type;
+
+        if (type == "derived")
+        {
+            if (input.SourceIds.Count == 0) return "派生数据源需要至少选择一个依赖数据源";
+            if (input.SourceIds.Any(id => string.Equals(id, input.Id, StringComparison.OrdinalIgnoreCase)))
+                return "派生数据源不能依赖自身";
+
+            foreach (var id in input.SourceIds)
+            {
+                if (!store.DataSources.Any(d => string.Equals(d.Id, id, StringComparison.OrdinalIgnoreCase)))
+                    return $"依赖的数据源不存在：{id}";
+            }
+
+            if (string.IsNullOrWhiteSpace(input.CustomSql)) return "派生数据源需要填写 SQL";
+            return FindDependencyCycle(input, store);
+        }
 
         if (type == "sqlite")
         {
@@ -662,11 +696,38 @@ public static class ApiEndpoints
         return null;
     }
 
+    /// <summary>
+    /// Rejects a dependency graph that loops back to the source being saved (A → B → A).
+    /// Reads detect cycles too, but a save-time check keeps broken definitions out of the store.
+    /// </summary>
+    private static string? FindDependencyCycle(DataSourceDefinition input, ReportStore store)
+    {
+        bool Reaches(string? sourceId, HashSet<string> seen)
+        {
+            if (string.IsNullOrWhiteSpace(sourceId)) return false;
+            if (string.Equals(sourceId, input.Id, StringComparison.OrdinalIgnoreCase)) return true;
+            if (!seen.Add(sourceId)) return false;
+
+            var source = store.DataSources.FirstOrDefault(d =>
+                string.Equals(d.Id, sourceId, StringComparison.OrdinalIgnoreCase));
+            if (source?.SourceIds is null) return false;
+            return source.SourceIds.Any(next => Reaches(next, seen));
+        }
+
+        foreach (var dependency in input.SourceIds)
+        {
+            if (Reaches(dependency, new HashSet<string>(StringComparer.OrdinalIgnoreCase)))
+                return "依赖关系存在循环：请检查所选数据源是否直接或间接依赖当前数据源";
+        }
+        return null;
+    }
+
     private static string NormalizeSourceType(string? type) =>
         (type ?? "").Trim().ToLowerInvariant() switch
         {
             "sqlite" or "sqlite3" => "sqlite",
             "mysql" or "mariadb" => "mysql",
+            "derived" or "sql" or "source" or "datasource" => "derived",
             _ => "excel"
         };
 
