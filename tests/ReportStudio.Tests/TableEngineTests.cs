@@ -554,6 +554,39 @@ public class TableEngineTests
         Assert.Equal(5, data.Rows.Count);   // 甲(2×2) + 乙(1×1)
     }
 
+    [Fact]
+    public void Expression_column_computes_a_ratio()
+    {
+        using var env = new TestEnv();
+        var definition = new TableDefinition
+        {
+            Id = "tbl_rate", Name = "合格率", SourceId = TestEnv.SourceId, GroupBy = "类别",
+            Columns =
+            {
+                new TableColumn { Name = "合格数", Kind = "agg", Agg = "sum", Field = "数量" },
+                new TableColumn { Name = "总数", Kind = "agg", Agg = "count" },
+                new TableColumn
+                {
+                    Name = "合格率", Kind = "expression",
+                    Expression = "[合格数] / ifnull([总数], 1)",
+                    Format = "0.00%"
+                }
+            },
+            OrderBy = "合格率",
+            Descending = true
+        };
+
+        var data = Build(env, definition);
+
+        // 甲: sum(数量)=4, count=2 -> 200%; 乙: 1/1 -> 100%
+        Assert.Equal("类别", data.Columns[0].Name);
+        Assert.Equal(4, data.Columns.Count);      // group column + 合格数 + 总数 + 合格率
+        Assert.Equal(2, data.Rows.Count);
+        var jia = data.Rows.Single(row => (string)row[0]! == "甲");
+        Assert.Equal(2d, Convert.ToDouble(jia[3]));
+        Assert.Equal("200.00%", TableFormatting.FormatCell(data, 3, jia[3]));
+    }
+
     // ------------------------------------------------------------ summary row
 
     [Fact]
