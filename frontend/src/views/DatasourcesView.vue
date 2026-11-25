@@ -525,6 +525,7 @@ type DataSource = {
   rowFilterSql?: string | null
   customSql?: string | null
   updatedAt?: string
+  version?: number
 }
 
 const typeOptions = [
@@ -541,6 +542,7 @@ const keyword = ref('')
 
 const modalOpen = ref(false)
 const editing = ref(false)
+const editingVersion = ref(0)
 const saving = ref(false)
 const modalError = ref('')
 const modalInfo = ref('')
@@ -670,6 +672,7 @@ async function load() {
 
 function openNew() {
   editing.value = false
+  editingVersion.value = 0
   modalError.value = ''
   modalInfo.value = ''
   sheets.value = []
@@ -703,6 +706,7 @@ function openNew() {
 
 function openEdit(ds: DataSource) {
   editing.value = true
+  editingVersion.value = Number(ds.version) || 0
   modalError.value = ''
   modalInfo.value = ''
   sheets.value = []
@@ -1062,6 +1066,7 @@ async function save() {
     const payload: any = {
       ...def,
       id: editing.value ? form.value.id : form.value.id?.trim() || 'ds_' + Math.random().toString(36).slice(2, 8),
+      version: editingVersion.value,
       name: form.value.name.trim(),
       project: (form.value.project || '默认项目').trim(),
       headerRowCount: 1,

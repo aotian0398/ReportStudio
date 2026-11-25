@@ -432,6 +432,7 @@ const filteredTables = computed(() => {
 
 const modalOpen = ref(false)
 const editing = ref(false)
+const editingVersion = ref(0)
 const saving = ref(false)
 const modalError = ref('')
 const mode = ref<'structured' | 'sql'>('structured')
@@ -504,6 +505,7 @@ async function load() {
 
 function openNew() {
   editing.value = false
+  editingVersion.value = 0
   modalError.value = ''
   mode.value = 'structured'
   draftPreviewError.value = ''
@@ -535,6 +537,7 @@ function openNew() {
 
 function openEdit(t: any) {
   editing.value = true
+  editingVersion.value = Number(t.version) || 0
   modalError.value = ''
   mode.value = t.sql ? 'sql' : 'structured'
   draftPreviewError.value = ''
@@ -592,6 +595,7 @@ function buildTablePayload() {
   }
   return {
     id: editing.value ? form.value.id : form.value.id?.trim() || 'tbl_draft',
+    version: editingVersion.value,
     name: form.value.name?.trim() || '草稿',
     project: (form.value.project || '默认项目').trim(),
     description: form.value.description?.trim() || '',

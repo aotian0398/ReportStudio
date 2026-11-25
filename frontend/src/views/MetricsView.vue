@@ -644,6 +644,7 @@ function metricValueShort(item: MetricValue): string {
 
 const modalOpen = ref(false)
 const editing = ref(false)
+const editingVersion = ref(0)
 const saving = ref(false)
 const modalError = ref('')
 const mode = ref<'base' | 'derived' | 'sql'>('base')
@@ -788,6 +789,7 @@ async function loadRefTableColumns(sourceId: string) {
 
 function openNew() {
   editing.value = false
+  editingVersion.value = 0
   modalError.value = ''
   testResultRaw.value = null
   mode.value = 'base'
@@ -816,6 +818,7 @@ function openNew() {
 
 function openEdit(m: any) {
   editing.value = true
+  editingVersion.value = Number(m.version) || 0
   modalError.value = ''
   testResultRaw.value = null
   showChart.value = false
@@ -901,6 +904,7 @@ async function runTest() {
 function buildPayload(): any {
   const base: any = {
     id: editing.value ? form.value.id : form.value.id.trim(),
+    version: editingVersion.value,
     name: form.value.name.trim(),
     project: (form.value.project || '默认项目').trim(),
     description: form.value.description?.trim() || '',
