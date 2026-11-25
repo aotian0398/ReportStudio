@@ -172,7 +172,7 @@ ORDER BY 月份
 
 自定义 SQL 可以是**多条语句**，用 `;` 分隔：
 
-- 前面的语句用来准备中间结果，允许 `CREATE [OR REPLACE] [TEMP] TABLE ... AS SELECT ...`、`ALTER TABLE ... ADD COLUMN ...`、`UPDATE ...`、`INSERT INTO ...`；
+- 前面的语句用来准备中间结果，允许 `CREATE [OR REPLACE] [TEMP] TABLE ... AS SELECT ...`、`CREATE [OR REPLACE] [TEMP] VIEW ... AS SELECT ...`、`ALTER TABLE ... ADD COLUMN ...`、`ALTER VIEW ...`（如重命名）、`UPDATE ...`、`INSERT INTO ...`；
 - **禁止 `DELETE` 与 `DROP`**（也不允许 `ALTER TABLE ... DROP COLUMN`），脚本只能往中间结果里加工数据，不能删东西；
 - **最后一条必须是 `SELECT` / `WITH`**，它决定这个数据源最终的列和数据；
 - 中间表只存在于本次读取的内存库里，不会写盘；DuckDB 也关闭了外部访问，读不到本地文件或网络。

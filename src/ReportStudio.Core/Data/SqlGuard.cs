@@ -10,20 +10,21 @@ namespace ReportStudio.Data;
 /// <see cref="Validate"/> keeps the single-statement rule used by metrics and tables.
 /// <see cref="ValidateScript"/> allows a datasource script — several statements separated by
 /// <c>;</c> — but only statements that stay inside the in-memory DuckDB database:
-/// <c>SELECT</c> / <c>WITH</c>, <c>CREATE [OR REPLACE] [TEMP] TABLE ... AS ...</c>,
-/// <c>ALTER TABLE ... ADD ...</c>, <c>UPDATE ...</c> and <c>INSERT INTO ...</c>.
-/// <c>DELETE</c> and <c>DROP</c> are always rejected. The last statement must return rows.
+/// <c>SELECT</c> / <c>WITH</c>, <c>CREATE [OR REPLACE] [TEMP] TABLE|VIEW ... AS ...</c>,
+/// <c>ALTER TABLE|VIEW ...</c> (as long as it does not drop anything), <c>UPDATE ...</c> and
+/// <c>INSERT INTO ...</c>. <c>DELETE</c> and <c>DROP</c> are always rejected.
+/// The last statement must return rows.
 /// </para>
 /// DuckDB also runs with external access disabled (see <see cref="DuckDbSession"/>).
 /// </summary>
 public static class SqlGuard
 {
     private static readonly Regex CreateTableScript = new(
-        @"^CREATE\s+(OR\s+REPLACE\s+)?(TEMP\s+|TEMPORARY\s+)?TABLE\s+(IF\s+NOT\s+EXISTS\s+)?",
+        @"^CREATE\s+(OR\s+REPLACE\s+)?(TEMP\s+|TEMPORARY\s+)?(TABLE|VIEW)\s+(IF\s+NOT\s+EXISTS\s+)?",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
     private static readonly Regex AlterTableScript = new(
-        @"^ALTER\s+TABLE\b", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        @"^ALTER\s+(TABLE|VIEW)\b", RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
     private static readonly Regex UpdateScript = new(
         @"^UPDATE\s+\S", RegexOptions.IgnoreCase | RegexOptions.Compiled);
@@ -84,8 +85,9 @@ public static class SqlGuard
 
             if (!allowed)
                 throw new InvalidOperationException(
-                    $"{owner} 的第 {i + 1} 条语句不支持：只允许 SELECT / WITH、CREATE [OR REPLACE] [TEMP] TABLE ... AS ...、" +
-                    "ALTER TABLE ... ADD ...、UPDATE ...、INSERT INTO ...；DELETE 与 DROP 一律禁止。");
+                    $"{owner} 的第 {i + 1} 条语句不支持：只允许 SELECT / WITH、" +
+                    "CREATE [OR REPLACE] [TEMP] TABLE|VIEW ... AS ...、ALTER TABLE|VIEW ...、UPDATE ...、" +
+                    "INSERT INTO ...；DELETE 与 DROP 一律禁止。");
         }
 
         var lastKeyword = FirstKeyword(statements[^1]);

@@ -335,6 +335,29 @@ public class XlsxServiceTests
     }
 
     [Fact]
+    public void Custom_sql_script_can_use_and_alter_a_view()
+    {
+        using var env = new TestEnv();
+        var source = new DataSourceDefinition
+        {
+            Id = "ds_view",
+            Name = "视图脚本",
+            FilePath = "samples/测试明细.xlsx",
+            Sheet = "明细",
+            CustomSql = """
+                CREATE OR REPLACE VIEW big AS SELECT "名称", "数量" FROM __raw WHERE "数量" >= 2;
+                ALTER VIEW big RENAME TO bigger;
+                SELECT "名称", "数量" FROM bigger ORDER BY "名称"
+                """
+        };
+
+        var table = new XlsxService(env.Files).Read(source);
+
+        Assert.Equal(new[] { "名称", "数量" }, table.Columns.Select(c => c.Name));
+        Assert.Equal(new[] { "B", "C" }, table.Rows.Select(r => Convert.ToString(r[0])));
+    }
+
+    [Fact]
     public void Custom_sql_script_must_end_with_a_query()
     {
         using var env = new TestEnv();

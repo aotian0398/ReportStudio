@@ -75,6 +75,20 @@ public class SqlGuardTests
     }
 
     [Fact]
+    public void Script_allows_views_and_alter_view()
+    {
+        var statements = SqlGuard.ValidateScript(
+            """
+            CREATE OR REPLACE VIEW big AS SELECT 1 AS a;
+            ALTER VIEW big RENAME TO bigger;
+            SELECT * FROM bigger
+            """,
+            "测试");
+
+        Assert.Equal(3, statements.Count);
+    }
+
+    [Fact]
     public void Script_allows_alter_update_and_insert()
     {
         var statements = SqlGuard.ValidateScript(
@@ -95,6 +109,7 @@ public class SqlGuardTests
     [InlineData("CREATE TEMP TABLE t AS SELECT 1 AS a")]  // last statement must return rows
     [InlineData("SELECT 1; DROP TABLE t")]                // DROP is forbidden anywhere
     [InlineData("DROP TABLE t; SELECT 1")]
+    [InlineData("DROP VIEW v; SELECT 1")]
     [InlineData("DELETE FROM t; SELECT 1")]
     [InlineData("ALTER TABLE t DROP COLUMN a; SELECT 1")] // ALTER may not drop anything
     [InlineData("INSERT INTO t VALUES (1)")]

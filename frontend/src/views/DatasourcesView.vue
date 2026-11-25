@@ -459,8 +459,9 @@
               </v-alert>
               <v-alert type="info" variant="tonal" density="compact" class="mb-4">
                 可以写<b>多条语句</b>，用 <code>;</code> 分隔：前面的语句可用
-                <code>CREATE TEMP TABLE 名 AS SELECT ...</code>、<code>ALTER TABLE 名 ADD COLUMN ...</code>、
-                <code>UPDATE ...</code>、<code>INSERT INTO ...</code> 加工中间结果（中间表只在本次读取的内存库里）；
+                <code>CREATE TEMP TABLE 名 AS SELECT ...</code>、<code>CREATE OR REPLACE VIEW 名 AS SELECT ...</code>、
+                <code>ALTER TABLE 名 ADD COLUMN ...</code>、<code>ALTER VIEW 名 RENAME TO ...</code>、
+                <code>UPDATE ...</code>、<code>INSERT INTO ...</code> 加工中间结果（中间表 / 视图只在本次读取的内存库里）；
                 <b>禁止 <code>DELETE</code> 与 <code>DROP</code></b>；最后一条必须是
                 <code>SELECT</code> / <code>WITH</code> 查询，它决定数据源的列和数据。
               </v-alert>
