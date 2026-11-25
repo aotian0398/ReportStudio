@@ -9,7 +9,7 @@ namespace ReportStudio.Tests;
 
 public class TableCompareTests
 {
-    private static TableEngine Engine(TestEnv env) => new(env.Store, new XlsxService(env.Paths));
+    private static TableEngine Engine(TestEnv env) => new(env.Store, new XlsxService(env.Files));
 
     private static ReportSnapshot SnapshotWithTable(string tableId, string keyName, params (string Key, double Value)[] rows)
     {

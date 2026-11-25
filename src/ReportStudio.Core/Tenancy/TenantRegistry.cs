@@ -2,11 +2,15 @@ using System.Security.Cryptography;
 using System.Text;
 using ReportStudio.Seed;
 using ReportStudio.Storage;
+using ReportStudio.Storage.Persistence;
 
 namespace ReportStudio.Tenancy;
 
 /// <summary>
 /// Owns tenants, their API keys, data directories and cached stores. One instance per process.
+/// Tenant metadata (including hashed keys and memberships) is persisted through
+/// <see cref="ITenantRepository"/>: <c>data/system/tenants.json</c> by default, PostgreSQL
+/// when <c>Storage:Provider=postgres</c>.
 /// </summary>
 public sealed class TenantRegistry
 {
@@ -14,18 +18,32 @@ public sealed class TenantRegistry
 
     private readonly object _gate = new();
     private readonly string _dataRoot;
+    private readonly ITenantRepository _repository;
+    private readonly ITenantStorage _storage;
     private readonly List<Tenant> _tenants = new();
     private readonly Dictionary<string, ReportStore> _stores = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, JobStore> _jobs = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, SnapshotStore> _snapshots = new(StringComparer.OrdinalIgnoreCase);
 
-    public TenantRegistry(string dataRoot)
+    /// <summary>JSON-backed registry rooted at <paramref name="dataRoot"/> (default backend).</summary>
+    public TenantRegistry(string dataRoot) : this(dataRoot, null, null)
+    {
+    }
+
+    /// <param name="repository">Tenant metadata backend; JSON files under <c>system/</c> when null.</param>
+    /// <param name="storage">
+    /// Builds each tenant's definition store, job history and snapshot store. Null uses JSON
+    /// files under the tenant directory; a PostgreSQL deployment passes the database-backed one.
+    /// </param>
+    public TenantRegistry(string dataRoot, ITenantRepository? repository, ITenantStorage? storage = null)
     {
         _dataRoot = Path.GetFullPath(dataRoot);
         SystemDir = Path.Combine(_dataRoot, "system");
         Directory.CreateDirectory(SystemDir);
         Directory.CreateDirectory(Path.Combine(_dataRoot, "tenants"));
 
+        _repository = repository ?? new JsonTenantRepository(TenantsFile);
+        _storage = storage ?? new JsonTenantStorage(_dataRoot);
         Load();
         EnsureDefaultTenant();
     }
@@ -78,10 +96,21 @@ public sealed class TenantRegistry
         lock (_gate)
         {
             if (_stores.TryGetValue(tenantId, out var existing)) return existing;
-            var store = new ReportStore(PathsFor(tenantId));
+            var store = _storage.CreateStore(tenantId);
             _stores[tenantId] = store;
             return store;
         }
+    }
+
+    /// <summary>
+    /// Reloads the definitions of every tenant already opened in this process. Used by the
+    /// multi-instance cache refresh so another instance's edits become visible.
+    /// </summary>
+    public void ReloadStores()
+    {
+        List<ReportStore> stores;
+        lock (_gate) stores = _stores.Values.ToList();
+        foreach (var store in stores) store.Reload();
     }
 
     public JobStore JobsFor(string tenantId)
@@ -89,18 +118,24 @@ public sealed class TenantRegistry
         lock (_gate)
         {
             if (_jobs.TryGetValue(tenantId, out var existing)) return existing;
-            var store = new JobStore(PathsFor(tenantId).DataDir);
+            var store = _storage.CreateJobs(tenantId);
             _jobs[tenantId] = store;
             return store;
         }
     }
+
+    /// <summary>Templates / reports / images / uploads of one tenant.</summary>
+    public IBlobStore BlobsFor(string tenantId) => _storage.CreateBlobs(tenantId);
+
+    /// <summary>Datasource input files (uploads / samples / database files) of one tenant.</summary>
+    public IDataFileStore DataFilesFor(string tenantId) => _storage.CreateDataFiles(tenantId);
 
     public SnapshotStore SnapshotsFor(string tenantId)
     {
         lock (_gate)
         {
             if (_snapshots.TryGetValue(tenantId, out var existing)) return existing;
-            var store = new SnapshotStore(PathsFor(tenantId).DataDir);
+            var store = _storage.CreateSnapshots(tenantId);
             _snapshots[tenantId] = store;
             return store;
         }
@@ -139,7 +174,7 @@ public sealed class TenantRegistry
                     Role = string.IsNullOrWhiteSpace(ownerRole) ? TenantRoles.Owner : ownerRole
                 });
             _tenants.Add(tenant);
-            SaveLocked();
+            _repository.Save(tenant);
         }
         return (tenant, key);
     }
@@ -156,7 +191,7 @@ public sealed class TenantRegistry
             tenant.KeySalt = salt;
             tenant.KeyHash = hash;
             tenant.KeyPrefix = key[..Math.Min(12, key.Length)];
-            SaveLocked();
+            _repository.Save(tenant);
         }
         return key;
     }
@@ -168,7 +203,7 @@ public sealed class TenantRegistry
         lock (_gate)
         {
             tenant.Disabled = disabled;
-            SaveLocked();
+            _repository.Save(tenant);
         }
         return true;
     }
@@ -210,7 +245,7 @@ public sealed class TenantRegistry
                 UserId = userId,
                 Role = NormalizeRole(role)
             });
-            SaveLocked();
+            _repository.Save(tenant);
             return true;
         }
     }
@@ -223,7 +258,7 @@ public sealed class TenantRegistry
             var member = tenant?.Members.FirstOrDefault(m => string.Equals(m.UserId, userId, StringComparison.Ordinal));
             if (member is null) return false;
             member.Role = NormalizeRole(role);
-            SaveLocked();
+            _repository.Save(tenant!);
             return true;
         }
     }
@@ -235,7 +270,7 @@ public sealed class TenantRegistry
             var tenant = _tenants.FirstOrDefault(t => string.Equals(t.Id, tenantId, StringComparison.OrdinalIgnoreCase));
             if (tenant is null) return false;
             var removed = tenant.Members.RemoveAll(m => string.Equals(m.UserId, userId, StringComparison.Ordinal)) > 0;
-            if (removed) SaveLocked();
+            if (removed) _repository.Save(tenant);
             return removed;
         }
     }
@@ -257,7 +292,7 @@ public sealed class TenantRegistry
             var tenant = _tenants.FirstOrDefault(t => string.Equals(t.Id, tenantId, StringComparison.OrdinalIgnoreCase));
             if (tenant is null) return false;
             tenant.Name = name.Trim();
-            SaveLocked();
+            _repository.Save(tenant);
             return true;
         }
     }
@@ -271,6 +306,7 @@ public sealed class TenantRegistry
         var changed = 0;
         lock (_gate)
         {
+            var touched = new List<Tenant>();
             foreach (var user in users)
             {
                 if (string.IsNullOrWhiteSpace(user.DefaultTenantId)) continue;
@@ -284,9 +320,10 @@ public sealed class TenantRegistry
                     ? TenantRoles.Owner
                     : TenantRoles.Member;
                 tenant.Members.Add(new TenantMember { UserId = user.Id, Role = role });
+                touched.Add(tenant);
                 changed++;
             }
-            if (changed > 0) SaveLocked();
+            foreach (var tenant in touched) _repository.Save(tenant);
         }
         return changed;
     }
@@ -300,14 +337,19 @@ public sealed class TenantRegistry
 
     private void Load()
     {
-        var tenants = Json.Read<List<Tenant>>(TenantsFile);
-        if (tenants is null) return;
+        var tenants = _repository.Load();
         lock (_gate)
         {
             _tenants.Clear();
             _tenants.AddRange(tenants);
         }
     }
+
+    /// <summary>
+    /// Re-reads tenants from the repository. Other instances write tenants/users directly to
+    /// PostgreSQL, so a multi-instance deployment refreshes this cache periodically.
+    /// </summary>
+    public void ReloadFromRepository() => Load();
 
     private void EnsureDefaultTenant()
     {
@@ -337,7 +379,7 @@ public sealed class TenantRegistry
         lock (_gate)
         {
             _tenants.Add(tenant);
-            SaveLocked();
+            _repository.Save(tenant);
         }
 
         File.WriteAllText(BootstrapKeyFile, key);
@@ -373,8 +415,6 @@ public sealed class TenantRegistry
         foreach (var dir in Directory.EnumerateDirectories(source))
             CopyDirectory(dir, Path.Combine(destination, Path.GetFileName(dir)));
     }
-
-    private void SaveLocked() => Json.Write(TenantsFile, _tenants);
 
     // ---------------------------------------------------------------- keys
 

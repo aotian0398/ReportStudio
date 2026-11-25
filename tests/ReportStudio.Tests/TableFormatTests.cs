@@ -1,4 +1,4 @@
-﻿using DocumentFormat.OpenXml;
+using DocumentFormat.OpenXml;
 using DocumentFormat.OpenXml.Packaging;
 using DocumentFormat.OpenXml.Wordprocessing;
 using ReportStudio.Data;
@@ -14,7 +14,7 @@ namespace ReportStudio.Tests;
 
 public class TableFormatTests
 {
-    private static TableEngine Engine(TestEnv env) => new(env.Store, new XlsxService(env.Paths));
+    private static TableEngine Engine(TestEnv env) => new(env.Store, new XlsxService(env.Files));
 
     private static TableDefinition QtyTable() => new()
     {
@@ -104,7 +104,7 @@ public class TableFormatTests
 
     private static DocxRenderer Docx(TestEnv env)
     {
-        var xlsx = new XlsxService(env.Paths);
+        var xlsx = new XlsxService(env.Files);
         return new DocxRenderer(env.Store, xlsx, new MetricEngine(env.Store, xlsx), new TableEngine(env.Store, xlsx));
     }
 
@@ -147,7 +147,7 @@ public class TableFormatTests
         definition.NumberFormat = "0.00";
         env.Store.Tables.Add(definition);
 
-        var xlsx = new XlsxService(env.Paths);
+        var xlsx = new XlsxService(env.Files);
         var renderer = new HtmlTemplateRenderer(new MetricEngine(env.Store, xlsx), new TableEngine(env.Store, xlsx));
         var html = renderer.Render("{{table.tbl_fmt}}",
             id => env.Store.Metrics.FirstOrDefault(m => m.Id == id),

@@ -11,7 +11,7 @@ public class XlsxServiceTests
     public void Reads_headers_types_and_stops_at_total_row()
     {
         using var env = new TestEnv();
-        var xlsx = new XlsxService(env.Paths);
+        var xlsx = new XlsxService(env.Files);
         var source = env.Store.DataSources.Single(d => d.Id == TestEnv.SourceId);
 
         var table = xlsx.Read(source);
@@ -61,7 +61,7 @@ public class XlsxServiceTests
             ForwardFillMerged = true
         };
 
-        var table = new XlsxService(env.Paths).Read(source);
+        var table = new XlsxService(env.Files).Read(source);
 
         Assert.Equal(new[] { "基本信息·名称", "基本信息·类别", "指标·数量" }, table.Columns.Select(c => c.Name));
         Assert.Equal(2, table.Rows.Count);
@@ -84,7 +84,7 @@ public class XlsxServiceTests
             TypeOverrides = new Dictionary<string, string> { ["数量"] = "Text" }
         };
 
-        var table = new XlsxService(env.Paths).Read(source);
+        var table = new XlsxService(env.Files).Read(source);
         var column = table.IndexOf("数量");
 
         Assert.Equal("Text", table.Columns[column].Type);
@@ -95,7 +95,7 @@ public class XlsxServiceTests
     public void Preview_limits_rows_but_reports_total()
     {
         using var env = new TestEnv();
-        var xlsx = new XlsxService(env.Paths);
+        var xlsx = new XlsxService(env.Files);
         var source = env.Store.DataSources.Single(d => d.Id == TestEnv.SourceId);
 
         var preview = xlsx.Preview(source, limit: 2);
@@ -119,7 +119,7 @@ public class XlsxServiceTests
             CustomSql = "select * from __raw"
         };
 
-        var table = new XlsxService(env.Paths).Read(source);
+        var table = new XlsxService(env.Files).Read(source);
 
         Assert.DoesNotContain(table.Columns, c => string.Equals(c.Name, DuckDbSession.RowColumn, StringComparison.OrdinalIgnoreCase));
         Assert.Equal(new[] { "名称", "类别", "数量", "日期" }, table.Columns.Select(c => c.Name));
@@ -141,7 +141,7 @@ public class XlsxServiceTests
             RowFilterSql = "\"数量\" >= 2"
         };
 
-        var table = new XlsxService(env.Paths).Read(source);
+        var table = new XlsxService(env.Files).Read(source);
 
         Assert.DoesNotContain(table.Columns, c => string.Equals(c.Name, DuckDbSession.RowColumn, StringComparison.OrdinalIgnoreCase));
         Assert.Equal(2, table.Rows.Count);
@@ -152,7 +152,7 @@ public class XlsxServiceTests
     public void Inspect_lists_sheets()
     {
         using var env = new TestEnv();
-        var info = new XlsxService(env.Paths).Inspect(env.WorkbookPath);
+        var info = new XlsxService(env.Files).Inspect(env.WorkbookPath);
         Assert.Contains("明细", info.Sheets);
     }
 
@@ -168,7 +168,7 @@ public class XlsxServiceTests
         WriteBook(second, new[] { "名称", "类别", "数量" }, new object?[] { "C", "甲", 3d });
 
         var source = Source("明细", first, second);
-        var table = new XlsxService(env.Paths).Read(source);
+        var table = new XlsxService(env.Files).Read(source);
 
         Assert.Equal(new[] { "名称", "类别", "数量" }, table.Columns.Select(c => c.Name));
         Assert.Equal(new[] { "A", "B", "C" }, table.Rows.Select(r => r[0]));
@@ -185,7 +185,7 @@ public class XlsxServiceTests
         WriteBook(first, new[] { "名称", "数量" }, new object?[] { "A", 1d });
         WriteBook(second, new[] { "数量", "名称" }, new object?[] { 4d, "D" });
 
-        var table = new XlsxService(env.Paths).Read(Source("明细", first, second));
+        var table = new XlsxService(env.Files).Read(Source("明细", first, second));
 
         Assert.Equal(new[] { "名称", "数量" }, table.Columns.Select(c => c.Name));
         Assert.Equal("D", table.Rows[1][0]);
@@ -201,7 +201,7 @@ public class XlsxServiceTests
         WriteBook(first, new[] { "名称", "数量" }, new object?[] { "A", 1d });
         WriteBook(second, new[] { "名称" }, new object?[] { "B" });
 
-        var table = new XlsxService(env.Paths).Read(Source("明细", first, second));
+        var table = new XlsxService(env.Files).Read(Source("明细", first, second));
 
         Assert.Equal(2, table.Rows.Count);
         Assert.Null(table.Rows[1][1]);
@@ -218,7 +218,7 @@ public class XlsxServiceTests
         WriteBook(first, new[] { "名称", "数量" }, new object?[] { "A", 1d });
         WriteBook(second, new[] { "名称", "数量" }, new object?[] { "B", "n/a" });
 
-        var table = new XlsxService(env.Paths).Read(Source("明细", first, second));
+        var table = new XlsxService(env.Files).Read(Source("明细", first, second));
 
         Assert.Equal("Text", table.Columns[1].Type);
         Assert.Contains(table.Warnings, w => w.Contains("类型不一致") && w.Contains("数量"));
@@ -236,7 +236,7 @@ public class XlsxServiceTests
 
         var source = Source("明细", first, second);
         source.SourceFileNameColumn = "来源文件";
-        var table = new XlsxService(env.Paths).Read(source);
+        var table = new XlsxService(env.Files).Read(source);
 
         Assert.Equal("来源文件", table.Columns[^1].Name);
         Assert.Equal("merge-src-1.xlsx", table.Rows[0][^1]);
@@ -255,7 +255,7 @@ public class XlsxServiceTests
         var source = Source("明细", first, second);
         source.SourceFileNameColumn = "名称";
 
-        Assert.Throws<InvalidOperationException>(() => new XlsxService(env.Paths).Read(source));
+        Assert.Throws<InvalidOperationException>(() => new XlsxService(env.Files).Read(source));
     }
 
     // ------------------------------------------------------------ helpers

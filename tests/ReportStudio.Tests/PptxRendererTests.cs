@@ -36,7 +36,7 @@ public class PptxRendererTests
         });
 
         var output = env.PathOf("out.pptx");
-        var xlsx = new XlsxService(env.Paths);
+        var xlsx = new XlsxService(env.Files);
         var renderer = new PptxRenderer(new MetricEngine(env.Store, xlsx), new TableEngine(env.Store, xlsx));
         var warnings = new List<string>();
 
@@ -88,7 +88,7 @@ public class PptxRendererTests
     {
         using var env = new TestEnv();
         var output = env.PathOf("out-missing.pptx");
-        var xlsx = new XlsxService(env.Paths);
+        var xlsx = new XlsxService(env.Files);
         var renderer = new PptxRenderer(new MetricEngine(env.Store, xlsx), new TableEngine(env.Store, xlsx));
         var warnings = new List<string>();
 

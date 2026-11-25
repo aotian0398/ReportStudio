@@ -35,7 +35,7 @@ public class TemplateScannerTests
             main.Document.Save();
         }
 
-        var result = new TemplateScanner(env.Store, new XlsxService(env.Paths)).Scan(path);
+        var result = new TemplateScanner(env.Store, new XlsxService(env.Files)).Scan(path);
 
         var loop = Assert.Single(result.Tags, t => t.Kind == "table");
         Assert.True(loop.Resolved);
@@ -61,7 +61,7 @@ public class TemplateScannerTests
             main.Document.Save();
         }
 
-        var result = new TemplateScanner(env.Store, new XlsxService(env.Paths)).Scan(path);
+        var result = new TemplateScanner(env.Store, new XlsxService(env.Files)).Scan(path);
 
         Assert.All(result.Tags, t => Assert.True(t.Resolved));
         Assert.Empty(result.Warnings);

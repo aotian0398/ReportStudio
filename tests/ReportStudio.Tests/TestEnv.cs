@@ -22,6 +22,7 @@ public sealed class TestEnv : IDisposable
         WriteWorkbook(WorkbookPath);
         WriteMap(Path.Combine(Root, "samples", "映射表.xlsx"));
 
+        Files = new LocalDataFileStore(Paths);
         Store = new ReportStore(Paths);
         Store.DataSources.Add(new DataSourceDefinition
         {
@@ -49,6 +50,9 @@ public sealed class TestEnv : IDisposable
     public string Root { get; }
 
     public AppPaths Paths { get; }
+
+    /// <summary>Datasource file access for the temp workspace (what the services consume).</summary>
+    public IDataFileStore Files { get; }
 
     public ReportStore Store { get; }
 

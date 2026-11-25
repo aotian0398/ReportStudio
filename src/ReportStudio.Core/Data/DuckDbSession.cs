@@ -1,0 +1,204 @@
+using System.Globalization;
+using System.Text;
+using DuckDB.NET.Data;
+using ReportStudio.Models;
+
+namespace ReportStudio.Data;
+
+/// <summary>One column of a query result.</summary>
+public sealed record QueryColumn(string Name, string Type);
+
+/// <summary>One in-memory DuckDB session per report render. Datasets are loaded as typed tables.</summary>
+public sealed class DuckDbSession : IDisposable
+{
+    /// <summary>Internal source-order column. Never expose it to data source results.</summary>
+    public const string RowColumn = "__row";
+
+    private readonly DuckDBConnection _connection;
+    private readonly Dictionary<string, string> _tables = new(StringComparer.OrdinalIgnoreCase);
+    private int _seq;
+
+    public DuckDbSession()
+    {
+        _connection = new DuckDBConnection("DataSource=:memory:");
+        _connection.Open();
+        Execute("SET TimeZone='UTC'");
+        // User-supplied SQL runs in this session; keep DuckDB away from the filesystem.
+        try { Execute("SET enable_external_access=false"); } catch { /* older DuckDB */ }
+    }
+
+    public string EnsureTable(string key, TableData table)
+    {
+        if (_tables.TryGetValue(key, out var existing)) return existing;
+
+        var name = "ds_" + Sanitize(key) + "_" + (++_seq);
+        var cols = new List<string> { $"{Q(RowColumn)} INTEGER" };
+        foreach (var col in table.Columns)
+            cols.Add($"{Q(col.Name)} {SqlType(col.Type)}");
+
+        Execute($"CREATE TABLE {Q(name)} ({string.Join(", ", cols)})");
+
+        using (var appender = _connection.CreateAppender(name))
+        {
+            var rowNo = 0;
+            foreach (var row in table.Rows)
+            {
+                rowNo++;
+                var appenderRow = appender.CreateRow();
+                appenderRow.AppendValue(rowNo);
+                for (var i = 0; i < table.Columns.Count; i++)
+                {
+                    var value = i < row.Length ? row[i] : null;
+                    Append(appenderRow, value, table.Columns[i].Type);
+                }
+                appenderRow.EndRow();
+            }
+        }
+
+        _tables[key] = name;
+
+        // Stable alias so hand-written SQL can refer to "ds_xxx" directly.
+        if (!string.Equals(key, name, StringComparison.OrdinalIgnoreCase))
+            Execute($"CREATE OR REPLACE VIEW {Q(key)} AS SELECT * FROM {Q(name)}");
+
+        return name;
+    }
+
+    private static void Append(IDuckDBAppenderRow appender, object? value, string type)
+    {
+        if (value is null || value is DBNull)
+        {
+            appender.AppendNullValue();
+            return;
+        }
+        switch (type)
+        {
+            case "Number":
+                appender.AppendValue(Convert.ToDouble(value, CultureInfo.InvariantCulture));
+                break;
+            case "Date":
+                appender.AppendValue(value is DateTime dt ? dt : Convert.ToDateTime(value, CultureInfo.InvariantCulture));
+                break;
+            case "Bool":
+                appender.AppendValue(Convert.ToBoolean(value, CultureInfo.InvariantCulture));
+                break;
+            default:
+                appender.AppendValue(Convert.ToString(value, CultureInfo.InvariantCulture) ?? "");
+                break;
+        }
+    }
+
+    public object? Scalar(string sql, params object?[] args)
+    {
+        using var cmd = _connection.CreateCommand();
+        cmd.CommandText = sql;
+        foreach (var arg in args)
+        {
+            var p = cmd.CreateParameter();
+            p.Value = arg ?? DBNull.Value;
+            cmd.Parameters.Add(p);
+        }
+        var value = cmd.ExecuteScalar();
+        return value is DBNull ? null : value;
+    }
+
+    public List<(string Category, double Value)> Series(string sql, params object?[] args)
+    {
+        var result = new List<(string, double)>();
+        using var cmd = _connection.CreateCommand();
+        cmd.CommandText = sql;
+        foreach (var arg in args)
+        {
+            var p = cmd.CreateParameter();
+            p.Value = arg ?? DBNull.Value;
+            cmd.Parameters.Add(p);
+        }
+        using var reader = cmd.ExecuteReader();
+        while (reader.Read())
+        {
+            var cat = reader.IsDBNull(0) ? "" : Convert.ToString(reader.GetValue(0), CultureInfo.InvariantCulture) ?? "";
+            var val = reader.IsDBNull(1) ? 0d : Convert.ToDouble(reader.GetValue(1), CultureInfo.InvariantCulture);
+            result.Add((cat, val));
+        }
+        return result;
+    }
+
+    /// <summary>Runs a query and returns raw rows (values converted to CLR types by the caller).</summary>
+    public List<object?[]> Query(string sql, params object?[] args)
+    {
+        var result = Execute(sql, args);
+        return result.Rows;
+    }
+
+    /// <summary>Runs a query and returns both the result schema and the rows (for hand-written SQL).</summary>
+    public (List<QueryColumn> Columns, List<object?[]> Rows) Table(string sql, params object?[] args) =>
+        Execute(sql, args);
+
+    private (List<QueryColumn> Columns, List<object?[]> Rows) Execute(string sql, object?[] args)
+    {
+        var columns = new List<QueryColumn>();
+        var rows = new List<object?[]>();
+        using var cmd = _connection.CreateCommand();
+        cmd.CommandText = sql;
+        foreach (var arg in args)
+        {
+            var p = cmd.CreateParameter();
+            p.Value = arg ?? DBNull.Value;
+            cmd.Parameters.Add(p);
+        }
+        using var reader = cmd.ExecuteReader();
+        for (var i = 0; i < reader.FieldCount; i++)
+        {
+            string type;
+            try { type = reader.GetDataTypeName(i); } catch { type = ""; }
+            columns.Add(new QueryColumn(reader.GetName(i), AppType(type)));
+        }
+        while (reader.Read())
+        {
+            var row = new object?[reader.FieldCount];
+            for (var i = 0; i < reader.FieldCount; i++)
+                row[i] = reader.IsDBNull(i) ? null : reader.GetValue(i);
+            rows.Add(row);
+        }
+        return (columns, rows);
+    }
+
+    private static string AppType(string databaseType) => databaseType.ToUpperInvariant() switch
+    {
+        "BOOLEAN" => "Bool",
+        "TINYINT" or "SMALLINT" or "INTEGER" or "BIGINT" or "HUGEINT" or "UTINYINT" or "USMALLINT"
+            or "UINTEGER" or "UBIGINT" or "FLOAT" or "REAL" or "DOUBLE" or "DECIMAL" => "Number",
+        "DATE" or "TIMESTAMP" or "TIMESTAMP WITH TIME ZONE" or "TIMESTAMP_MS" or "TIMESTAMP_NS" or "TIMESTAMP_S" => "Date",
+        _ when databaseType.Contains("DECIMAL", StringComparison.OrdinalIgnoreCase) => "Number",
+        _ when databaseType.Contains("TIMESTAMP", StringComparison.OrdinalIgnoreCase) => "Date",
+        _ => "Text"
+    };
+
+    private void Execute(string sql)
+    {
+        using var cmd = _connection.CreateCommand();
+        cmd.CommandText = sql;
+        cmd.ExecuteNonQuery();
+    }
+
+    public static string Q(string identifier) => "\"" + identifier.Replace("\"", "\"\"") + "\"";
+
+    private static string SqlType(string type) => type switch
+    {
+        "Number" => "DOUBLE",
+        "Date" => "TIMESTAMP",
+        "Bool" => "BOOLEAN",
+        _ => "VARCHAR"
+    };
+
+    private static string Sanitize(string key)
+    {
+        var sb = new StringBuilder();
+        foreach (var ch in key)
+            sb.Append(char.IsLetterOrDigit(ch) && ch < 128 ? ch : '_');
+        var s = sb.ToString().Trim('_');
+        return string.IsNullOrEmpty(s) ? "t" : s;
+    }
+
+    public void Dispose() => _connection.Dispose();
+}

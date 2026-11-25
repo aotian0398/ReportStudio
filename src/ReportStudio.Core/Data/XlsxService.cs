@@ -1,0 +1,636 @@
+using System.Collections.Concurrent;
+using System.Globalization;
+using System.Text.Json;
+using ClosedXML.Excel;
+using ReportStudio.Models;
+using ReportStudio.Storage;
+
+namespace ReportStudio.Data;
+
+public sealed class XlsxService
+{
+    private readonly IDataFileStore _files;
+    private readonly ConcurrentDictionary<string, CacheEntry> _cache = new();
+    private readonly ConcurrentDictionary<string, TableData> _databaseCache = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, byte> _loadedFiles = new(StringComparer.OrdinalIgnoreCase);
+    private readonly DatabaseSourceReader _database;
+
+    private sealed record CacheEntry(string Signature, TableData Table);
+
+    /// <summary>Files read by this (scoped) instance, recorded in snapshots for provenance.</summary>
+    public IReadOnlyCollection<string> LoadedFiles => _loadedFiles.Keys.ToList();
+
+    public XlsxService(IDataFileStore files)
+    {
+        _files = files;
+        _database = new DatabaseSourceReader(files);
+    }
+
+    public WorkbookInfo Inspect(string reference)
+    {
+        using var lease = _files.Lease(reference);
+        using var wb = Open(lease.Path);
+        return new WorkbookInfo
+        {
+            Sheets = wb.Worksheets.Select(w => w.Name).ToList(),
+            NamedRanges = wb.NamedRanges.Select(n => n.Name).ToList()
+        };
+    }
+
+    public TableData Read(DataSourceDefinition ds)
+    {
+        if (ds.IsDatabase) return ReadDatabase(ds);
+
+        var references = ds.ExcelFiles;
+        if (references.Count == 0)
+            throw new InvalidOperationException($"数据源「{ds.Name}」没有配置文件。");
+
+        foreach (var reference in references)
+        {
+            if (!_files.Exists(reference)) throw new FileNotFoundException($"数据源文件不存在：{reference}", reference);
+            _loadedFiles.TryAdd(reference.Trim(), 0);
+        }
+
+        var signature = string.Join(";", references.Select(reference =>
+            $"{reference}|{_files.LastWriteTime(reference)?.Ticks ?? 0}|{_files.Size(reference) ?? 0}"));
+
+        var selKey = ds.SelectedColumns != null && ds.SelectedColumns.Count > 0 ? string.Join(",", ds.SelectedColumns) : "";
+        var filtKey = ds.Filters != null && ds.Filters.Count > 0
+            ? string.Join(";", ds.Filters.Select(f => $"{f.Field}|{f.Operator}|{f.Value}"))
+            : "";
+        var sqlKey2 = ds.RowFilterSql ?? "";
+        var customKey = ds.CustomSql ?? "";
+        var key = $"{string.Join(";", references)}|{ds.Sheet}|{ds.HeaderRow}|{ds.HeaderRowCount}|{ds.Range}|{ds.DataStartRow}|{ds.ForwardFillMerged}|{ds.SkipHiddenRows}|{ds.StopAtTotalRow}|{string.Join(",", ds.TypeOverrides.OrderBy(x => x.Key).Select(x => $"{x.Key}={x.Value}"))}|SRC:{ds.SourceFileNameColumn}|SEL:{selKey}|F:{filtKey}|SQL:{sqlKey2}|CSQL:{customKey}";
+
+        if (_cache.TryGetValue(key, out var cached) && cached.Signature == signature)
+            return cached.Table;
+
+        using var leases = new LeaseScope();
+        var files = references
+            .Select(reference => leases.Add(_files.Lease(reference)))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        var table = files.Count == 1 ? ReadCore(files[0], ds) : ReadMerged(files, ds);
+        table = ApplyPostProcessing(table, ds);
+        if (!string.IsNullOrWhiteSpace(ds.CustomSql))
+        {
+            table = ApplyCustomSqlOnRaw(table, ds.CustomSql!, ds.Name);
+        }
+        _cache[key] = new CacheEntry(signature, table);
+        return table;
+    }
+
+    /// <summary>Keeps the leases alive for the whole read; a remote store deletes its temp copy on dispose.</summary>
+    private sealed class LeaseScope : IDisposable
+    {
+        private readonly List<IDataFileLease> _leases = new();
+
+        public string Add(IDataFileLease lease)
+        {
+            _leases.Add(lease);
+            return lease.Path;
+        }
+
+        public void Dispose()
+        {
+            foreach (var lease in _leases) lease.Dispose();
+            _leases.Clear();
+        }
+    }
+
+    // ---------------------------------------------------------------- merged sources
+
+    /// <summary>
+    /// Reads every file, aligns rows by column name (union of columns, first-seen order)
+    /// and concatenates them. Files are merged in the order they are configured.
+    /// </summary>
+    private static TableData ReadMerged(IReadOnlyList<string> files, DataSourceDefinition ds)
+    {
+        var parts = files.Select(file => (File: file, Table: ReadPart(file, ds))).ToList();
+        var result = new TableData { Name = ds.Name };
+        var indexByName = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        var types = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var (_, table) in parts)
+        {
+            foreach (var column in table.Columns)
+            {
+                if (!indexByName.ContainsKey(column.Name))
+                {
+                    indexByName[column.Name] = result.Columns.Count;
+                    result.Columns.Add(new ColumnInfo { Name = column.Name, Type = column.Type });
+                    types[column.Name] = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                }
+                types[column.Name].Add(column.Type);
+            }
+        }
+
+        // Same column name with different types: fall back to text so nothing is silently dropped.
+        foreach (var column in result.Columns)
+        {
+            var set = types[column.Name];
+            if (set.Count <= 1) continue;
+            column.Type = "Text";
+            result.Warnings.Add($"列「{column.Name}」在不同文件中的类型不一致（{string.Join(" / ", set)}），已按文本合并。");
+        }
+
+        // Schema drift: warn per file, values stay null for the missing columns.
+        var expected = result.Columns.Select(c => c.Name).ToList();
+        foreach (var (file, table) in parts)
+        {
+            var present = new HashSet<string>(table.Columns.Select(c => c.Name), StringComparer.OrdinalIgnoreCase);
+            var missing = expected.Where(name => !present.Contains(name)).ToList();
+            if (missing.Count > 0)
+                result.Warnings.Add($"文件「{Path.GetFileName(file)}」缺少列：{string.Join("、", missing)}（按空值处理）。");
+        }
+
+        var sourceColumnIndex = -1;
+        if (!string.IsNullOrWhiteSpace(ds.SourceFileNameColumn))
+        {
+            var name = ds.SourceFileNameColumn.Trim();
+            if (indexByName.ContainsKey(name))
+                throw new InvalidOperationException($"来源列名「{name}」与数据源中的列重名，请换一个名称。");
+            sourceColumnIndex = result.Columns.Count;
+            indexByName[name] = sourceColumnIndex;
+            result.Columns.Add(new ColumnInfo { Name = name, Type = "Text" });
+        }
+
+        foreach (var (file, table) in parts)
+        {
+            var fileName = Path.GetFileName(file);
+            foreach (var row in table.Rows)
+            {
+                var merged = new object?[result.Columns.Count];
+                for (var i = 0; i < table.Columns.Count; i++)
+                {
+                    var target = indexByName[table.Columns[i].Name];
+                    merged[target] = ConvertForMerge(row[i], table.Columns[i].Type, result.Columns[target].Type);
+                }
+                if (sourceColumnIndex >= 0) merged[sourceColumnIndex] = fileName;
+                result.Rows.Add(merged);
+            }
+            result.Warnings.AddRange(table.Warnings.Select(w => $"[{fileName}] {w}"));
+        }
+
+        if (parts.Sum(p => p.Table.Rows.Count) == 0)
+            result.Warnings.Add($"数据源「{ds.Name}」合并后没有数据行。");
+        return result;
+    }
+
+    /// <summary>Reads one file of a merged source, naming the file when it fails.</summary>
+    private static TableData ReadPart(string file, DataSourceDefinition ds)
+    {
+        try
+        {
+            return ReadCore(file, ds);
+        }
+        catch (Exception ex)
+        {
+            throw new InvalidOperationException($"读取合并文件「{Path.GetFileName(file)}」失败：{ex.Message}", ex);
+        }
+    }
+
+    private static object? ConvertForMerge(object? value, string from, string to)
+    {
+        if (value is null) return null;
+        if (string.Equals(from, to, StringComparison.OrdinalIgnoreCase)) return value;
+
+        try
+        {
+            return to switch
+            {
+                "Number" => Convert.ToDouble(value, CultureInfo.InvariantCulture),
+                "Date" => value is DateTime date ? date : Convert.ToDateTime(value, CultureInfo.InvariantCulture),
+                "Bool" => Convert.ToBoolean(value, CultureInfo.InvariantCulture),
+                _ => value is DateTime dt ? dt.ToString("yyyy-MM-dd") : Convert.ToString(value, CultureInfo.InvariantCulture)
+            };
+        }
+        catch
+        {
+            return to == "Text" ? Convert.ToString(value, CultureInfo.InvariantCulture) : null;
+        }
+    }
+
+    private TableData ReadDatabase(DataSourceDefinition ds)
+    {
+        // XlsxService is scoped to one request/render, so this cache only avoids
+        // querying the same database source once per report job.
+        var key = "db|" + JsonSerializer.Serialize(ds);
+        if (_databaseCache.TryGetValue(key, out var cached)) return cached;
+
+        _loadedFiles.TryAdd($"{ds.Type}:{ds.Name}", 0);
+        var table = _database.Read(ds);
+        table = ApplyPostProcessing(table, ds);
+        if (!string.IsNullOrWhiteSpace(ds.CustomSql))
+        {
+            table = ApplyCustomSqlOnRaw(table, ds.CustomSql!, ds.Name);
+        }
+        _databaseCache[key] = table;
+        return table;
+    }
+
+    private static XLWorkbook Open(string path)
+    {
+        var bytes = File.ReadAllBytes(path);
+        return new XLWorkbook(new MemoryStream(bytes));
+    }
+
+    private static TableData ReadCore(string path, DataSourceDefinition ds)
+    {
+        using var wb = Open(path);
+        if (wb.Worksheets.Count == 0) throw new InvalidOperationException("工作簿没有工作表。");
+
+        var ws = string.IsNullOrWhiteSpace(ds.Sheet)
+            ? wb.Worksheets.First()
+            : wb.Worksheet(ds.Sheet);
+
+        var table = new TableData { Name = ds.Name };
+        IXLRange range;
+        if (!string.IsNullOrWhiteSpace(ds.Range))
+        {
+            range = ws.Range(ds.Range!);
+        }
+        else
+        {
+            var used = ws.RangeUsed();
+            if (used is null) throw new InvalidOperationException($"工作表「{ws.Name}」没有数据。");
+            range = used;
+        }
+
+        var firstRow = range.RangeAddress.FirstAddress.RowNumber;
+        var lastRow = range.RangeAddress.LastAddress.RowNumber;
+        var firstCol = range.RangeAddress.FirstAddress.ColumnNumber;
+        var lastCol = range.RangeAddress.LastAddress.ColumnNumber;
+        var headerRow = Math.Max(firstRow, ds.HeaderRow);
+        var headerCount = Math.Clamp(ds.HeaderRowCount, 1, 10);
+        var dataStart = Math.Max(headerRow + headerCount, ds.DataStartRow ?? 0);
+
+        if (dataStart > lastRow)
+            throw new InvalidOperationException($"表头行 {headerRow} 之后没有数据行。");
+
+        // ---- headers (supports multi-row headers, flattened) ----
+        var headers = new List<string>();
+        for (var col = firstCol; col <= lastCol; col++)
+        {
+            var parts = new List<string>();
+            for (var r = headerRow; r < headerRow + headerCount; r++)
+            {
+                var text = CellText(ws.Cell(r, col));
+                if (!string.IsNullOrWhiteSpace(text) && !parts.Contains(text)) parts.Add(text.Trim());
+            }
+            var name = string.Join("·", parts);
+            if (string.IsNullOrWhiteSpace(name)) name = $"列{col - firstCol + 1}";
+            headers.Add(name);
+        }
+        headers = MakeUnique(headers);
+
+        foreach (var h in headers) table.Columns.Add(new ColumnInfo { Name = h });
+
+        // ---- merged cells: fill top-left value across the merge ----
+        var mergedFills = new Dictionary<(int, int), object?>();
+        if (ds.ForwardFillMerged)
+        {
+            foreach (var merged in ws.MergedRanges)
+            {
+                var ma = merged.RangeAddress;
+                if (ma.FirstAddress.RowNumber > lastRow || ma.LastAddress.RowNumber < dataStart) continue;
+                if (ma.FirstAddress.ColumnNumber > lastCol || ma.LastAddress.ColumnNumber < firstCol) continue;
+                var value = CellValue(merged.FirstCell());
+                for (var r = Math.Max(ma.FirstAddress.RowNumber, dataStart); r <= Math.Min(ma.LastAddress.RowNumber, lastRow); r++)
+                    for (var c = Math.Max(ma.FirstAddress.ColumnNumber, firstCol); c <= Math.Min(ma.LastAddress.ColumnNumber, lastCol); c++)
+                        mergedFills[(r, c)] = value;
+            }
+            if (mergedFills.Count > 0) table.Warnings.Add("检测到合并单元格，已按左上角值向下填充。");
+        }
+
+        // ---- rows ----
+        var stoppedAtTotal = false;
+        for (var r = dataStart; r <= lastRow; r++)
+        {
+            if (ds.SkipHiddenRows && ws.Row(r).IsHidden) continue;
+            if (ds.SkipHiddenRows)
+            {
+                var hidden = true;
+                for (var c = firstCol; c <= lastCol; c++)
+                    if (!ws.Column(c).IsHidden) { hidden = false; break; }
+                if (hidden) continue;
+            }
+
+            var raw = new object?[headers.Count];
+            var isEmpty = true;
+            for (var c = firstCol; c <= lastCol; c++)
+            {
+                object? val = mergedFills.TryGetValue((r, c), out var fill) ? fill : CellValue(ws.Cell(r, c));
+                if (val is string s && string.IsNullOrWhiteSpace(s)) val = null;
+                raw[c - firstCol] = val;
+                if (val is not null) isEmpty = false;
+            }
+            if (isEmpty) continue;
+
+            if (ds.StopAtTotalRow && LooksLikeTotal(raw))
+            {
+                stoppedAtTotal = true;
+                break;
+            }
+            table.Rows.Add(raw);
+        }
+        if (stoppedAtTotal) table.Warnings.Add($"第 {dataStart} 行起的数据中检测到合计行，已在其之前停止读取。");
+
+        // ---- type inference ----
+        for (var i = 0; i < headers.Count; i++)
+        {
+            var overrideType = ds.TypeOverrides.TryGetValue(headers[i], out var t) ? t : null;
+            var inferred = overrideType ?? InferType(table.Rows.Select(x => x[i]).ToList());
+            table.Columns[i].Type = inferred;
+            if (inferred == "Number" || inferred == "Date")
+            {
+                foreach (var row in table.Rows)
+                    row[i] = Coerce(row[i], inferred);
+            }
+            else
+            {
+                foreach (var row in table.Rows)
+                    if (row[i] is not null) row[i] = Convert.ToString(row[i], CultureInfo.InvariantCulture);
+            }
+        }
+
+        if (table.Rows.Count == 0) table.Warnings.Add("数据集没有有效数据行。");
+        return table;
+    }
+
+    public PreviewInfo Preview(DataSourceDefinition ds, int limit = 30)
+    {
+        var table = Read(ds);
+        return new PreviewInfo
+        {
+            Columns = table.Columns,
+            Rows = table.Rows.Take(limit).Select(r => r.Select(ToJsonValue).ToArray()).ToList(),
+            TotalRows = table.Rows.Count,
+            Warnings = table.Warnings
+        };
+    }
+
+    public static object? ToJsonValue(object? v) => v switch
+    {
+        DateTime d => d.ToString("yyyy-MM-dd"),
+        double d => Math.Round(d, 6),
+        _ => v
+    };
+
+    private static string CellText(IXLCell cell)
+    {
+        try { return cell.GetFormattedString(); }
+        catch { return cell.Value.ToString(); }
+    }
+
+    private static object? CellValue(IXLCell cell)
+    {
+        try
+        {
+            if (cell.DataType == XLDataType.Blank) return null;
+            if (cell.DataType == XLDataType.DateTime) return cell.GetDateTime();
+            if (cell.DataType == XLDataType.Number) return cell.GetDouble();
+            if (cell.DataType == XLDataType.Boolean) return cell.GetBoolean();
+            return cell.GetFormattedString().Trim();
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static List<string> MakeUnique(List<string> names)
+    {
+        var seen = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        var result = new List<string>(names.Count);
+        foreach (var raw in names)
+        {
+            var name = raw;
+            if (seen.TryGetValue(name, out var n))
+            {
+                n++;
+                seen[name] = n;
+                name = $"{raw}_{n}";
+            }
+            else seen[name] = 1;
+            result.Add(name);
+        }
+        return result;
+    }
+
+    private static bool LooksLikeTotal(object?[] row)
+    {
+        foreach (var v in row.Take(4))
+        {
+            if (v is string s)
+            {
+                var t = s.Replace(" ", "");
+                if (t is "合计" or "总计" or "小计" || t.StartsWith("合计") || t.StartsWith("总计")) return true;
+            }
+        }
+        return false;
+    }
+
+    private static string InferType(List<object?> values)
+    {
+        var nonNull = values.Where(v => v is not null).ToList();
+        if (nonNull.Count == 0) return "Text";
+        if (nonNull.All(v => v is DateTime)) return "Date";
+        if (nonNull.All(v => v is bool)) return "Bool";
+        var numeric = nonNull.Count(v => v is double or int or long or decimal);
+        if (numeric >= nonNull.Count * 0.9 && numeric > 0) return "Number";
+        return "Text";
+    }
+
+    private static object? Coerce(object? value, string type)
+    {
+        if (value is null) return null;
+        if (type == "Number")
+        {
+            if (value is double d) return d;
+            if (value is DateTime) return null;
+            if (double.TryParse(Convert.ToString(value, CultureInfo.InvariantCulture)?.Replace(",", ""), NumberStyles.Any, CultureInfo.InvariantCulture, out var p)) return p;
+            return null;
+        }
+        if (type == "Date")
+        {
+            if (value is DateTime dt) return dt;
+            if (double.TryParse(Convert.ToString(value, CultureInfo.InvariantCulture), out var serial))
+                return DateTime.FromOADate(serial);
+            if (DateTime.TryParse(Convert.ToString(value, CultureInfo.InvariantCulture), out var parsed)) return parsed;
+            return null;
+        }
+        return value;
+    }
+
+    private static TableData ApplyPostProcessing(TableData table, DataSourceDefinition ds)
+    {
+        // 1) Column selection
+        if (ds.SelectedColumns != null && ds.SelectedColumns.Count > 0)
+        {
+            var selected = ds.SelectedColumns
+                .Where(s => !string.IsNullOrWhiteSpace(s))
+                .Select(s => s.Trim())
+                .ToList();
+            var keepIdx = new List<int>();
+            foreach (var name in selected)
+            {
+                var idx = table.Columns.FindIndex(c => string.Equals(c.Name, name, StringComparison.OrdinalIgnoreCase));
+                if (idx >= 0) keepIdx.Add(idx);
+                else table.Warnings.Add($"列选择中未找到列：{name}");
+            }
+            if (keepIdx.Count == 0)
+                throw new InvalidOperationException("所选列在数据源中均不存在。");
+            var newCols = keepIdx.Select(i => table.Columns[i]).ToList();
+            var newRows = table.Rows.Select(r =>
+            {
+                var nr = new object?[keepIdx.Count];
+                for (var k = 0; k < keepIdx.Count; k++) nr[k] = keepIdx[k] < r.Length ? r[keepIdx[k]] : null;
+                return nr;
+            }).ToList();
+            table = new TableData { Name = table.Name, Columns = newCols, Rows = newRows, Warnings = table.Warnings };
+        }
+
+        // 2) In-memory filters
+        if (ds.Filters != null && ds.Filters.Count > 0)
+        {
+            table.Rows = table.Rows.Where(row => RowMatchesFilters(table, row, ds.Filters)).ToList();
+        }
+
+        // 3) RowFilterSql via temp DuckDB
+        if (!string.IsNullOrWhiteSpace(ds.RowFilterSql))
+        {
+            table = ApplyRowFilterSql(table, ds.RowFilterSql!);
+        }
+
+        return table;
+    }
+
+    private static bool RowMatchesFilters(TableData table, object?[] row, List<FilterDefinition> filters)
+    {
+        foreach (var f in filters)
+        {
+            if (string.IsNullOrWhiteSpace(f.Field)) continue;
+            var idx = table.IndexOf(f.Field);
+            if (idx < 0) continue;
+            var val = idx < row.Length ? row[idx] : null;
+            var op = (f.Operator ?? "=").Trim().ToLowerInvariant();
+            var raw = (f.Value ?? "").Trim();
+            if (!MatchOne(val, table.Columns[idx].Type, op, raw)) return false;
+        }
+        return true;
+    }
+
+    private static bool MatchOne(object? val, string type, string op, string raw)
+    {
+        if (op == "isnull") return val is null;
+        if (op == "notnull") return val is not null;
+        var s = val?.ToString() ?? "";
+        if (op == "contains") return s.IndexOf(raw, StringComparison.OrdinalIgnoreCase) >= 0;
+        if (op == "notcontains") return s.IndexOf(raw, StringComparison.OrdinalIgnoreCase) < 0;
+        if (op == "startswith") return s.StartsWith(raw, StringComparison.OrdinalIgnoreCase);
+        if (op == "in")
+        {
+            var parts = raw.Split(new[] { ',', '，', ';' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            return parts.Any(p => string.Equals(s, p, StringComparison.OrdinalIgnoreCase) || (double.TryParse(p, out var pn) && val is double vn && Math.Abs(vn - pn) < 1e-9));
+        }
+        if (op == "notin")
+        {
+            var parts = raw.Split(new[] { ',', '，', ';' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            return !parts.Any(p => string.Equals(s, p, StringComparison.OrdinalIgnoreCase) || (double.TryParse(p, out var pn) && val is double vn && Math.Abs(vn - pn) < 1e-9));
+        }
+        // comparisons
+        if (type == "Number" && val is double vd && double.TryParse(raw, NumberStyles.Any, CultureInfo.InvariantCulture, out var nd))
+        {
+            return op switch
+            {
+                "=" => Math.Abs(vd - nd) < 1e-9,
+                "!=" => Math.Abs(vd - nd) >= 1e-9,
+                ">" => vd > nd,
+                ">=" => vd >= nd,
+                "<" => vd < nd,
+                "<=" => vd <= nd,
+                _ => false
+            };
+        }
+        // default string compare
+        var cmp = string.Compare(s, raw, StringComparison.OrdinalIgnoreCase);
+        return op switch
+        {
+            "=" => cmp == 0,
+            "!=" => cmp != 0,
+            ">" => cmp > 0,
+            ">=" => cmp >= 0,
+            "<" => cmp < 0,
+            "<=" => cmp <= 0,
+            _ => false
+        };
+    }
+
+    private static TableData ApplyRowFilterSql(TableData table, string sqlWhere)
+    {
+        try
+        {
+            using var db = new DuckDbSession();
+            db.EnsureTable("__src", table);
+            var (cols, rows) = db.Table($"SELECT * FROM \"__src\" WHERE {sqlWhere}");
+            var newCols = cols.Select(c => new ColumnInfo { Name = c.Name, Type = c.Type }).ToList();
+            var newRows = rows.ToList();
+            return DropInternalRow(new TableData { Name = table.Name, Columns = newCols, Rows = newRows, Warnings = table.Warnings });
+        }
+        catch (Exception ex)
+        {
+            throw new InvalidOperationException($"SQL筛选执行失败：{ex.Message}", ex);
+        }
+    }
+
+    private static TableData ApplyCustomSqlOnRaw(TableData raw, string customSql, string name)
+    {
+        try
+        {
+            var sql = SqlGuard.Validate(customSql, "数据源自定义SQL");
+            using var db = new DuckDbSession();
+            db.EnsureTable("__raw", raw);
+            var (cols, rows) = db.Table(sql);
+            var newCols = cols.Select(c => new ColumnInfo { Name = c.Name, Type = c.Type }).ToList();
+            return DropInternalRow(new TableData { Name = name, Columns = newCols, Rows = rows.ToList(), Warnings = raw.Warnings });
+        }
+        catch (Exception ex)
+        {
+            throw new InvalidOperationException($"自定义SQL执行失败：{ex.Message}", ex);
+        }
+    }
+
+    /// <summary>
+    /// <c>SELECT *</c> over the temporary DuckDB table also returns the internal
+    /// source-order column. Strip it so it never reaches previews, metrics, tables
+    /// or another <see cref="DuckDbSession.EnsureTable"/> call (which would add a
+    /// second column with the same name).
+    /// </summary>
+    private static TableData DropInternalRow(TableData table)
+    {
+        var keep = new List<int>();
+        for (var i = 0; i < table.Columns.Count; i++)
+        {
+            if (!string.Equals(table.Columns[i].Name, DuckDbSession.RowColumn, StringComparison.OrdinalIgnoreCase))
+                keep.Add(i);
+        }
+        if (keep.Count == table.Columns.Count) return table;
+
+        var columns = keep.Select(i => new ColumnInfo
+        {
+            Name = table.Columns[i].Name,
+            Type = table.Columns[i].Type,
+            Format = table.Columns[i].Format
+        }).ToList();
+        var rows = table.Rows.Select(row =>
+        {
+            var cells = new object?[keep.Count];
+            for (var k = 0; k < keep.Count; k++)
+                cells[k] = keep[k] < row.Length ? row[keep[k]] : null;
+            return cells;
+        }).ToList();
+        return new TableData { Name = table.Name, Columns = columns, Rows = rows, Warnings = table.Warnings };
+    }
+}

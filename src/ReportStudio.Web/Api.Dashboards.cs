@@ -27,6 +27,7 @@ public static class DashboardApi
     public static void MapDashboardApi(this WebApplication app)
     {
         var api = app.MapGroup("/api");
+        api.WithDefinitionConflicts();
 
         // ------------------------------------------------------------ CRUD
 
@@ -53,22 +54,16 @@ public static class DashboardApi
             return dashboard is null ? Results.NotFound(new { error = "看板不存在" }) : Results.Ok(dashboard);
         });
 
-        api.MapPost("/dashboards", async (DashboardDefinition input, ReportStore store) =>
+        api.MapPost("/dashboards", (DashboardDefinition input, ReportStore store) =>
         {
             var error = ValidateAndNormalize(input);
             if (error is not null) return Results.BadRequest(new { error });
 
-            input.UpdatedAt = DateTime.Now;
-            await store.MutateAsync(() =>
-            {
-                var index = store.Dashboards.FindIndex(d => string.Equals(d.Id, input.Id, StringComparison.OrdinalIgnoreCase));
-                if (index < 0) store.Dashboards.Add(input);
-                else store.Dashboards[index] = input;
-            });
+            store.Save(input);
             return Results.Ok(input);
         });
 
-        api.MapDelete("/dashboards/{id}", async (string id, ReportStore store, AppPaths paths) =>
+        api.MapDelete("/dashboards/{id}", (string id, ReportStore store, IBlobStore blobs) =>
         {
             var dashboard = Find(store, id);
             if (dashboard is null) return Results.NotFound();
@@ -81,8 +76,7 @@ public static class DashboardApi
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .ToList();
 
-            var count = 0;
-            await store.MutateAsync(() => count = store.Dashboards.RemoveAll(d => d.Id == id));
+            var count = store.DeleteDashboard(id) ? 1 : 0;
             if (count == 0) return Results.NotFound();
 
             // Delete images no longer referenced by any dashboard (best effort).
@@ -97,7 +91,7 @@ public static class DashboardApi
             foreach (var name in images.Where(n => !used.Contains(n)))
             {
                 if (!FileNamePattern.IsMatch(name) || name.Contains("..")) continue;
-                try { File.Delete(Path.Combine(paths.ImagesDir, name)); } catch { }
+                blobs.Delete(BlobArea.Image, name);
             }
 
             return Results.Ok(new { removed = count });
@@ -120,7 +114,7 @@ public static class DashboardApi
 
         // ------------------------------------------------------------ images
 
-        api.MapPost("/dashboard-images", async (HttpRequest request, AppPaths paths) =>
+        api.MapPost("/dashboard-images", async (HttpRequest request, IBlobStore blobs) =>
         {
             if (!request.HasFormContentType) return Results.BadRequest(new { error = "需要上传图片文件" });
             var form = await request.ReadFormAsync();
@@ -133,22 +127,22 @@ public static class DashboardApi
                 return Results.BadRequest(new { error = "支持 PNG / JPG / GIF / WEBP" });
 
             var name = $"{DateTime.Now:yyyyMMddHHmmss}_{Guid.NewGuid().ToString("N")[..6]}{ext}";
-            var dest = Path.Combine(paths.ImagesDir, name);
-            await using (var stream = File.Create(dest)) await file.CopyToAsync(stream);
-            if (!IsImage(dest))
+            using var buffer = new MemoryStream();
+            await file.CopyToAsync(buffer);
+            blobs.Write(BlobArea.Image, name, buffer.ToArray());
+            if (!IsImage(blobs.LocalPath(BlobArea.Image, name)))
             {
-                try { File.Delete(dest); } catch { }
+                blobs.Delete(BlobArea.Image, name);
                 return Results.BadRequest(new { error = "文件内容不是有效图片" });
             }
             return Results.Ok(new { name, url = "/api/images/" + name, size = file.Length });
         });
 
-        api.MapGet("/images/{name}", (string name, AppPaths paths) =>
+        api.MapGet("/images/{name}", (string name, IBlobStore blobs) =>
         {
             if (!FileNamePattern.IsMatch(name) || name.Contains("..")) return Results.NotFound();
-            var path = Path.Combine(paths.ImagesDir, name);
-            if (!File.Exists(path)) return Results.NotFound();
-            return Results.File(path, ContentType(name));
+            if (!blobs.Exists(BlobArea.Image, name)) return Results.NotFound();
+            return Results.File(blobs.OpenRead(BlobArea.Image, name), ContentType(name));
         });
 
         // ------------------------------------------------------------ export
@@ -186,7 +180,7 @@ public static class DashboardApi
                     data[canvas.Id] = evaluator.Evaluate(dashboard, canvas, db);
             }
 
-            var images = LoadImages(context.Paths, canvases);
+            var images = LoadImages(context.Blobs, canvases);
             var html = DashboardHtmlRenderer.Render(dashboard, canvases,
                 (canvas, card) => data.TryGetValue(canvas.Id, out var cards) && cards.TryGetValue(card.Id, out var cardData)
                     ? cardData
@@ -239,7 +233,7 @@ public static class DashboardApi
         return Results.Ok(new { canvasId = canvas.Id, cards, evaluatedAt = DateTime.Now });
     }
 
-    private static Dictionary<string, string> LoadImages(AppPaths paths, IEnumerable<DashboardCanvas> canvases)
+    private static Dictionary<string, string> LoadImages(IBlobStore blobs, IEnumerable<DashboardCanvas> canvases)
     {
         var images = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var name in canvases
@@ -250,11 +244,10 @@ public static class DashboardApi
                      .Distinct(StringComparer.OrdinalIgnoreCase))
         {
             if (!FileNamePattern.IsMatch(name) || name.Contains("..")) continue;
-            var path = Path.Combine(paths.ImagesDir, name);
-            if (!File.Exists(path)) continue;
+            if (!blobs.Exists(BlobArea.Image, name)) continue;
             try
             {
-                images[name] = $"data:{ContentType(name)};base64,{Convert.ToBase64String(File.ReadAllBytes(path))}";
+                images[name] = $"data:{ContentType(name)};base64,{Convert.ToBase64String(blobs.ReadAll(BlobArea.Image, name))}";
             }
             catch
             {
@@ -315,7 +308,7 @@ public static class DashboardApi
         var cardIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var canvas in dashboard.Canvases)
         {
-            if (!IdPattern.IsMatch(canvas.Id ?? "") || !canvasIds.Add(canvas.Id))
+            if (!IdPattern.IsMatch(canvas.Id ?? "") || !canvasIds.Add(canvas.Id!))
                 canvas.Id = UniqueId("canvas", canvasIds);
             canvas.Name = string.IsNullOrWhiteSpace(canvas.Name) ? "未命名画布" : canvas.Name.Trim();
             canvas.Description = string.IsNullOrWhiteSpace(canvas.Description) ? null : canvas.Description.Trim();
@@ -323,7 +316,7 @@ public static class DashboardApi
 
             foreach (var card in canvas.Cards)
             {
-                if (!IdPattern.IsMatch(card.Id ?? "") || !cardIds.Add(card.Id))
+                if (!IdPattern.IsMatch(card.Id ?? "") || !cardIds.Add(card.Id!))
                     card.Id = UniqueId("card", cardIds);
 
                 card.Type = CardTypes.Contains((card.Type ?? "").ToLowerInvariant())

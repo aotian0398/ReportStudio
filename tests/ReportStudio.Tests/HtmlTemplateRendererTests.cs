@@ -11,7 +11,7 @@ public class HtmlTemplateRendererTests
 {
     private static (HtmlTemplateRenderer Renderer, Func<string, MetricDefinition?> Metric, Func<string, TableDefinition?> Table) Create(TestEnv env)
     {
-        var xlsx = new XlsxService(env.Paths);
+        var xlsx = new XlsxService(env.Files);
         var renderer = new HtmlTemplateRenderer(new MetricEngine(env.Store, xlsx), new TableEngine(env.Store, xlsx));
         return (renderer,
             id => env.Store.Metrics.FirstOrDefault(m => string.Equals(m.Id, id, StringComparison.OrdinalIgnoreCase)),

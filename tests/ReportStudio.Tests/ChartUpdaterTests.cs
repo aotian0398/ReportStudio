@@ -63,7 +63,7 @@ public class ChartUpdaterTests
             main.Document.Save();
         }
 
-        var engine = new MetricEngine(env.Store, new XlsxService(env.Paths));
+        var engine = new MetricEngine(env.Store, new XlsxService(env.Files));
         var warnings = new List<string>();
         using (var document = WordprocessingDocument.Open(path, true))
         using (var db = new DuckDbSession())

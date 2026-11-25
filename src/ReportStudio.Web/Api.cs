@@ -61,6 +61,7 @@ public static class ApiEndpoints
     public static void MapReportApi(this WebApplication app)
     {
         var api = app.MapGroup("/api");
+        api.WithDefinitionConflicts();
 
         api.MapGet("/state", (TenantContext context, FileLinkService links, IConfiguration config) =>
         {
@@ -98,7 +99,7 @@ public static class ApiEndpoints
 
         api.MapGet("/datasources", (ReportStore store) => Results.Ok(store.DataSources));
 
-        api.MapPost("/datasources", async (DataSourceDefinition input, ReportStore store, AppPaths paths) =>
+        api.MapPost("/datasources", (DataSourceDefinition input, ReportStore store, AppPaths paths) =>
         {
             input.Type = NormalizeSourceType(input.Type);
             input.ConnectionString = string.IsNullOrWhiteSpace(input.ConnectionString) ? null : input.ConnectionString.Trim();
@@ -121,58 +122,18 @@ public static class ApiEndpoints
                 catch (Exception ex) { return Results.BadRequest(new { error = ex.Message }); }
             }
             else input.CustomSql = null;
-            input.UpdatedAt = DateTime.Now;
-            await store.MutateAsync(() =>
-            {
-                var existing = store.DataSources.FirstOrDefault(d => d.Id == input.Id);
-                if (existing is null) store.DataSources.Add(input);
-                else
-                {
-                    existing.Name = input.Name;
-                    existing.Project = input.Project;
-                    existing.Type = input.Type;
-                    existing.FilePath = input.FilePath;
-                    existing.ExtraFiles = input.ExtraFiles;
-                    existing.SourceFileNameColumn = input.SourceFileNameColumn;
-                    existing.ConnectionString = input.ConnectionString;
-                    existing.Table = input.Table;
-                    existing.DbSql = input.DbSql;
-                    existing.MaxRows = input.MaxRows;
-                    existing.Sheet = input.Sheet;
-                    existing.HeaderRow = input.HeaderRow;
-                    existing.HeaderRowCount = input.HeaderRowCount;
-                    existing.Range = input.Range;
-                    existing.DataStartRow = input.DataStartRow;
-                    existing.ForwardFillMerged = input.ForwardFillMerged;
-                    existing.SkipHiddenRows = input.SkipHiddenRows;
-                    existing.StopAtTotalRow = input.StopAtTotalRow;
-                    existing.TypeOverrides = input.TypeOverrides;
-                    existing.Description = input.Description;
-                    existing.SelectedColumns = input.SelectedColumns ?? new List<string>();
-                    existing.Filters = input.Filters ?? new List<FilterDefinition>();
-                    existing.RowFilterSql = string.IsNullOrWhiteSpace(input.RowFilterSql) ? null : input.RowFilterSql.Trim();
-                    existing.CustomSql = string.IsNullOrWhiteSpace(input.CustomSql) ? null : input.CustomSql.Trim();
-                    existing.UpdatedAt = input.UpdatedAt;
-                }
-            });
+            store.Save(input);
             return Results.Ok(input);
         });
 
-        api.MapDelete("/datasources/{id}", async (string id, ReportStore store) =>
-        {
-            var count = 0;
-            await store.MutateAsync(() =>
-            {
-                count = store.DataSources.RemoveAll(d => d.Id == id);
-            });
-            return count == 0 ? Results.NotFound() : Results.Ok(new { removed = count });
-        });
+        api.MapDelete("/datasources/{id}", (string id, ReportStore store) =>
+            store.DeleteDataSource(id) ? Results.Ok(new { removed = 1 }) : Results.NotFound());
 
-        api.MapPost("/datasources/inspect", (InspectRequest request, AppPaths paths, XlsxService xlsx) =>
+        api.MapPost("/datasources/inspect", (InspectRequest request, IDataFileStore files, XlsxService xlsx) =>
         {
-            var path = paths.Resolve(request.FilePath);
-            if (!File.Exists(path)) return Results.BadRequest(new { error = $"文件不存在：{request.FilePath}" });
-            try { return Results.Ok(xlsx.Inspect(path)); }
+            if (!files.Exists(request.FilePath))
+                return Results.BadRequest(new { error = $"文件不存在：{request.FilePath}" });
+            try { return Results.Ok(xlsx.Inspect(request.FilePath)); }
             catch (Exception ex) { return Results.BadRequest(new { error = ex.Message }); }
         });
 
@@ -210,7 +171,7 @@ public static class ApiEndpoints
             catch (Exception ex) { return Results.BadRequest(new { error = ex.Message }); }
         });
 
-        api.MapPost("/uploads", async (HttpRequest request, AppPaths paths) =>
+        api.MapPost("/uploads", async (HttpRequest request, AppPaths paths, IBlobStore blobs) =>
         {
             if (!request.HasFormContentType) return Results.BadRequest(new { error = "需要上传文件" });
             var form = await request.ReadFormAsync();
@@ -224,7 +185,7 @@ public static class ApiEndpoints
 
             var safe = SafeFileName(Path.GetFileNameWithoutExtension(file.FileName));
             var name = $"{DateTime.Now:yyyyMMddHHmmss}_{safe}{ext}";
-            var dest = Path.Combine(paths.UploadsDir, name);
+            var dest = blobs.LocalPath(BlobArea.Upload, name);
             await using (var stream = File.Create(dest)) await file.CopyToAsync(stream);
             if (isExcel && !IsZipPackage(dest))
             {
@@ -274,7 +235,7 @@ public static class ApiEndpoints
             return Results.Ok(new { items, evaluatedAt = DateTime.Now });
         });
 
-        api.MapPost("/metrics", async (MetricDefinition input, ReportStore store) =>
+        api.MapPost("/metrics", (MetricDefinition input, ReportStore store) =>
         {
             if (!IdPattern.IsMatch(input.Id ?? ""))
                 return Results.BadRequest(new { error = "度量值 ID 只能包含字母、数字、下划线和短横线" });
@@ -306,23 +267,13 @@ public static class ApiEndpoints
                     return Results.BadRequest(new { error = "请选择聚合方式" });
             }
 
-            input.UpdatedAt = DateTime.Now;
             input.Project = ProjectDefaults.Normalize(input.Project);
-            await store.MutateAsync(() =>
-            {
-                var index = store.Metrics.FindIndex(m => m.Id == input.Id);
-                if (index < 0) store.Metrics.Add(input);
-                else store.Metrics[index] = input;
-            });
+            store.Save(input);
             return Results.Ok(input);
         });
 
-        api.MapDelete("/metrics/{id}", async (string id, ReportStore store) =>
-        {
-            var count = 0;
-            await store.MutateAsync(() => count = store.Metrics.RemoveAll(m => m.Id == id));
-            return count == 0 ? Results.NotFound() : Results.Ok(new { removed = count });
-        });
+        api.MapDelete("/metrics/{id}", (string id, ReportStore store) =>
+            store.DeleteMetric(id) ? Results.Ok(new { removed = 1 }) : Results.NotFound());
 
         api.MapPost("/metrics/test", (MetricTestRequest request, ReportStore store, MetricEngine engine) =>
         {
@@ -342,7 +293,7 @@ public static class ApiEndpoints
 
         api.MapGet("/tables", (ReportStore store) => Results.Ok(store.Tables));
 
-        api.MapPost("/tables", async (TableDefinition input, ReportStore store) =>
+        api.MapPost("/tables", (TableDefinition input, ReportStore store) =>
         {
             var error = ValidateTable(input, store);
             if (error is not null) return Results.BadRequest(new { error });
@@ -383,21 +334,12 @@ public static class ApiEndpoints
             }
             input.UpdatedAt = DateTime.Now;
 
-            await store.MutateAsync(() =>
-            {
-                var index = store.Tables.FindIndex(t => t.Id == input.Id);
-                if (index < 0) store.Tables.Add(input);
-                else store.Tables[index] = input;
-            });
+            store.Save(input);
             return Results.Ok(input);
         });
 
-        api.MapDelete("/tables/{id}", async (string id, ReportStore store) =>
-        {
-            var count = 0;
-            await store.MutateAsync(() => count = store.Tables.RemoveAll(t => t.Id == id));
-            return count == 0 ? Results.NotFound() : Results.Ok(new { removed = count });
-        });
+        api.MapDelete("/tables/{id}", (string id, ReportStore store) =>
+            store.DeleteTable(id) ? Results.Ok(new { removed = 1 }) : Results.NotFound());
 
         api.MapPost("/tables/test", (TableTestRequest request, TableEngine engine) =>
         {
@@ -426,7 +368,7 @@ public static class ApiEndpoints
 
         api.MapGet("/templates", (ReportStore store) => Results.Ok(store.Templates));
 
-        api.MapPost("/templates/upload", async (HttpRequest request, ReportStore store, AppPaths paths) =>
+        api.MapPost("/templates/upload", async (HttpRequest request, ReportStore store, IBlobStore blobs) =>
         {
             if (!request.HasFormContentType) return Results.BadRequest(new { error = "需要上传文件" });
             var form = await request.ReadFormAsync();
@@ -439,7 +381,7 @@ public static class ApiEndpoints
             var id = "tpl_" + Guid.NewGuid().ToString("N")[..8];
             var saveExt = ext == ".htm" ? ".html" : ext;
             var fileName = id + saveExt;
-            var dest = Path.Combine(paths.TemplatesDir, fileName);
+            var dest = blobs.LocalPath(BlobArea.Template, fileName);
             await using (var stream = File.Create(dest)) await file.CopyToAsync(stream);
             if (saveExt is ".docx" or ".pptx")
             {
@@ -465,49 +407,47 @@ public static class ApiEndpoints
                 Type = templateType,
                 Description = "上传模板"
             };
-            await store.MutateAsync(() => store.Templates.Add(template));
+            store.Save(template);
             return Results.Ok(template);
         });
 
-        api.MapPost("/templates/{id}", async (string id, TemplateUpdateRequest input, ReportStore store) =>
+        api.MapPost("/templates/{id}", (string id, TemplateUpdateRequest input, ReportStore store) =>
         {
             var template = store.Templates.FirstOrDefault(t => t.Id == id);
             if (template is null) return Results.NotFound(new { error = "模板不存在" });
             if (input.Name is not null && string.IsNullOrWhiteSpace(input.Name))
                 return Results.BadRequest(new { error = "请填写模板名称" });
 
-            await store.MutateAsync(() =>
-            {
-                if (input.Name is not null) template.Name = SafeFileName(input.Name.Trim());
-                if (input.Project is not null) template.Project = ProjectDefaults.Normalize(input.Project);
-            });
+            if (input.Name is not null) template.Name = SafeFileName(input.Name.Trim());
+            if (input.Project is not null) template.Project = ProjectDefaults.Normalize(input.Project);
+            store.Save(template);
             return Results.Ok(template);
         });
 
-        api.MapDelete("/templates/{id}", async (string id, ReportStore store, AppPaths paths) =>
+        api.MapDelete("/templates/{id}", (string id, ReportStore store, IBlobStore blobs) =>
         {
             var template = store.Templates.FirstOrDefault(t => t.Id == id);
             if (template is null) return Results.NotFound();
-            await store.MutateAsync(() => store.Templates.Remove(template));
-            try { File.Delete(paths.TemplatePath(template)); } catch { }
+            store.DeleteTemplate(template.Id);
+            blobs.Delete(BlobArea.Template, template.FileName);
             return Results.Ok(new { removed = 1 });
         });
 
-        api.MapPost("/templates/{id}/scan", (string id, ReportStore store, AppPaths paths, TemplateScanner scanner) =>
+        api.MapPost("/templates/{id}/scan", (string id, ReportStore store, IBlobStore blobs, TemplateScanner scanner) =>
         {
             var template = store.Templates.FirstOrDefault(t => t.Id == id);
             if (template is null) return Results.NotFound(new { error = "模板不存在" });
             var ext = Path.GetExtension(template.FileName).ToLowerInvariant();
             if (ext == ".docx")
             {
-                try { return Results.Ok(scanner.Scan(paths.TemplatePath(template))); }
+                try { return Results.Ok(scanner.Scan(blobs.LocalPath(BlobArea.Template, template.FileName))); }
                 catch (Exception ex) { return Results.BadRequest(new { error = $"模板解析失败：{ex.Message}" }); }
             }
             if (ext == ".html" || ext == ".htm")
             {
                 try
                 {
-                    var text = File.ReadAllText(paths.TemplatePath(template));
+                    var text = File.ReadAllText(blobs.LocalPath(BlobArea.Template, template.FileName));
                     var matches = Regex.Matches(text, @"\{\{([^}]+)\}\}");
                     var tags = new List<string>();
                     foreach (Match m in matches)
@@ -521,7 +461,7 @@ public static class ApiEndpoints
                 try
                 {
                     var tags = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                    using (var doc = PresentationDocument.Open(paths.TemplatePath(template), false))
+                    using (var doc = PresentationDocument.Open(blobs.LocalPath(BlobArea.Template, template.FileName), false))
                     {
                         if (doc.PresentationPart?.SlideParts != null)
                         {
@@ -543,12 +483,11 @@ public static class ApiEndpoints
             return Results.BadRequest(new { error = "不支持扫描该模板类型" });
         });
 
-        api.MapGet("/templates/{id}/download", (string id, ReportStore store, AppPaths paths) =>
+        api.MapGet("/templates/{id}/download", (string id, ReportStore store, IBlobStore blobs) =>
         {
             var template = store.Templates.FirstOrDefault(t => t.Id == id);
             if (template is null) return Results.NotFound();
-            var path = paths.TemplatePath(template);
-            if (!File.Exists(path)) return Results.NotFound();
+            if (!blobs.Exists(BlobArea.Template, template.FileName)) return Results.NotFound();
             var ext = Path.GetExtension(template.FileName).ToLowerInvariant();
             var (contentType, dlExt) = ext switch
             {
@@ -556,7 +495,7 @@ public static class ApiEndpoints
                 ".html" => ("text/html; charset=utf-8", ".html"),
                 _ => ("application/vnd.openxmlformats-officedocument.wordprocessingml.document", ".docx")
             };
-            return Results.File(path, contentType, template.Name + dlExt);
+            return Results.File(blobs.OpenRead(BlobArea.Template, template.FileName), contentType, template.Name + dlExt);
         });
 
         // ------------------------------------------------------------ reports

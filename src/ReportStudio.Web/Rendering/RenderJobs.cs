@@ -1,64 +1,110 @@
 using System.Text;
-using System.Threading.Channels;
 using ReportStudio.Data;
 using ReportStudio.Docx;
 using ReportStudio.Metrics;
 using ReportStudio.Models;
 using ReportStudio.Rendering;
+using ReportStudio.Storage;
+using ReportStudio.Storage.Persistence;
+using ReportStudio.Storage.Persistence.Postgres;
 using ReportStudio.Tenancy;
 
 namespace ReportStudio;
 
-public sealed class RenderQueue
-{
-    private readonly Channel<(string TenantId, string JobId)> _channel =
-        Channel.CreateUnbounded<(string, string)>(new UnboundedChannelOptions { SingleReader = false });
-
-    public void Enqueue(string tenantId, string jobId) => _channel.Writer.TryWrite((tenantId, jobId));
-
-    public IAsyncEnumerable<(string TenantId, string JobId)> ReadAll(CancellationToken ct) =>
-        _channel.Reader.ReadAllAsync(ct);
-}
-
-/// <summary>Runs queued render jobs. Several workers can share the queue; PDF conversion stays serialized.</summary>
+/// <summary>
+/// Runs queued render jobs. The queue decides which job this worker gets: the in-process
+/// channel for a single instance, <c>FOR UPDATE SKIP LOCKED</c> claiming across instances
+/// when PostgreSQL is the backend. PDF conversion stays serialized per process.
+/// </summary>
 public sealed class RenderWorker : BackgroundService
 {
-    private readonly RenderQueue _queue;
+    private readonly IJobQueue _queue;
     private readonly IServiceScopeFactory _scopes;
     private readonly TenantRegistry _registry;
     private readonly ILogger<RenderWorker> _logger;
+    private readonly TimeSpan _renderGrace;
+    private readonly CancellationTokenSource _renderCts = new();
 
-    public RenderWorker(RenderQueue queue, IServiceScopeFactory scopes, TenantRegistry registry, ILogger<RenderWorker> logger)
+    public RenderWorker(IJobQueue queue, IServiceScopeFactory scopes, TenantRegistry registry,
+        IConfiguration config, ILogger<RenderWorker> logger)
     {
         _queue = queue;
         _scopes = scopes;
         _registry = registry;
         _logger = logger;
+        _renderGrace = TimeSpan.FromSeconds(Math.Clamp(config.GetValue("Shutdown:JobGraceSeconds", 25), 0, 600));
     }
+
+    /// <summary>Identifies this process in logs and /api/health.</summary>
+    public string WorkerId => _queue is PostgresJobQueue postgres
+        ? postgres.WorkerId
+        : $"{Environment.MachineName}/{Environment.ProcessId}";
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        await foreach (var (tenantId, jobId) in _queue.ReadAll(stoppingToken))
+        // On shutdown nobody claims new work; an in-flight render gets a grace period to finish
+        // (cancelling it half way would leave a partial report and a stuck snapshot).
+        using var shutdown = stoppingToken.Register(() =>
+        {
+            if (_renderGrace > TimeSpan.Zero)
+                _renderCts.CancelAfter(_renderGrace);
+            else
+                _renderCts.Cancel();
+        });
+
+        // A previous process may have died mid-render; put those jobs back in the queue.
+        if (_queue is PostgresJobQueue postgres)
         {
             try
             {
-                var tenant = _registry.Find(tenantId);
+                var recovered = postgres.RecoverStale(TimeSpan.FromMinutes(30));
+                if (recovered > 0)
+                    _logger.LogWarning("Re-queued {Count} render jobs left running by a previous process", recovered);
+                _logger.LogInformation("Render worker {WorkerId} is claiming jobs from the shared queue", postgres.WorkerId);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Recovering stale render jobs failed");
+            }
+        }
+
+        while (!stoppingToken.IsCancellationRequested)
+        {
+            QueuedJob? claim;
+            try
+            {
+                claim = await _queue.DequeueAsync(stoppingToken);
+            }
+            catch (OperationCanceledException)
+            {
+                break;
+            }
+
+            if (claim is not { } job)
+            {
+                await Task.Delay(TimeSpan.FromSeconds(1), stoppingToken);
+                continue;
+            }
+
+            try
+            {
+                var tenant = _registry.Find(job.TenantId);
                 if (tenant is null || tenant.Disabled)
                 {
-                    _logger.LogWarning("Skipping job {JobId}: tenant {TenantId} is unavailable", jobId, tenantId);
+                    _logger.LogWarning("Skipping job {JobId}: tenant {TenantId} is unavailable", job.JobId, job.TenantId);
                     continue;
                 }
 
                 using var scope = _scopes.CreateScope();
                 scope.ServiceProvider.GetRequiredService<TenantContext>().Bind(tenant);
-                using var logScope = _logger.BeginScope(new { TenantId = tenant.Id, JobId = jobId });
+                using var _ = _logger.BeginScope(new { TenantId = tenant.Id, JobId = job.JobId });
 
                 var runner = scope.ServiceProvider.GetRequiredService<ReportRunner>();
-                await runner.RunAsync(jobId, stoppingToken);
+                await runner.RunAsync(job.JobId, _renderCts.Token);
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "Job {JobId} for tenant {TenantId} failed outside the renderer", jobId, tenantId);
+                _logger.LogError(ex, "Job {JobId} for tenant {TenantId} failed outside the renderer", job.JobId, job.TenantId);
             }
         }
     }
@@ -77,12 +123,13 @@ public sealed class ReportRunner
     private readonly PptxRenderer _pptx;
     private readonly MetricEngine _metrics;
     private readonly XlsxService _xlsx;
+    private readonly IBlobStore _blobs;
     private readonly IConfiguration _config;
     private readonly ILogger<ReportRunner> _logger;
 
     public ReportRunner(TenantContext context, DocxRenderer docx, PdfService pdf,
         HtmlTemplateRenderer html, PptxRenderer pptx, MetricEngine metrics, XlsxService xlsx,
-        IConfiguration config, ILogger<ReportRunner> logger)
+        IBlobStore blobs, IConfiguration config, ILogger<ReportRunner> logger)
     {
         _context = context;
         _docx = docx;
@@ -91,6 +138,7 @@ public sealed class ReportRunner
         _pptx = pptx;
         _metrics = metrics;
         _xlsx = xlsx;
+        _blobs = blobs;
         _config = config;
         _logger = logger;
     }
@@ -98,7 +146,6 @@ public sealed class ReportRunner
     public async Task RunAsync(string jobId, CancellationToken ct)
     {
         var jobs = _context.Jobs;
-        var paths = _context.Paths;
         var job = jobs.Get(jobId);
         if (job is null) return;
 
@@ -115,7 +162,7 @@ public sealed class ReportRunner
             var baseName = ApiEndpoints.SafeFileName(string.IsNullOrWhiteSpace(job.FileName) ? template.Name : job.FileName);
             var stamp = DateTime.Now.ToString("yyyyMMdd_HHmmss");
             var suffix = job.Id.Length >= 6 ? job.Id[^6..] : job.Id;
-            var templatePath = paths.TemplatePath(template);
+            var templatePath = _blobs.LocalPath(BlobArea.Template, template.FileName);
 
             var period = ResolvePeriod(job);
             var (previous, lastYear) = ResolveComparisons(job, period, warnings);
@@ -132,14 +179,14 @@ public sealed class ReportRunner
             {
                 var html = _html.RenderFile(templatePath, FindMetric, FindTable, job.Params, warnings, trace);
                 htmlName = $"{baseName}_{stamp}_{suffix}.html";
-                await File.WriteAllTextAsync(Path.Combine(paths.ReportsDir, htmlName), html, Encoding.UTF8, ct);
+                WriteText(htmlName, html);
             }
             else if (templateType == "pptx")
             {
                 if (job.Formats.Contains("pptx", StringComparer.OrdinalIgnoreCase))
                 {
                     pptxName = $"{baseName}_{stamp}_{suffix}.pptx";
-                    _pptx.Render(templatePath, Path.Combine(paths.ReportsDir, pptxName),
+                    _pptx.Render(templatePath, _blobs.LocalPath(BlobArea.Report, pptxName),
                         FindMetric, FindTable, job.Params, warnings, trace);
                 }
                 else
@@ -155,7 +202,7 @@ public sealed class ReportRunner
                 {
                     docxBytes = _docx.Render(templatePath, job.Params, warnings, trace, snapshots);
                     docxName = $"{baseName}_{stamp}_{suffix}.docx";
-                    await File.WriteAllBytesAsync(Path.Combine(paths.ReportsDir, docxName), docxBytes, ct);
+                    _blobs.Write(BlobArea.Report, docxName, docxBytes);
                 }
 
                 if (job.Formats.Contains("pdf", StringComparer.OrdinalIgnoreCase))
@@ -166,18 +213,18 @@ public sealed class ReportRunner
                             : "服务器没有可用的 PDF 转换器：请安装 LibreOffice（soffice）或配置 Pdf:LibreOfficePath；也可改为只生成 DOCX。");
 
                     docxBytes ??= _docx.Render(templatePath, job.Params, warnings, trace, snapshots);
-                    var temp = Path.Combine(paths.TempDir, $"job_{job.Id}.docx");
-                    await File.WriteAllBytesAsync(temp, docxBytes, ct);
+                    var tempName = $"job_{job.Id}.docx";
+                    _blobs.Write(BlobArea.Temp, tempName, docxBytes);
                     try
                     {
-                        var pdfBytes = _pdf.ToPdf(temp, out var error);
+                        var pdfBytes = _pdf.ToPdf(_blobs.LocalPath(BlobArea.Temp, tempName), out var error);
                         if (pdfBytes.Length == 0) throw new InvalidOperationException(error ?? "PDF 转换失败。");
                         pdfName = Path.ChangeExtension(docxName ?? $"{baseName}_{stamp}_{suffix}.docx", ".pdf");
-                        await File.WriteAllBytesAsync(Path.Combine(paths.ReportsDir, pdfName), pdfBytes, ct);
+                        _blobs.Write(BlobArea.Report, pdfName, pdfBytes);
                     }
                     finally
                     {
-                        try { File.Delete(temp); } catch { /* best effort */ }
+                        _blobs.Delete(BlobArea.Temp, tempName);
                     }
                 }
 
@@ -185,14 +232,14 @@ public sealed class ReportRunner
                 {
                     htmlName = $"{baseName}_{stamp}_{suffix}.html";
                     var summary = HtmlTemplateRenderer.BuildSummary(template.Name, job.Params, warnings);
-                    await File.WriteAllTextAsync(Path.Combine(paths.ReportsDir, htmlName), summary, Encoding.UTF8, ct);
+                    WriteText(htmlName, summary);
                 }
             }
 
             var snapshot = SaveSnapshot(job, template, period, trace, warnings);
 
             var duration = (long)(DateTime.Now - started).TotalMilliseconds;
-            var size = docxBytes?.Length ?? ReadSize(paths.ReportsDir, pptxName) ?? ReadSize(paths.ReportsDir, htmlName) ?? 0;
+            var size = docxBytes?.Length ?? ReportSize(pptxName) ?? ReportSize(htmlName) ?? 0;
 
             jobs.Update(jobId, j =>
             {
@@ -313,10 +360,12 @@ public sealed class ReportRunner
     private TableDefinition? FindTable(string id) =>
         _context.Store.Tables.FirstOrDefault(t => string.Equals(t.Id, id, StringComparison.OrdinalIgnoreCase));
 
-    private static long? ReadSize(string directory, string? fileName)
+    private void WriteText(string? name, string text)
     {
-        if (string.IsNullOrWhiteSpace(fileName)) return null;
-        var file = Path.Combine(directory, fileName);
-        return File.Exists(file) ? new FileInfo(file).Length : null;
+        if (string.IsNullOrWhiteSpace(name)) return;
+        _blobs.WriteText(BlobArea.Report, name, text);
     }
+
+    private long? ReportSize(string? name) =>
+        string.IsNullOrWhiteSpace(name) ? null : _blobs.Size(BlobArea.Report, name);
 }

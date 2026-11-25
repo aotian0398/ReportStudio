@@ -1,8 +1,5 @@
-using System.IO.Compression;
-using System.Text;
-using System.Text.Json;
 using ReportStudio.Models;
-using ReportStudio.Storage;
+using ReportStudio.Storage.Persistence;
 
 namespace ReportStudio.Tenancy;
 
@@ -55,198 +52,35 @@ public sealed class SnapshotIndexEntry
     public string? JobId { get; set; }
 }
 
-/// <summary>Per-tenant snapshot history: gzip JSON files plus a small index for period lookups.</summary>
+/// <summary>
+/// A tenant's snapshot history. Persistence goes through <see cref="ISnapshotRepository"/>
+/// (gzip files + <c>index.json</c> by default, PostgreSQL rows when
+/// <c>Storage:Provider=postgres</c>); period matching still runs in memory over the index.
+/// </summary>
 public sealed class SnapshotStore
 {
-    private readonly object _gate = new();
-    private readonly string _root;
-    private readonly string _indexPath;
-    private List<SnapshotIndexEntry> _index = new();
+    private readonly ISnapshotRepository _repository;
 
-    public SnapshotStore(string dataDir)
+    /// <summary>File-backed history under <paramref name="dataDir"/> (default backend).</summary>
+    public SnapshotStore(string dataDir) : this(new JsonSnapshotRepository(dataDir))
     {
-        _root = Path.Combine(dataDir, "snapshots");
-        _indexPath = Path.Combine(_root, "index.json");
-        Directory.CreateDirectory(_root);
-        _index = Json.Read<List<SnapshotIndexEntry>>(_indexPath) ?? new List<SnapshotIndexEntry>();
     }
 
-    public IReadOnlyList<SnapshotIndexEntry> List(string? templateId = null)
-    {
-        lock (_gate)
-        {
-            return _index
-                .Where(e => templateId is null || string.Equals(e.TemplateId, templateId, StringComparison.OrdinalIgnoreCase))
-                .OrderByDescending(e => e.CreatedAt)
-                .ToList();
-        }
-    }
+    public SnapshotStore(ISnapshotRepository repository) => _repository = repository;
 
-    public ReportSnapshot? Get(string id)
-    {
-        SnapshotIndexEntry? entry;
-        lock (_gate)
-            entry = _index.FirstOrDefault(e => string.Equals(e.Id, id, StringComparison.OrdinalIgnoreCase));
-        if (entry is null) return null;
+    public IReadOnlyList<SnapshotIndexEntry> List(string? templateId = null) => _repository.List(templateId);
 
-        var path = PathFor(entry);
-        if (!File.Exists(path)) return null;
-
-        using var file = File.OpenRead(path);
-        using var gzip = new GZipStream(file, CompressionMode.Decompress);
-        using var reader = new StreamReader(gzip, Encoding.UTF8);
-        var snapshot = JsonSerializer.Deserialize<ReportSnapshot>(reader.ReadToEnd(), Json.Options);
-        if (snapshot is null) return null;
-        Normalize(snapshot);
-        return snapshot;
-    }
+    public ReportSnapshot? Get(string id) => _repository.Get(id);
 
     public ReportSnapshot Save(ReportSnapshot snapshot)
     {
-        if (string.IsNullOrWhiteSpace(snapshot.Id))
-            snapshot.Id = $"snap_{DateTime.Now:yyyyMMdd_HHmmss}_{Guid.NewGuid().ToString("N")[..6]}";
-        if (snapshot.CreatedAt == default) snapshot.CreatedAt = DateTime.Now;
-        snapshot.Period.Normalize();
-
-        var directory = Path.Combine(_root, SafeFolder(snapshot.TemplateId));
-        Directory.CreateDirectory(directory);
-        var path = Path.Combine(directory, snapshot.Id + ".json.gz");
-        var temp = path + ".tmp";
-
-        var json = JsonSerializer.Serialize(snapshot, Json.Options);
-        using (var file = File.Create(temp))
-        using (var gzip = new GZipStream(file, CompressionLevel.Optimal))
-        using (var writer = new StreamWriter(gzip, new UTF8Encoding(false)))
-        {
-            writer.Write(json);
-        }
-        File.Move(temp, path, true);
-
-        lock (_gate)
-        {
-            _index.RemoveAll(e => string.Equals(e.Id, snapshot.Id, StringComparison.OrdinalIgnoreCase));
-            _index.Add(new SnapshotIndexEntry
-            {
-                Id = snapshot.Id,
-                TemplateId = snapshot.TemplateId,
-                TemplateName = snapshot.TemplateName,
-                PeriodKey = snapshot.Period.Key,
-                PeriodStart = snapshot.Period.Start,
-                PeriodEnd = snapshot.Period.End,
-                Granularity = snapshot.Period.Granularity,
-                CreatedAt = snapshot.CreatedAt,
-                JobId = snapshot.JobId
-            });
-            SaveIndexLocked();
-        }
+        SnapshotNormalizer.Prepare(snapshot);
+        _repository.Save(snapshot);
         return snapshot;
     }
 
     /// <summary>Drops snapshots beyond the per-template limit or outside the retention window.</summary>
-    public int Trim(int keepPerTemplate, int keepMonths)
-    {
-        var removed = 0;
-        lock (_gate)
-        {
-            var cutoff = DateTime.Now.AddMonths(-Math.Max(keepMonths, 1));
-            var keep = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-            foreach (var group in _index.GroupBy(e => e.TemplateId, StringComparer.OrdinalIgnoreCase))
-            {
-                foreach (var entry in group.OrderByDescending(e => e.CreatedAt).Take(Math.Max(keepPerTemplate, 1)))
-                    keep.Add(entry.Id);
-            }
-
-            var drop = _index
-                .Where(e => !keep.Contains(e.Id) || e.CreatedAt < cutoff)
-                .ToList();
-
-            foreach (var entry in drop)
-            {
-                try
-                {
-                    var path = PathFor(entry);
-                    if (File.Exists(path)) File.Delete(path);
-                }
-                catch
-                {
-                    // Keep the entry when the file cannot be deleted yet.
-                    continue;
-                }
-                _index.Remove(entry);
-                removed++;
-            }
-
-            if (removed > 0) SaveIndexLocked();
-        }
-        return removed;
-    }
-
-    private string PathFor(SnapshotIndexEntry entry) =>
-        Path.Combine(_root, SafeFolder(entry.TemplateId), entry.Id + ".json.gz");
-
-    private void SaveIndexLocked() => Json.Write(_indexPath, _index);
-
-    private static string SafeFolder(string templateId)
-    {
-        var text = string.IsNullOrWhiteSpace(templateId) ? "_" : templateId.Trim();
-        var sb = new StringBuilder(text.Length);
-        foreach (var ch in text)
-            sb.Append(char.IsLetterOrDigit(ch) || ch is '_' or '-' ? ch : '_');
-        return sb.ToString();
-    }
-
-    private static void Normalize(ReportSnapshot snapshot)
-    {
-        snapshot.Metrics = new Dictionary<string, SnapshotMetric>(snapshot.Metrics, StringComparer.OrdinalIgnoreCase);
-        snapshot.Tables = new Dictionary<string, SnapshotTable>(snapshot.Tables, StringComparer.OrdinalIgnoreCase);
-        snapshot.Params = new Dictionary<string, string>(snapshot.Params, StringComparer.OrdinalIgnoreCase);
-
-        foreach (var table in snapshot.Tables.Values)
-        {
-            for (var r = 0; r < table.Rows.Count; r++)
-            {
-                var row = table.Rows[r];
-                for (var c = 0; c < row.Length; c++)
-                {
-                    var type = c < table.Columns.Count ? table.Columns[c].Type : "Text";
-                    row[c] = Unwrap(row[c], type);
-                }
-            }
-        }
-
-        foreach (var metric in snapshot.Metrics.Values)
-            metric.Value = Unwrap(metric.Value, null);
-    }
-
-    private static object? Unwrap(object? value, string? columnType)
-    {
-        if (value is not JsonElement element) return value;
-
-        return element.ValueKind switch
-        {
-            JsonValueKind.Number => element.GetDouble(),
-            JsonValueKind.True => true,
-            JsonValueKind.False => false,
-            JsonValueKind.Null or JsonValueKind.Undefined => null,
-            JsonValueKind.String => UnwrapString(element.GetString(), columnType),
-            _ => element.ToString()
-        };
-    }
-
-    private static object? UnwrapString(string? text, string? columnType)
-    {
-        if (text is null) return null;
-        if (string.Equals(columnType, "Date", StringComparison.OrdinalIgnoreCase) &&
-            DateTime.TryParse(text, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var date))
-            return date;
-        if (string.Equals(columnType, "Bool", StringComparison.OrdinalIgnoreCase) && bool.TryParse(text, out var flag))
-            return flag;
-        if (string.Equals(columnType, "Number", StringComparison.OrdinalIgnoreCase) &&
-            double.TryParse(text, System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out var number))
-            return number;
-        return text;
-    }
+    public int Trim(int keepPerTemplate, int keepMonths) => _repository.Trim(keepPerTemplate, keepMonths);
 }
 
 /// <summary>Picks the snapshots used for period-over-period and year-over-year comparisons.</summary>

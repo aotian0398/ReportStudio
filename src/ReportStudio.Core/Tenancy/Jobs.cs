@@ -1,4 +1,4 @@
-using ReportStudio.Storage;
+using ReportStudio.Storage.Persistence;
 
 namespace ReportStudio.Tenancy;
 
@@ -33,6 +33,9 @@ public sealed class RenderJob
     public SnapshotRef? YoyUsed { get; set; }
 
     public string Status { get; set; } = Queued;
+
+    /// <summary>Instance that claimed the job (PostgreSQL queue only; null on the file backend).</summary>
+    public string? ClaimedBy { get; set; }
     public string? Error { get; set; }
     public List<string> Warnings { get; set; } = new();
 
@@ -57,67 +60,42 @@ public sealed class SnapshotRef
     public DateTime CreatedAt { get; set; }
 }
 
-/// <summary>Per-tenant job history, persisted as jobs.json next to the tenant's data.</summary>
+/// <summary>
+/// A tenant's render job history. Persistence goes through <see cref="IJobRepository"/>
+/// (<c>jobs.json</c> by default, PostgreSQL when <c>Storage:Provider=postgres</c>); the
+/// repository is consulted on every read so a job queued by another instance is visible.
+/// </summary>
 public sealed class JobStore
 {
     private const int MaxJobs = 200;
 
-    private readonly object _gate = new();
-    private readonly string _path;
-    private readonly List<RenderJob> _jobs = new();
+    private readonly IJobRepository _repository;
 
-    public JobStore(string dataDir)
+    /// <summary>JSON-backed history under <paramref name="dataDir"/> (default backend).</summary>
+    public JobStore(string dataDir) : this(new JsonJobRepository(dataDir))
     {
-        _path = Path.Combine(dataDir, "jobs.json");
-        var loaded = Json.Read<List<RenderJob>>(_path);
-        if (loaded is not null) _jobs.AddRange(loaded);
     }
 
-    public IReadOnlyList<RenderJob> List(int limit = 50)
-    {
-        lock (_gate) return _jobs.OrderByDescending(j => j.CreatedAt).Take(Math.Clamp(limit, 1, MaxJobs)).ToList();
-    }
+    public JobStore(IJobRepository repository) => _repository = repository;
 
-    public RenderJob? Get(string id)
-    {
-        lock (_gate) return _jobs.FirstOrDefault(j => string.Equals(j.Id, id, StringComparison.OrdinalIgnoreCase));
-    }
+    public IReadOnlyList<RenderJob> List(int limit = 50) =>
+        _repository.Load()
+            .OrderByDescending(job => job.CreatedAt)
+            .Take(Math.Clamp(limit, 1, MaxJobs))
+            .ToList();
 
-    public void Add(RenderJob job)
-    {
-        lock (_gate)
-        {
-            _jobs.Insert(0, job);
-            if (_jobs.Count > MaxJobs) _jobs.RemoveRange(MaxJobs, _jobs.Count - MaxJobs);
-            SaveLocked();
-        }
-    }
+    public RenderJob? Get(string id) => _repository.Get(id);
+
+    public void Add(RenderJob job) => _repository.Save(job);
 
     public bool Update(string id, Action<RenderJob> mutate)
     {
-        lock (_gate)
-        {
-            var job = _jobs.FirstOrDefault(j => string.Equals(j.Id, id, StringComparison.OrdinalIgnoreCase));
-            if (job is null) return false;
-            mutate(job);
-            SaveLocked();
-            return true;
-        }
+        var job = _repository.Get(id);
+        if (job is null) return false;
+        mutate(job);
+        _repository.Save(job);
+        return true;
     }
 
-    public int RemoveOlderThan(DateTime cutoff)
-    {
-        lock (_gate)
-        {
-            var removed = _jobs.RemoveAll(j => j.CreatedAt < cutoff && j.IsFinished);
-            if (removed > 0) SaveLocked();
-            return removed;
-        }
-    }
-
-    private void SaveLocked()
-    {
-        try { Json.Write(_path, _jobs); }
-        catch { /* history is best-effort; never fail a request over it */ }
-    }
+    public int RemoveOlderThan(DateTime cutoff) => _repository.DeleteFinishedBefore(cutoff);
 }

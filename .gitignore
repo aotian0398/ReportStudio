@@ -10,7 +10,9 @@ frontend/dist/
 frontend/*.tsbuildinfo
 
 # runtime data (seeded on first run; contains tenant keys and signing keys)
-data/
+# Leading slash matters: a bare "data/" also matches source folders such as
+# src/ReportStudio.Core/Data/ on case-insensitive filesystems.
+/data/
 
 # local previews
 samples/*.pdf

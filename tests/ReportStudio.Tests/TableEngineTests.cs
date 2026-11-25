@@ -8,7 +8,7 @@ namespace ReportStudio.Tests;
 
 public class TableEngineTests
 {
-    private static TableEngine Engine(TestEnv env) => new(env.Store, new XlsxService(env.Paths));
+    private static TableEngine Engine(TestEnv env) => new(env.Store, new XlsxService(env.Files));
 
     private static TableData Build(TestEnv env, TableDefinition definition, IReadOnlyDictionary<string, string>? parameters = null)
     {
@@ -200,7 +200,7 @@ public class TableEngineTests
         env.Store.SaveAll();
 
         var store = new ReportStore(env.Paths);
-        var engine = new TableEngine(store, new XlsxService(env.Paths));
+        var engine = new TableEngine(store, new XlsxService(env.Files));
         using var db = new DuckDbSession();
 
         Assert.Equal(2, engine.Build("tbl_grouped", db, null).Rows.Count);

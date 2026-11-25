@@ -41,6 +41,16 @@ public sealed class AppPaths
         return full;
     }
 
+    /// <summary>Paths of one tenant's data directory: <c>{dataRoot}/tenants/{tenantId}/data</c>.</summary>
+    public static AppPaths ForTenant(string dataRoot, string tenantId)
+    {
+        if (string.IsNullOrWhiteSpace(tenantId) ||
+            !tenantId.All(ch => char.IsLetterOrDigit(ch) || ch is '_' or '-'))
+            throw new ArgumentException($"非法的租户 ID：{tenantId}", nameof(tenantId));
+
+        return new AppPaths(Path.Combine(Path.GetFullPath(dataRoot), "tenants", tenantId, "data"));
+    }
+
     public string TemplatePath(Models.TemplateDefinition template) =>
         Path.Combine(TemplatesDir, template.FileName);
 

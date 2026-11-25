@@ -6,7 +6,7 @@ namespace ReportStudio.Models;
 /// A free-form dashboard: one or more pixel-sized canvases holding absolutely positioned cards.
 /// Cards bind to metrics / tables or hold static text and images.
 /// </summary>
-public sealed class DashboardDefinition
+public sealed class DashboardDefinition : IDefinition
 {
     public string Id { get; set; } = "";
     public string Name { get; set; } = "";
@@ -23,6 +23,7 @@ public sealed class DashboardDefinition
     public Dictionary<string, string> Params { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
     public List<DashboardCanvas> Canvases { get; set; } = new();
+    public int Version { get; set; }
     public DateTime UpdatedAt { get; set; } = DateTime.Now;
 
     [JsonIgnore]

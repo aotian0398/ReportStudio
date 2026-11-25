@@ -46,7 +46,7 @@ public class DatabaseSourceTests
         using var env = new TestEnv();
         CreateSqlite(env);
 
-        var table = new XlsxService(env.Paths).Read(Source());
+        var table = new XlsxService(env.Files).Read(Source());
 
         Assert.Equal(new[] { "id", "name", "amount", "created_at" }, table.Columns.Select(c => c.Name));
         Assert.Equal(new[] { "Number", "Text", "Number", "Text" }, table.Columns.Select(c => c.Type));
@@ -65,7 +65,7 @@ public class DatabaseSourceTests
         source.SelectedColumns = new List<string> { "name", "amount" };
         source.MaxRows = 2;
 
-        var preview = new XlsxService(env.Paths).Preview(source, 10);
+        var preview = new XlsxService(env.Files).Preview(source, 10);
 
         Assert.Equal(new[] { "name", "amount" }, preview.Columns.Select(c => c.Name));
         Assert.Equal(2, preview.TotalRows);
@@ -83,7 +83,7 @@ public class DatabaseSourceTests
         source.DbSql = "SELECT name, amount FROM items WHERE amount >= 2";
         source.Filters.Add(new FilterDefinition { Field = "name", Operator = "=", Value = "乙" });
 
-        var table = new XlsxService(env.Paths).Read(source);
+        var table = new XlsxService(env.Files).Read(source);
 
         Assert.Equal(new[] { "name", "amount" }, table.Columns.Select(c => c.Name));
         var row = Assert.Single(table.Rows);
@@ -100,7 +100,7 @@ public class DatabaseSourceTests
         source.FilePath = "";
         source.ConnectionString = $"Data Source={path};Mode=ReadOnly";
 
-        var table = new XlsxService(env.Paths).Read(source);
+        var table = new XlsxService(env.Files).Read(source);
 
         Assert.Equal(3, table.Rows.Count);
     }
@@ -111,7 +111,7 @@ public class DatabaseSourceTests
         using var env = new TestEnv();
         CreateSqlite(env);
 
-        var info = new DatabaseSourceReader(env.Paths).Inspect(Source());
+        var info = new DatabaseSourceReader(env.Files).Inspect(Source());
 
         Assert.Contains("items", info.Tables);
         Assert.Equal(new[] { "id", "name", "amount", "created_at" }, info.Columns);
@@ -125,7 +125,7 @@ public class DatabaseSourceTests
         var source = Source();
         source.Table = "items; DROP TABLE items";
 
-        var error = Assert.Throws<InvalidOperationException>(() => new XlsxService(env.Paths).Read(source));
+        var error = Assert.Throws<InvalidOperationException>(() => new XlsxService(env.Files).Read(source));
 
         Assert.Contains("表名", error.Message);
     }
@@ -136,7 +136,7 @@ public class DatabaseSourceTests
         using var env = new TestEnv();
         CreateSqlite(env);
         env.Store.DataSources.Add(Source());
-        var xlsx = new XlsxService(env.Paths);
+        var xlsx = new XlsxService(env.Files);
 
         using (var db = new DuckDbSession())
         {

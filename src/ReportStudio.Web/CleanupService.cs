@@ -1,3 +1,4 @@
+using ReportStudio.Storage;
 using ReportStudio.Tenancy;
 
 namespace ReportStudio;
@@ -44,40 +45,24 @@ public sealed class CleanupService : BackgroundService
         var now = DateTime.Now;
         foreach (var tenant in _registry.Tenants)
         {
-            var paths = _registry.PathsFor(tenant.Id);
-            var reports = Purge(paths.ReportsDir, now.AddDays(-reportDays));
-            var uploads = Purge(paths.UploadsDir, now.AddDays(-uploadDays));
-            var temp = Purge(paths.TempDir, now.AddHours(-tempHours));
+            var blobs = _registry.BlobsFor(tenant.Id);
+            var reports = RetentionPolicy.Purge(blobs, BlobArea.Report, now.AddDays(-reportDays)).Removed;
+
+            // Uploads are datasource inputs: only orphaned ones may be deleted.
+            var keepUploads = RetentionPolicy.ReferencedUploads(
+                _registry.StoreFor(tenant.Id), _registry.DataFilesFor(tenant.Id));
+            var uploads = RetentionPolicy.Purge(blobs, BlobArea.Upload, now.AddDays(-uploadDays), keepUploads);
+
+            var temp = RetentionPolicy.Purge(blobs, BlobArea.Temp, now.AddHours(-tempHours)).Removed;
             var jobs = _registry.JobsFor(tenant.Id).RemoveOlderThan(now.AddDays(-jobDays));
             var snapshots = _registry.SnapshotsFor(tenant.Id).Trim(snapshotKeep, snapshotMonths);
 
-            if (reports + uploads + temp + jobs + snapshots > 0)
+            if (reports + uploads.Removed + temp + jobs + snapshots > 0)
             {
                 _logger.LogInformation(
-                    "Cleaned tenant {TenantId}: {Reports} reports, {Uploads} uploads, {Temp} temp files, {Jobs} jobs, {Snapshots} snapshots",
-                    tenant.Id, reports, uploads, temp, jobs, snapshots);
+                    "Cleaned tenant {TenantId}: {Reports} reports, {Uploads} uploads ({KeptUploads} kept as datasource inputs), {Temp} temp files, {Jobs} jobs, {Snapshots} snapshots",
+                    tenant.Id, reports, uploads.Removed, uploads.Kept, temp, jobs, snapshots);
             }
         }
-    }
-
-    private static int Purge(string directory, DateTime cutoff)
-    {
-        if (!Directory.Exists(directory)) return 0;
-        var removed = 0;
-        foreach (var file in Directory.EnumerateFiles(directory))
-        {
-            try
-            {
-                var info = new FileInfo(file);
-                if (info.LastWriteTime >= cutoff) continue;
-                info.Delete();
-                removed++;
-            }
-            catch
-            {
-                // Locked files are retried on the next sweep.
-            }
-        }
-        return removed;
     }
 }

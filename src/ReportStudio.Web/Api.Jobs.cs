@@ -1,4 +1,6 @@
 using Microsoft.AspNetCore.RateLimiting;
+using ReportStudio.Storage;
+using ReportStudio.Storage.Persistence;
 using ReportStudio.Rendering;
 using ReportStudio.Tenancy;
 
@@ -34,7 +36,7 @@ public static class JobApi
     {
         var api = app.MapGroup("/api");
 
-        api.MapPost("/jobs", (JobRequest request, TenantContext context, RenderQueue queue,
+        api.MapPost("/jobs", (JobRequest request, TenantContext context, IJobQueue queue,
             FileLinkService links, IConfiguration config) =>
         {
             if (string.IsNullOrWhiteSpace(request.TemplateId))
@@ -114,20 +116,20 @@ public static class JobApi
             var tenant = registry.Find(link.TenantId);
             if (tenant is null || tenant.Disabled) return Results.NotFound(new { error = "链接无效" });
 
-            var paths = registry.PathsFor(tenant.Id);
-            var root = link.Kind switch
+            // The token carries the blob key (tenant | area | name); the store decides where it lives.
+            var area = link.Kind switch
             {
-                "reports" => paths.ReportsDir,
-                "uploads" => paths.UploadsDir,
-                _ => null
+                "reports" => BlobArea.Report,
+                "uploads" => BlobArea.Upload,
+                _ => (BlobArea?)null
             };
-            if (root is null) return Results.NotFound(new { error = "链接无效" });
+            if (area is null) return Results.NotFound(new { error = "链接无效" });
 
             var safe = Path.GetFileName(link.FileName);
             if (string.IsNullOrWhiteSpace(safe)) return Results.NotFound(new { error = "链接无效" });
 
-            var full = Path.GetFullPath(Path.Combine(root, safe));
-            if (!full.StartsWith(Path.GetFullPath(root), StringComparison.OrdinalIgnoreCase) || !File.Exists(full))
+            var blobs = registry.BlobsFor(tenant.Id);
+            if (!blobs.Exists(area.Value, safe))
                 return Results.NotFound(new { error = "文件不存在或已被清理" });
 
             string contentType;
@@ -139,7 +141,7 @@ public static class JobApi
                 contentType = "application/vnd.openxmlformats-officedocument.presentationml.presentation";
             else
                 contentType = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
-            return Results.File(full, contentType, safe);
+            return Results.File(blobs.OpenRead(area.Value, safe), contentType, safe);
         });
     }
 
@@ -153,6 +155,7 @@ public static class JobApi
         {
             job.Id,
             job.Status,
+            job.ClaimedBy,
             job.TemplateId,
             job.TemplateName,
             job.Formats,

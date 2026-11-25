@@ -16,7 +16,7 @@ public class SnapshotRenderTests
 {
     private static DocxRenderer Renderer(TestEnv env)
     {
-        var xlsx = new XlsxService(env.Paths);
+        var xlsx = new XlsxService(env.Files);
         return new DocxRenderer(env.Store, xlsx, new MetricEngine(env.Store, xlsx), new TableEngine(env.Store, xlsx));
     }
 

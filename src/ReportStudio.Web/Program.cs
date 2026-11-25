@@ -1,4 +1,4 @@
-﻿using System.Text.Encodings.Web;
+using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Authentication.Cookies;
@@ -9,6 +9,9 @@ using ReportStudio.Data;
 using ReportStudio.Docx;
 using ReportStudio.Metrics;
 using ReportStudio.Rendering;
+using ReportStudio.Storage;
+using ReportStudio.Storage.Persistence;
+using ReportStudio.Storage.Persistence.Postgres;
 using ReportStudio.Tables;
 using ReportStudio.Tenancy;
 
@@ -22,21 +25,62 @@ var dataRoot = Path.IsPathRooted(dataSetting)
     : Path.GetFullPath(Path.Combine(builder.Environment.ContentRootPath, dataSetting));
 
 // Tenants own their data; the registry migrates an existing single-tenant data/ folder on first run.
-var tenants = new TenantRegistry(dataRoot);
-var platformUsers = new PlatformUserStore(tenants.SystemDir);
+// Tenant metadata (tenants, hashed keys, memberships, platform accounts) can live in JSON files
+// (default, single instance) or PostgreSQL (Storage:Provider=postgres) for multi-instance hosts.
+var storageProvider = (builder.Configuration["Storage:Provider"] ?? "json").Trim().ToLowerInvariant();
+PostgresDatabase? postgres = null;
+ITenantRepository tenantRepository;
+IPlatformUserRepository platformUserRepository;
+if (storageProvider is "postgres" or "postgresql")
+{
+    var connectionString = builder.Configuration["Storage:Postgres:ConnectionString"]
+                           ?? builder.Configuration.GetConnectionString("ReportStudio");
+    if (string.IsNullOrWhiteSpace(connectionString))
+        throw new InvalidOperationException(
+            "Storage:Provider=postgres 需要配置 Storage:Postgres:ConnectionString（或 ConnectionStrings:ReportStudio）。");
+
+    postgres = new PostgresDatabase(connectionString,
+        builder.Configuration.GetValue("Storage:Postgres:AutoMigrate", true));
+    tenantRepository = new PostgresTenantRepository(postgres);
+    platformUserRepository = new PostgresPlatformUserRepository(postgres);
+}
+else
+{
+    tenantRepository = new JsonTenantRepository(Path.Combine(dataRoot, "system", "tenants.json"));
+    platformUserRepository = new JsonPlatformUserRepository(Path.Combine(dataRoot, "system", "platform-users.json"));
+}
+
+ITenantStorage? tenantStorage = postgres is null ? null : new PostgresTenantStorage(postgres, dataRoot);
+
+var tenants = new TenantRegistry(dataRoot, tenantRepository, tenantStorage);
+var platformUsers = new PlatformUserStore(platformUserRepository);
 // Upgrade path: users created before memberships existed join their DefaultTenantId.
 tenants.EnsureMemberships(platformUsers.Users);
 builder.Services.AddSingleton(tenants);
 builder.Services.AddSingleton(platformUsers);
+if (postgres is not null)
+{
+    builder.Services.AddSingleton(postgres);
+    builder.Services.AddHostedService<StorageRefreshService>();
+}
 builder.Services.AddSingleton(new FileLinkService(tenants.SystemDir, builder.Configuration["Signing:Secret"]));
-builder.Services.AddSingleton<RenderQueue>();
+
+// One queue per process: an in-memory channel for a single instance, or claims on the
+// render_job table so several instances share the work (FOR UPDATE SKIP LOCKED).
+var queuePoll = TimeSpan.FromMilliseconds(Math.Clamp(builder.Configuration.GetValue("Storage:QueuePollMs", 500), 50, 60_000));
+builder.Services.AddSingleton<IJobQueue>(_ => postgres is null
+    ? new ChannelJobQueue()
+    : new PostgresJobQueue(postgres, queuePoll));
 builder.Services.AddSingleton<RenderWorker>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<RenderWorker>());
 builder.Services.AddHostedService<CleanupService>();
+builder.Services.AddHostedService<QueueMonitorService>();
 
 builder.Services.AddScoped<TenantContext>();
 builder.Services.AddScoped(sp => sp.GetRequiredService<TenantContext>().Paths);
 builder.Services.AddScoped(sp => sp.GetRequiredService<TenantContext>().Store);
+builder.Services.AddScoped(sp => sp.GetRequiredService<TenantContext>().Blobs);
+builder.Services.AddScoped<IDataFileStore>(sp => new LocalDataFileStore(sp.GetRequiredService<AppPaths>()));
 builder.Services.AddScoped<XlsxService>();
 builder.Services.AddScoped<DatabaseSourceReader>();
 builder.Services.AddScoped<MetricEngine>();
@@ -134,21 +178,49 @@ app.MapAdminApi();
 app.MapAuthApi();
 app.MapTenantApi();
 app.MapDashboardApi();
-app.MapGet("/api/health", () => Results.Ok(new
+app.MapGet("/api/health", (IJobQueue queue, RenderWorker worker) =>
 {
-    status = "ok",
-    tenants = tenants.Tenants.Count,
-    pdf = PdfService.Available,
-    word = PdfService.WordAvailable,
-    libreOffice = PdfService.LibreOfficeAvailable,
-    chromium = HtmlPdfConverter.Available,
-    time = DateTime.Now
-}));
+    IReadOnlyDictionary<string, long>? counts = null;
+    if (postgres is not null)
+    {
+        try { counts = postgres.Counts(); } catch { /* health stays 200; the counts are diagnostic only */ }
+    }
+
+    var depth = queue is IJobQueueStats stats
+        ? SafeDepth(stats)
+        : (JobQueueDepth?)null;
+
+    return Results.Ok(new
+    {
+        status = "ok",
+        tenants = tenants.Tenants.Count,
+        workerId = worker.WorkerId,
+        storage = storageProvider,
+        storageCounts = counts,
+        queue = depth is null ? null : new
+        {
+            queued = depth.Value.Queued,
+            running = depth.Value.Running,
+            oldestQueuedSeconds = depth.Value.OldestQueuedSeconds
+        },
+        pdf = PdfService.Available,
+        word = PdfService.WordAvailable,
+        libreOffice = PdfService.LibreOfficeAvailable,
+        chromium = HtmlPdfConverter.Available,
+        time = DateTime.Now
+    });
+});
 
 // SPA fallback for Vue Router (history mode)
 app.MapFallbackToFile("index.html");
 
 app.Run();
+
+static JobQueueDepth? SafeDepth(IJobQueueStats stats)
+{
+    try { return stats.Depth(); }
+    catch { return null; } // the health endpoint stays 200; queue depth is diagnostic only
+}
 
 /// <summary>Exposed for integration tests.</summary>
 public partial class Program;

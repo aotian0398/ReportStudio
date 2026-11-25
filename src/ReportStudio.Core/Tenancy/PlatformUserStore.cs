@@ -1,19 +1,28 @@
 using System.Security.Cryptography;
 using System.Text;
-using ReportStudio.Storage;
+using ReportStudio.Storage.Persistence;
 
 namespace ReportStudio.Tenancy;
 
+/// <summary>
+/// Platform accounts (email + PBKDF2 hash). Persistence goes through
+/// <see cref="IPlatformUserRepository"/>: <c>data/system/platform-users.json</c> by default,
+/// PostgreSQL when <c>Storage:Provider=postgres</c>.
+/// </summary>
 public sealed class PlatformUserStore
 {
-    private readonly string _filePath;
+    private readonly IPlatformUserRepository _repository;
     private readonly object _gate = new();
     private List<PlatformUser> _users = new();
 
-    public PlatformUserStore(string systemDir)
+    /// <summary>JSON-backed store living in <paramref name="systemDir"/> (default backend).</summary>
+    public PlatformUserStore(string systemDir) : this(JsonRepository(systemDir))
     {
-        Directory.CreateDirectory(systemDir);
-        _filePath = Path.Combine(systemDir, "platform-users.json");
+    }
+
+    public PlatformUserStore(IPlatformUserRepository repository)
+    {
+        _repository = repository;
         Load();
     }
 
@@ -64,7 +73,7 @@ public sealed class PlatformUserStore
         lock (_gate)
         {
             _users.Add(user);
-            SaveLocked();
+            _repository.Save(user);
         }
         return (user, string.IsNullOrWhiteSpace(password) ? pwd : null);
     }
@@ -80,7 +89,7 @@ public sealed class PlatformUserStore
         {
             var u = _users.FirstOrDefault(x => x.Id == userId) ?? throw new InvalidOperationException("用户不存在");
             u.PasswordHash = HashPassword(newPassword);
-            SaveLocked();
+            _repository.Save(u);
         }
     }
 
@@ -91,7 +100,7 @@ public sealed class PlatformUserStore
             var user = _users.FirstOrDefault(x => x.Id == userId);
             if (user is null) return false;
             user.DefaultTenantId = string.IsNullOrWhiteSpace(tenantId) ? null : tenantId.Trim();
-            SaveLocked();
+            _repository.Save(user);
             return true;
         }
     }
@@ -103,19 +112,27 @@ public sealed class PlatformUserStore
             var u = _users.FirstOrDefault(x => x.Id == userId);
             if (u is null) return false;
             u.IsDisabled = disabled;
-            SaveLocked();
+            _repository.Save(u);
             return true;
         }
     }
 
+    /// <summary>
+    /// Re-reads accounts from the repository. Another instance may have registered or
+    /// disabled a user, so a multi-instance deployment refreshes this cache periodically.
+    /// </summary>
+    public void ReloadFromRepository() => Load();
+
     private void Load()
     {
-        _users = Json.Read<List<PlatformUser>>(_filePath) ?? new List<PlatformUser>();
+        var users = _repository.Load();
+        lock (_gate) _users = users.ToList();
     }
 
-    private void SaveLocked()
+    private static IPlatformUserRepository JsonRepository(string systemDir)
     {
-        Json.Write(_filePath, _users);
+        Directory.CreateDirectory(systemDir);
+        return new JsonPlatformUserRepository(Path.Combine(systemDir, "platform-users.json"));
     }
 
     private static string GeneratePassword()

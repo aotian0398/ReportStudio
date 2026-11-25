@@ -13,7 +13,7 @@ public static class ProjectDefaults
     }
 }
 
-public sealed class DataSourceDefinition
+public sealed class DataSourceDefinition : IDefinition
 {
     public string Id { get; set; } = "";
     public string Name { get; set; } = "";
@@ -66,6 +66,7 @@ public sealed class DataSourceDefinition
     /// <summary>If set, load the source then run this full SELECT (DuckDB) to produce the dataset.</summary>
     public string? CustomSql { get; set; }
 
+    public int Version { get; set; }
     public DateTime UpdatedAt { get; set; } = DateTime.Now;
 
     [JsonIgnore]
@@ -167,7 +168,7 @@ public sealed class TableJoin
 /// A saved, tag-addressable table: a filtered detail list, a grouped aggregation,
 /// a join of several datasources, or hand-written SQL. Rendered by {{#t:ID}}.
 /// </summary>
-public sealed class TableDefinition
+public sealed class TableDefinition : IDefinition
 {
     public string Id { get; set; } = "";
     public string Name { get; set; } = "";
@@ -200,6 +201,7 @@ public sealed class TableDefinition
     /// </summary>
     public string? NumberFormat { get; set; }
 
+    public int Version { get; set; }
     public DateTime UpdatedAt { get; set; } = DateTime.Now;
 
     /// <summary>Snapshot comparison: null | prev | yoy | both.</summary>
@@ -224,7 +226,7 @@ public sealed class TableDefinition
     public bool IsGrouped => !IsSql && !string.IsNullOrWhiteSpace(GroupBy);
 }
 
-public sealed class MetricDefinition
+public sealed class MetricDefinition : IDefinition
 {
     public string Id { get; set; } = "";
     public string Name { get; set; } = "";
@@ -247,6 +249,7 @@ public sealed class MetricDefinition
     public List<FilterDefinition> Filters { get; set; } = new();
     public string Format { get; set; } = "";
     public string? Unit { get; set; }
+    public int Version { get; set; }
     public DateTime UpdatedAt { get; set; } = DateTime.Now;
 
     [JsonIgnore]
@@ -259,7 +262,7 @@ public sealed class MetricDefinition
     public bool IsDerived => !IsSql && !string.IsNullOrWhiteSpace(Expression);
 }
 
-public sealed class TemplateDefinition
+public sealed class TemplateDefinition : IDefinition
 {
     public string Id { get; set; } = "";
     public string Name { get; set; } = "";
@@ -269,6 +272,10 @@ public sealed class TemplateDefinition
     public string? Description { get; set; }
     public string Type { get; set; } = "docx"; // docx | html | pptx
     public DateTime UploadedAt { get; set; } = DateTime.Now;
+    public int Version { get; set; }
+
+    /// <summary>Last metadata change (rename / re-project); <see cref="UploadedAt"/> is the original upload.</summary>
+    public DateTime UpdatedAt { get; set; } = DateTime.Now;
 }
 
 public sealed class TemplateTag

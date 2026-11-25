@@ -13,7 +13,7 @@ public class MetricEngineTests
 
     private static MetricResult Evaluate(TestEnv env, string metricId, IReadOnlyDictionary<string, string>? parameters = null)
     {
-        var engine = new MetricEngine(env.Store, new XlsxService(env.Paths));
+        var engine = new MetricEngine(env.Store, new XlsxService(env.Files));
         using var db = new DuckDbSession();
         return engine.Evaluate(metricId, db, parameters);
     }
@@ -21,7 +21,7 @@ public class MetricEngineTests
     private static MetricResult EvaluateDraft(TestEnv env, MetricDefinition metric,
         IReadOnlyDictionary<string, string>? parameters = null)
     {
-        var engine = new MetricEngine(env.Store, new XlsxService(env.Paths));
+        var engine = new MetricEngine(env.Store, new XlsxService(env.Files));
         using var db = new DuckDbSession();
         return engine.EvaluateDefinition(metric, db, parameters);
     }
@@ -229,7 +229,7 @@ public class MetricEngineTests
     public void Evaluates_an_unsaved_definition()
     {
         using var env = new TestEnv();
-        var engine = new MetricEngine(env.Store, new XlsxService(env.Paths));
+        var engine = new MetricEngine(env.Store, new XlsxService(env.Files));
         using var db = new DuckDbSession();
         var draft = new MetricDefinition
         {

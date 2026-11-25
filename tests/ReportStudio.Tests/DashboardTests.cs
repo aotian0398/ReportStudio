@@ -39,7 +39,7 @@ public class DashboardTests
 
     private static DashboardEvaluator Evaluator(TestEnv env)
     {
-        var xlsx = new XlsxService(env.Paths);
+        var xlsx = new XlsxService(env.Files);
         return new DashboardEvaluator(env.Store, new MetricEngine(env.Store, xlsx), new TableEngine(env.Store, xlsx));
     }
 
