@@ -23,7 +23,7 @@
 启动后端：
 
 ```powershell
-cd D:\work\Seafile\work\ReportStudio
+cd D:\work\ReportStudio
 dotnet build
 dotnet run --project src\ReportStudio.Web
 ```
@@ -71,6 +71,8 @@ data/
 ```
 
 > 旧版本（单租户、文件直接放在 `data/` 下）首次启动时会自动迁移到 `tenants/default/`，原文件保留不动。
+>
+> `system/tenants.json`、`system/platform-users.json`、各租户下的 `datasources.json` / `metrics.json` / `tables.json` / `templates.json` / `dashboards.json`，以及 `jobs.json` 与 `snapshots/` 只在 `Storage:Provider=json` 时是数据源；切到 PostgreSQL 后它们不再被读写（保留下来供回退）。
 
 ## 使用流程
 
@@ -571,12 +573,15 @@ ReportStudio/
     Seed/           示例数据、示例度量值、示例表格
     Tenancy/        租户注册表、平台用户、任务存储、签名下载、报告期、快照
     Models.cs       数据模型
-    Json.cs         运行数据存储
+    Json.cs         运行数据存储（ReportStore：定义的内存视图 + 版本化写入）
+    DefinitionContract.cs  五类定义的共同接口（ID / 名称 / 项目 / 版本 / 更新时间）
+    Storage/        存储后端：JSON 与 PostgreSQL 仓储（租户、账号、五类定义）
   src/ReportStudio.Web/
     Api.cs          数据源 / 度量值 / 表格 / 模板 / 报告 API
     Api.Auth.cs     注册 / 登录 / 登出 / 当前用户 / 切换租户
     Api.Tenant.cs   当前租户信息与成员管理
     Api.Jobs.cs     渲染任务与签名下载
+    Api.Dashboards.cs 看板 CRUD、卡片数据计算、图片上传与 HTML / PDF 导出
     Auth.cs         身份中间件、租户解析与建租户请求
     CleanupService  保留策略清理
     Rendering/RenderJobs.cs  队列 worker 与渲染执行
@@ -589,6 +594,7 @@ ReportStudio/
     vite.config.ts  构建输出到 ../src/ReportStudio.Web/wwwroot
   tests/ReportStudio.Tests/   xUnit 测试（格式、表达式、xlsx、数据库源、度量值、表格、docx、图表、租户、签名、快照与对比）
   tools/TemplateSeed/  用 Word COM 生成示例模板
+  tools/StorageMigrate/ 租户元数据迁移到 PostgreSQL、检查目标库（--check / --exec）
   samples/              示例 xlsx / docx
   data/                 运行时数据（按租户分区）
 ```
@@ -596,6 +602,8 @@ ReportStudio/
 ## API
 
 所有接口在 `/api` 下，返回 JSON（文件下载除外）。除健康检查、签名下载、认证和管理接口外，**都需要平台用户 Cookie 或 `Authorization: Bearer <api key>`**。
+
+写接口（数据源 / 度量值 / 表格 / 模板 / 看板）都支持 `version` 乐观锁：请求体里带上读到的 `version`，被别人抢先保存时返回 **409** 与 `currentVersion`，详见「存储后端」。
 
 | 方法与路径 | 作用 |
 | --- | --- |
@@ -644,7 +652,7 @@ ReportStudio/
 | `GET /api/snapshots` | 快照清单（可按 `templateId` 过滤），用于选择对比对象 |
 | `GET /api/files/{token}` | 签名下载（无需登录，链接过期即失效） |
 | `GET /api/reports` | 最近生成的文件（带签名地址） |
-| `GET /api/health` | 健康检查（无需鉴权） |
+| `GET /api/health` | 健康检查（无需鉴权）：存储后端与各表行数、渲染队列深度（`queued` / `running` / `oldestQueuedSeconds`）、PDF 转换器状态 |
 | `GET /api/admin/users` | 平台用户列表（需平台管理员或 `X-Admin-Token`） |
 | `POST /api/admin/users/{id}/disable` \| `enable` | 禁用 / 启用账号 |
 | `POST /api/admin/users/{id}/reset-password` | 重置密码（可生成临时密码） |
@@ -687,7 +695,7 @@ ReportStudio/
 ## 多租户与部署形态
 
 - **租户**：每个租户有独立的数据目录 `data/tenants/{tenantId}/`、独立的 API Key 和独立的内存 store；租户之间看不到彼此的数据源、模板和报告。
-- **账号**：平台用户（邮箱 + 密码，PBKDF2 哈希）保存在 `data/system/platform-users.json`；第一个注册的账号为 `PlatformAdmin`，可管理用户与租户。控制台用账号登录，程序化调用用 API Key。
+- **账号**：平台用户（邮箱 + 密码，PBKDF2 哈希）默认保存在 `data/system/platform-users.json`（可切换到 PostgreSQL，见「存储后端」）；第一个注册的账号为 `PlatformAdmin`，可管理用户与租户。控制台用账号登录，程序化调用用 API Key。
 - **API Key**：`rsk_` 开头，只保存加盐哈希。首次启动会创建 `default` 租户，并把明文 Key 写入 `data/system/bootstrap.api-key`，也打印在控制台。
 - **管理接口**：`Auth:AdminToken` 或平台管理员 Cookie 均可调用；未配置令牌时只能用管理员账号访问。创建租户时明文 Key 只返回一次。
 - **迁移**：首次以多租户模式启动时，若发现旧的 `data/datasources.json`，会自动创建 `default` 租户并把旧数据、模板、上传和报告复制进去（原文件保留）。
@@ -695,6 +703,7 @@ ReportStudio/
 - **签名下载**：文件的 URL 带 HMAC 签名和过期时间（`Files:UrlTtlMinutes`，默认 60 分钟），不能猜测或长期分享。
 - **限流**：每租户每分钟 300 次请求、30 个渲染任务（`Limits:*`）。
 - **保留策略**：每小时清理一次超过 `Retention:ReportDays`（30）的报告、`Retention:UploadDays`（7）的上传、`Retention:TempHours`（24）的临时文件与旧任务记录。
+- **上传文件不会被误删**：上传的 xlsx / sqlite 是数据源的输入文件，只要还被 `datasources.json` 里的 `filePath`、`extraFiles` 或 SQLite 连接字符串引用，无论多旧都会保留；只清理没有任何数据源引用的孤儿上传。
 - **上传校验**：xlsx / xlsm / docx / pptx 校验 zip 文件头，SQLite 校验数据库文件头，避免把任意文件当数据或模板处理。
 
 ```jsonc
@@ -702,11 +711,128 @@ ReportStudio/
 {
   "Auth": { "AdminToken": "" },
   "Signing": { "Secret": "" },          // 留空则在 data/system/signing.key 自动生成
+  "Storage": {                          // 存储后端，详见「存储后端」
+    "Provider": "json",                 // json | postgres
+    "RefreshSeconds": 15,               // 多实例：租户/账号/定义缓存刷新间隔
+    "QueuePollMs": 500,                 // 多实例：渲染队列轮询间隔
+    "Postgres": { "ConnectionString": "", "AutoMigrate": true }
+  },
   "Files": { "UrlTtlMinutes": 60 },
   "Limits": { "RequestsPerMinute": 300, "JobsPerMinute": 30 },
+  "Queue": { "Enabled": true, "CheckSeconds": 60, "AlertQueued": 20, "AlertOldestSeconds": 600 },
+  "Shutdown": { "JobGraceSeconds": 25 },
   "Retention": { "ReportDays": 30, "UploadDays": 7, "JobDays": 30, "TempHours": 24 }
 }
 ```
+
+## 存储后端（JSON / PostgreSQL）
+
+租户元数据——租户、API Key 哈希、成员关系、平台账号——以及**五类定义**（数据源 / 度量值 / 表格 / 模板 / 看板）有两种后端，由 `Storage:Provider` 选择：
+
+| 后端 | 适用场景 | 数据位置 |
+| --- | --- | --- |
+| `json`（默认） | 单实例、本地开发 | `data/system/*.json` 与 `data/tenants/{id}/data/*.json`，整文件读写 |
+| `postgres` | 多实例 / 生产 | PostgreSQL 行级读写，实例之间实时共享 |
+
+表结构在启动时幂等创建（用 `pg_advisory_xact_lock` 串行化，两个实例同时启动不会打架）：
+
+| 表 | 内容 |
+| --- | --- |
+| `tenant` | 租户、API Key 哈希 / 盐 / 前缀、创建时间、禁用状态、任务保留数 |
+| `tenant_member` | 租户成员与角色（Owner / Member） |
+| `platform_user` | 平台账号；PBKDF2 哈希原样保存，与 JSON 后端完全兼容 |
+| `definition` | 五类定义：`(tenant_id, kind, id)` 主键，`version` 乐观锁，文档放 `body jsonb`，`project` / `name` 提出来做索引 |
+| `render_job` | 渲染任务：`status` / `created_at` / `started_at` / `finished_at` / `claimed_by` 提成列（队列要按状态索引与抢占，`claimed_by` 记录是哪个实例抢到的），整个任务放 `body jsonb` |
+| `snapshot` | 报表快照：期次（`period_key` / `period_start` / `period_end` / `granularity`）成列，gzip 后的快照 JSON 放 `payload bytea`（与文件后端的字节完全一致） |
+
+### 多实例渲染队列
+
+`Storage:Provider=postgres` 时队列就是 `render_job` 表，worker 用
+`SELECT ... FOR UPDATE SKIP LOCKED` 抢占任务：
+
+```sql
+with next as (
+    select tenant_id, id from render_job
+    where status = 'queued'
+    order by created_at
+    for update skip locked
+    limit 1
+)
+update render_job as job set status = 'running', started_at = now()
+from next where job.tenant_id = next.tenant_id and job.id = next.id
+returning job.tenant_id, job.id;
+```
+
+- **不会重复渲染**：两个实例同时轮询，只会有一个抢到同一行（另一个直接跳过，去抢下一行）。
+- **不会丢任务**：渲染中的实例崩溃时，任务停在 `running`；实例启动时会把超过 30 分钟仍在 `running` 的任务重新排队。
+- `status` / 时间戳以列为准，`body` 里的副本只是任务快照——一个实例抢占后，另一个实例立刻读到 `running`。
+- 轮询间隔 `Storage:QueuePollMs`（默认 500 ms）；单实例用 `json` 时仍是进程内 Channel，零延迟。
+- `claimed_by` 记录抢占的实例（`机器名/进程号`），任务详情里以 `claimedBy` 返回；启动日志也会打印 `Render worker <id> is claiming jobs from the shared queue`。
+- `/api/health` 的 `queue` 字段给出 `queued` / `running` / `oldestQueuedSeconds`，并带 `workerId`，可直接接监控。
+- **内置队列告警**：`QueueMonitorService` 按 `Queue:CheckSeconds` 检查，超过 `Queue:AlertQueued`（默认 20）或最老任务等待超过 `Queue:AlertOldestSeconds`（默认 600 秒）时打一条 `Warning`，恢复时打一条 `Information`（边沿触发，不会刷屏）。阈值设 0 即关闭。
+- **优雅停机**：收到停止信号后不再抢新任务；正在渲染的任务还有 `Shutdown:JobGraceSeconds`（默认 25 秒）完成，超时才取消。被强杀时任务停在 `running`，下次启动会把超过 30 分钟仍在 `running` 的任务重新排队。
+- PDF 转换仍在每个进程内串行；多实例时每个进程各有一个转换器。
+
+### 并发写入（乐观锁）
+
+每个定义都带 `version`（新建为 1，每次保存 +1）。管理台的读写流程天然是「读出来 → 改 → 整个对象回传」，所以版本号会自动带上：
+
+```jsonc
+// POST /api/metrics 的请求体（version 可以省略）
+{ "id": "m_rate", "name": "合格率", "version": 3, ... }
+
+// 200：version 变成 4
+// 409：有人在你之前保存过
+{ "error": "「m_rate」已被其他人修改（当前版本 4），请刷新后重试。",
+  "kind": "Metric", "id": "m_rate", "currentVersion": 4 }
+```
+
+- `version` 为 **0 或省略**时保持旧语义（直接覆盖），所以升级前的老前端不会被破坏；管理台如果没把 version 带回来，就等于放弃并发保护。
+- 冲突时后端**不写入**，客户端应重新加载该定义后再改。
+- 同一份判断在 JSON 后端也生效（版本写在 JSON 对象里），所以两种后端行为一致，切回来不会突然"能覆盖了"。
+
+### 从 JSON 迁移到 PostgreSQL
+
+```powershell
+# 建库 + 建表 + 迁移 data/system 下的租户与账号、data/tenants/*/data 下的五类定义、任务历史与快照（幂等，可重复执行）
+dotnet run --project tools\StorageMigrate -- --data data `
+  --connection "Host=127.0.0.1;Port=5432;Database=report_studio;Username=postgres;Password=***" --create-db
+
+# 只检查连接与各表行数
+dotnet run --project tools\StorageMigrate -- --check --connection "..."
+
+# 运维：执行一条 SQL
+dotnet run --project tools\StorageMigrate -- --exec "delete from platform_user where email = 'x@y'" --connection "..."
+```
+
+迁移后把 `Storage:Provider` 改成 `postgres`，或直接用环境变量：`Storage__Provider=postgres`、`Storage__Postgres__ConnectionString=...`。JSON 文件不会被删除，回退只需把 Provider 改回 `json`。已有的 API Key 保持有效（迁移的是哈希，不是明文密钥）。
+
+> 迁移工具是 upsert：切到 `postgres` 之后**不要再反复执行**，否则会用 JSON 里的旧值覆盖数据库里的新值（包括把 version 打回去）。
+
+### 文件（Blob）层
+
+模板、报告、看板图片、上传的数据文件统一走 `IBlobStore`（[Blobs.cs](src/ReportStudio.Core/Storage/Blobs.cs)）：
+
+| 区域 | 内容 | 当前实现 |
+| --- | --- | --- |
+| `Template` | 上传的 docx / html / pptx 模板 | 租户目录 `templates/` |
+| `Report` | 生成的 docx / pdf / html / pptx | 租户目录 `reports/` |
+| `Image` | 看板卡片图片 | 租户目录 `images/` |
+| `Upload` | 上传的 xlsx / sqlite | 租户目录 `uploads/` |
+| `Temp` | PDF 转换用的临时 docx 等渲染草稿 | 租户目录 `tmp/`（本机临时目录，不跨节点共享） |
+
+- 读写、列举、删除、存在性、大小/时间都走这个接口；下载（含签名链接）通过 `OpenRead` 流式返回，不再直接拼路径。
+- 名字必须是纯文件名（拒绝 `../` 与路径分隔符），租户隔离由租户路径保证。
+- `LocalPath()` 留给必须吃真实文件的组件（Word COM、ClosedXML、OpenXml）。**这是换成对象存储前要还的技术债**：这些组件需要改成"租约/临时文件"模式。
+- **数据源文件**（`datasources.json` 里的 `filePath` / `extraFiles` / SQLite 连接串）走 `IDataFileStore`：`Exists / LastWriteTime / Size / Lease`。读取（xlsx 解析、SQLite 打开、字段探测）都用 `Lease(reference)` 拿到的路径，读完整释放——本地实现直接给真实路径，换成对象存储后同一接口可以"下载到临时文件、用完删除"，读取代码不用改。
+- 清理（`CleanupService` + `RetentionPolicy`）也改成走 blob：`List` → 按时间判断 → `Delete`；被数据源引用的上传文件按名字保护，临时目录单独按目录清理。
+
+### 多实例的边界（重要）
+
+- **已经共享**：租户、API Key、成员关系、平台账号、五类定义、**渲染任务与快照**。实例 A 上注册账号、改数据源、提交任务或生成快照，实例 B 立刻可见（定义/账号缓存按 `Storage:RefreshSeconds` 刷新；任务与快照按需查库）。同一份定义被两个实例同时保存时，后到的那个拿到 409；同一个任务只会被一个实例渲染。
+- **尚未共享**：文件本体（`uploads/`、`templates/`、`reports/`、`images/`）。它们已经收敛到 `IBlobStore` + `IDataFileStore`，但实现仍是本地目录——多实例部署要求这些目录位于**共享存储**并挂载到同一个 `DataDir`，否则 A 上传的模板 B 渲染时找不到。
+- 因此 `postgres` 后端现在解决的是「**元数据 + 任务 + 快照**在多个节点间一致、任务不会重复也不会丢」；文件层是最后一块（见“后续” stage 4）。
+- 测试：设置 `RS_TEST_PG=<连接串>`（建议指向独立库，例如 `report_studio_tests`）时，`dotnet test` 会额外运行 PostgreSQL 仓储、定义、任务、队列与快照测试；不设置时这些用例自动跳过，其余测试不依赖数据库。
 
 ## 示例数据
 
@@ -819,21 +945,21 @@ server {
 - 数据库数据源会把查询结果读入内存，超大表建议设置“读取行数上限”或在 SQL 中先过滤；连接字符串以明文保存在租户配置中，请使用只读数据库账号。
 - **HTML 模板**是占位符级渲染：只替换 `{{params.*}}` / `{{metric.*}}` / `{{table.*}}`，不支持条件、循环和模板继承；`{{params.*}}` 不做 HTML 转义，请从可信来源填写参数。
 - **PPTX 模板**目前是 MVP：只输出 PPTX；序列表格最多 50 行，文本摘要最多 20 项；表格样式约定依赖名为 `table_style` 的示例表格。
-- 租户数据目前仍是每个租户一份 JSON 文件 + 进程内缓存，**只支持单实例部署**；多实例需要换成数据库或共享存储（见“后续”）。
+- 默认 `json` 后端仍是每个租户一份 JSON 文件 + 进程内缓存，**只支持单实例部署**；`Storage:Provider=postgres` 可把租户、账号、五类定义、渲染任务与快照放到共享数据库（任务用 `SKIP LOCKED` 抢占），但模板 / 上传 / 产出文件仍在本地磁盘——多实例需要共享存储，见 stage 4（“后续”）。
 - PDF 转换串行执行（Word 或 LibreOffice），吞吐有限；高并发建议使用独立转换节点或 Aspose.Words。
 
 ## 后续（服务化路线）
 
-已完成：租户隔离、平台用户登录、API Key、异步渲染任务（docx/pdf/html/pptx）、签名下载、限流、保留清理、上传内容校验、数据库数据源。
+已完成：租户隔离、平台用户登录、API Key、异步渲染任务（docx/pdf/html/pptx）、签名下载、限流、保留清理、上传内容校验、数据库数据源、**可切换存储后端（租户 / 账号 / 五类定义 / 渲染任务 / 快照可落 PostgreSQL；定义带乐观锁，任务用 `SKIP LOCKED` 抢占）**、**文件层收敛到 `IBlobStore`（模板 / 报告 / 图片 / 上传）**；stage 1–4。
 
 建议的下一步：
 
-1. **存储**：`datasources.json` 等迁到 PostgreSQL，加事务、乐观锁、审计与备份。
+1. **对象存储**（暂缓，等真实 endpoint）：实现 `S3BlobStore` + `S3DataFileStore`（租约 = 下载到临时文件，签名下载换成预签名 URL）。接口、租约语义、清理与告警都已就位；`IBlobStore.LocalPath()` 仍是 Word COM / ClosedXML / OpenXml 唯一需要的本地能力，接 S3 时把它换成租约路径即可。
 2. **身份**：邮件验证、SSO、租户内更细粒度权限（当前为 Owner / Member 两级，注册自动建租户）。
-3. **渲染引擎**：已支持 LibreOffice 单机兜底；下一步做转换池 / 水平扩展，或接入 Aspose.Words。
+3. **渲染引擎**：已支持 LibreOffice 单机兜底；下一步做转换池 / 水平扩展（可用 `FOR UPDATE SKIP LOCKED` 让多个 worker 抢任务），或接入 Aspose.Words。
 4. **计费**：按任务/页数计量、配额与套餐、发票。
 5. **数据接入**：对象存储、定时快照、增量同步。
-6. **模板治理**：版本历史、发布/回滚、审核流。
+6. **模板治理**：版本历史、发布/回滚、审核流（`definition.version` 已是基础）。
 7. **可观测性**：OpenTelemetry trace（请求 → 任务 → 渲染）、失败率与队列深度告警。
 
 ## 测试
@@ -844,7 +970,7 @@ dotnet test
 
 测试项目 `tests/ReportStudio.Tests` 使用 xUnit，全部在临时目录中构造数据，不依赖 `data/` 或示例文件，也不依赖 Microsoft Word。
 
-覆盖范围：数值/日期格式化（含 Excel 图表格式代码转换）、派生表达式、标签跨 run 替换、xlsx 读取（多级表头、合并单元格、合计行、类型覆盖）、**多文件合并**（列对齐、缺失列、类型冲突、来源列）、SQLite 数据库数据源、度量值计算（过滤、分组、派生、参数、循环引用、SQL 标量/序列）、表格构建（明细筛选、排序、行数上限、分组聚合、列条件、表达式列、多表关联、SQL 表及校验）、SQL 守卫与参数替换、docx 渲染（行内标签、表格展开、表格定义渲染、警告）、原生图表数据与格式更新、HTML 模板渲染（参数/度量/表格/转义）、PPTX 渲染（文本占位、表格形状、图表序列）、**看板**（卡片数据计算、格式覆盖、HTML/SVG 导出），以及租户隔离（密钥、迁移、路径越界）与签名下载（过期、篡改）。
+覆盖范围：数值/日期格式化（含 Excel 图表格式代码转换）、派生表达式、标签跨 run 替换、xlsx 读取（多级表头、合并单元格、合计行、类型覆盖）、**多文件合并**（列对齐、缺失列、类型冲突、来源列）、SQLite 数据库数据源、度量值计算（过滤、分组、派生、参数、循环引用、SQL 标量/序列）、表格构建（明细筛选、排序、行数上限、分组聚合、列条件、表达式列、多表关联、SQL 表及校验）、SQL 守卫与参数替换、docx 渲染（行内标签、表格展开、表格定义渲染、警告）、原生图表数据与格式更新、HTML 模板渲染（参数/度量/表格/转义）、PPTX 渲染（文本占位、表格形状、图表序列）、**看板**（卡片数据计算、格式覆盖、HTML/SVG 导出），以及租户隔离（密钥、迁移、路径越界）与签名下载（过期、篡改）、保留清理（孤儿上传被删除，被数据源引用的上传保留）、**存储与文件层**（JSON 版本化写入与 409 冲突；PostgreSQL 租户 / 账号 / 定义 / 任务 / 快照仓储、队列抢占与陈旧任务回收；`IBlobStore` 的写读/列举/删除与文件名校验、`IDataFileStore` 的租约语义（含"下载到临时文件"模拟后端）、队列告警阈值规则；设置 `RS_TEST_PG` 时运行 PostgreSQL 部分）。
 
 ## 开发命令
 
@@ -861,6 +987,9 @@ dotnet run --project src\ReportStudio.Web
 # 生成示例模板（需要 Word）
 dotnet run --project tools\TemplateSeed -- "samples\巡检报告模板.docx"
 
+# 租户元数据迁移到 PostgreSQL（详见「存储后端」）
+dotnet run --project tools\StorageMigrate -- --data data --connection "Host=127.0.0.1;Port=5432;Database=report_studio;Username=postgres;Password=***" --create-db
+
 # 前端开发（Vite，默认代理到 http://localhost:5188）
 cd frontend
 yarn install --frozen-lockfile   # 或 npm install
@@ -869,3 +998,10 @@ yarn dev                         # 或 npm run dev
 # 构建前端并输出到 src\ReportStudio.Web\wwwroot（会清空旧产物）
 yarn build                       # 或 npm run build
 ```
+
+> `wwwroot` 是随仓库提交的构建产物，后端直接托管它（`UseStaticFiles`）。改过 `frontend/` 之后必须重新构建并把 `wwwroot` 一起提交，只提交 `.vue`/`.ts` 源码不会改变运行时界面。运行 `yarn build` 前请确认没有第二个人正在改前端，因为它会先清空整个输出目录。
+
+前端工具链的两个坑：
+
+- 如果 `yarn dev` / `yarn build` 报 `Cannot find module ...\node_modules\vite\bin\vite.js`（或 `vue-tsc\bin\vue-tsc.js`），说明 `node_modules` 是从别处拷来的、丢了各依赖包的 `bin/` 目录。`yarn install --frozen-lockfile` 会认为"已是最新"而不修复，执行 **`yarn install --force`** 即可（本仓库已用该命令修复过一次）。
+- `vite` 默认绑定 `localhost`（本机解析为 IPv6 `::1`），用 <http://localhost:5173> 访问；想用 `127.0.0.1` 访问需加参数：`yarn dev --host 127.0.0.1`。
