@@ -92,6 +92,19 @@ public sealed class DataSourceDefinition : IDefinition
     [JsonIgnore]
     public bool IsDerived => string.Equals(Type, "derived", StringComparison.OrdinalIgnoreCase);
 
+    /// <summary>
+    /// A hand-written table: columns and rows typed in the UI (or the very same table produced by
+    /// <see cref="CustomSql"/>). No file or database is involved.
+    /// </summary>
+    [JsonIgnore]
+    public bool IsInline => string.Equals(Type, "inline", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Columns of a hand-written table, in display order.</summary>
+    public List<InlineColumn> InlineColumns { get; set; } = new();
+
+    /// <summary>Rows of a hand-written table; cells are text and converted per column type on read.</summary>
+    public List<List<string?>> InlineRows { get; set; } = new();
+
     [JsonIgnore]
     public bool IsExcel => !IsDatabase && !IsDerived;
 
@@ -112,6 +125,24 @@ public sealed class DataSourceDefinition : IDefinition
     /// <summary>True when this source merges more than one Excel file.</summary>
     [JsonIgnore]
     public bool IsMerged => ExcelFiles.Count > 1;
+}
+
+/// <summary>One column of a hand-written (inline) datasource.</summary>
+public sealed class InlineColumn
+{
+    public string Name { get; set; } = "";
+
+    /// <summary>Text | Number | Date | Bool.</summary>
+    public string Type { get; set; } = "Text";
+
+    /// <summary>Maps loose user input ("数字", "numeric", "date", ...) to a canonical type.</summary>
+    public static string NormalizeType(string? type) => (type ?? "").Trim().ToLowerInvariant() switch
+    {
+        "number" or "numeric" or "数字" => "Number",
+        "date" or "datetime" or "日期" => "Date",
+        "bool" or "boolean" or "布尔" => "Bool",
+        _ => "Text"
+    };
 }
 
 /// <summary>One computed column of a datasource: a SQL scalar expression evaluated per row.</summary>

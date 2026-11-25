@@ -49,6 +49,7 @@ public sealed class XlsxService
     private TableData ReadInternal(DataSourceDefinition ds, HashSet<string> path)
     {
         if (ds.IsDerived) return ReadDerived(ds, path);
+        if (ds.IsInline) return ReadInline(ds);
         if (ds.IsDatabase) return ReadDatabase(ds);
         return ReadFile(ds);
     }
@@ -97,6 +98,94 @@ public sealed class XlsxService
         }
         _cache[key] = new CacheEntry(signature, table);
         return table;
+    }
+
+    /// <summary>
+    /// A hand-written table: either rows typed in the UI (converted per column type) or a
+    /// standalone SQL script with no dependency tables. Never cached — the definition itself is
+    /// the data, so it is cheap to rebuild.
+    /// </summary>
+    private TableData ReadInline(DataSourceDefinition ds)
+    {
+        if (!string.IsNullOrWhiteSpace(ds.CustomSql))
+        {
+            using var db = new DuckDbSession();
+            var scripted = RunScript(db, ds.CustomSql!, ds.Name, warnings: null);
+            return ApplyComputedColumns(scripted, ds);
+        }
+
+        var table = new TableData { Name = ds.Name };
+        var columns = (ds.InlineColumns ?? new List<InlineColumn>())
+            .Where(column => !string.IsNullOrWhiteSpace(column.Name))
+            .ToList();
+        if (columns.Count == 0)
+            throw new InvalidOperationException($"手填表格「{ds.Name}」没有配置列。");
+
+        foreach (var column in columns)
+            table.Columns.Add(new ColumnInfo { Name = column.Name.Trim(), Type = InlineColumn.NormalizeType(column.Type) });
+
+        var warnings = new List<string>();
+        var rows = ds.InlineRows ?? new List<List<string?>>();
+        for (var r = 0; r < rows.Count; r++)
+        {
+            var source = rows[r] ?? new List<string?>();
+            if (source.All(string.IsNullOrWhiteSpace)) continue;
+
+            var values = new object?[columns.Count];
+            for (var c = 0; c < columns.Count; c++)
+            {
+                var raw = c < source.Count ? source[c] : null;
+                values[c] = ParseInlineValue(raw, table.Columns[c].Type, r + 1,
+                    table.Columns[c].Name, warnings);
+            }
+            table.Rows.Add(values);
+        }
+
+        // Cap the noise: repeated bad cells would otherwise flood the preview.
+        if (warnings.Count > 20)
+        {
+            var extra = warnings.Count - 20;
+            warnings = warnings.Take(20).ToList();
+            warnings.Add($"还有 {extra} 个单元格的值无法解析，已置空。");
+        }
+        table.Warnings.AddRange(warnings);
+
+        return ApplyComputedColumns(table, ds);
+    }
+
+
+    private static object? ParseInlineValue(string? raw, string type, int row, string column, List<string> warnings)
+    {
+        var text = (raw ?? "").Trim();
+        if (text.Length == 0) return null;
+
+        switch (type)
+        {
+            case "Number":
+                if (double.TryParse(text, NumberStyles.Float | NumberStyles.AllowThousands,
+                        CultureInfo.InvariantCulture, out var number))
+                    return number;
+                warnings.Add($"第 {row} 行「{column}」不是有效数字：{text}（已置空）");
+                return null;
+
+            case "Date":
+                if (DateTime.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.None, out var date))
+                    return date;
+                warnings.Add($"第 {row} 行「{column}」不是有效日期：{text}（已置空）");
+                return null;
+
+            case "Bool":
+                switch (text.ToLowerInvariant())
+                {
+                    case "true" or "1" or "y" or "yes" or "是": return true;
+                    case "false" or "0" or "n" or "no" or "否": return false;
+                }
+                warnings.Add($"第 {row} 行「{column}」不是有效布尔值：{text}（已置空）");
+                return null;
+
+            default:
+                return text;
+        }
     }
 
     /// <summary>

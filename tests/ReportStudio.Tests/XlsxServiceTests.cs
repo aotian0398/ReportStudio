@@ -334,6 +334,82 @@ public class XlsxServiceTests
         Assert.Equal("汇总", Convert.ToString(table.Rows[2][2]));
     }
 
+    // ------------------------------------------------------------ hand-written tables
+
+    [Fact]
+    public void Inline_table_reads_typed_cells_and_warns_on_bad_values()
+    {
+        var source = new DataSourceDefinition
+        {
+            Id = "ds_inline",
+            Name = "手填",
+            Type = "inline",
+            InlineColumns =
+            {
+                new InlineColumn { Name = "月份", Type = "Text" },
+                new InlineColumn { Name = "数量", Type = "Number" },
+                new InlineColumn { Name = "日期", Type = "Date" },
+                new InlineColumn { Name = "合格", Type = "Bool" }
+            },
+            InlineRows =
+            {
+                new List<string?> { "2026-01", "120", "2026-01-05", "是" },
+                new List<string?> { "2026-02", "abc", "", "否" }
+            }
+        };
+
+        using var env = new TestEnv();
+        var table = new XlsxService(env.Files).Read(source);
+
+        Assert.Equal(new[] { "月份", "数量", "日期", "合格" }, table.Columns.Select(c => c.Name));
+        Assert.Equal(new[] { "Text", "Number", "Date", "Bool" }, table.Columns.Select(c => c.Type));
+        Assert.Equal(2, table.Rows.Count);
+        Assert.Equal(120d, Convert.ToDouble(table.Rows[0][1]));
+        Assert.Equal(new DateTime(2026, 1, 5), table.Rows[0][2]);
+        Assert.Equal(true, table.Rows[0][3]);
+        Assert.Null(table.Rows[1][1]);                       // bad number -> null
+        Assert.Contains(table.Warnings, w => w.Contains("不是有效数字"));
+    }
+
+    [Fact]
+    public void Inline_table_can_be_generated_by_sql()
+    {
+        var source = new DataSourceDefinition
+        {
+            Id = "ds_inline_sql",
+            Name = "SQL 手填",
+            Type = "inline",
+            CustomSql = "SELECT '2026-01' AS \"月份\", 120 AS \"数量\" UNION ALL SELECT '2026-02', 135"
+        };
+
+        using var env = new TestEnv();
+        var table = new XlsxService(env.Files).Read(source);
+
+        Assert.Equal(new[] { "月份", "数量" }, table.Columns.Select(c => c.Name));
+        Assert.Equal(2, table.Rows.Count);
+        Assert.Equal(135d, Convert.ToDouble(table.Rows[1][1]));
+    }
+
+    [Fact]
+    public void Inline_table_supports_computed_columns()
+    {
+        var source = new DataSourceDefinition
+        {
+            Id = "ds_inline_cc",
+            Name = "手填+计算列",
+            Type = "inline",
+            InlineColumns = { new InlineColumn { Name = "数量", Type = "Number" } },
+            InlineRows = { new List<string?> { "5" } },
+            ComputedColumns = { new ComputedColumn { Name = "翻倍", Expression = "\"数量\" * 2" } }
+        };
+
+        using var env = new TestEnv();
+        var table = new XlsxService(env.Files).Read(source);
+
+        Assert.Equal(new[] { "数量", "翻倍" }, table.Columns.Select(c => c.Name));
+        Assert.Equal(10d, Convert.ToDouble(table.Rows[0][1]));
+    }
+
     // ------------------------------------------------------------ computed columns
 
     [Fact]

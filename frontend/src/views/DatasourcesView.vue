@@ -279,6 +279,136 @@
                   </div>
                 </template>
 
+                <template v-else-if="form.type === 'inline'">
+                  <div class="span-2 mb-2">
+                    <v-checkbox
+                      v-model="form.inlineUseSql"
+                      label="用 SQL 生成这张表（勾选后忽略下面的列和数据行）"
+                      density="compact"
+                      hide-details
+                    />
+                    <div v-if="form.inlineUseSql" class="text-caption rs-muted mt-1">
+                      和普通数据源一样支持多条语句（<code>;</code> 分隔），最后一条必须是 <code>SELECT</code> /
+                      <code>WITH</code>；这里没有 <code>__raw</code>，也没有依赖表，就是一个独立的小查询。
+                    </div>
+                  </div>
+
+                  <template v-if="form.inlineUseSql">
+                    <v-textarea
+                      v-model="form.customSql"
+                      label="SQL 定义"
+                      variant="outlined"
+                      rows="8"
+                      class="span-2"
+                      placeholder="SELECT '2026-01' AS 月份, 120 AS 数量 UNION ALL SELECT '2026-02', 135"
+                      hint="示例：SELECT ... UNION ALL SELECT ...，或 VALUES 列表；结果列名就是表头。"
+                      persistent-hint
+                    />
+                  </template>
+
+                  <template v-else>
+                    <div class="span-2 rs-form-section">
+                      <div class="rs-form-section-title">列（表头）</div>
+                      <div
+                        v-for="(col, idx) in form.inlineColumns"
+                        :key="'ic' + idx"
+                        class="d-flex ga-2 align-center mb-2 flex-wrap"
+                      >
+                        <v-text-field
+                          v-model="col.name"
+                          label="列名"
+                          density="compact"
+                          variant="outlined"
+                          hide-details
+                          style="max-width: 220px"
+                        />
+                        <v-select
+                          v-model="col.type"
+                          :items="inlineTypeOptions"
+                          item-title="title"
+                          item-value="value"
+                          label="类型"
+                          density="compact"
+                          variant="outlined"
+                          hide-details
+                          style="max-width: 140px"
+                        />
+                        <v-btn
+                          icon="mdi-delete-outline"
+                          size="small"
+                          variant="text"
+                          color="error"
+                          @click="removeInlineColumn(idx)"
+                        />
+                      </div>
+                      <v-btn size="small" variant="outlined" prepend-icon="mdi-plus" @click="addInlineColumn">
+                        添加列
+                      </v-btn>
+                    </div>
+
+                    <div class="span-2 rs-form-section">
+                      <div class="rs-form-section-title">数据行（{{ form.inlineRows.length }} 行）</div>
+                      <div style="overflow: auto; max-height: 340px">
+                        <table class="inline-grid">
+                          <thead>
+                            <tr>
+                              <th>#</th>
+                              <th v-for="(col, ci) in form.inlineColumns" :key="'h' + ci">
+                                {{ col.name || `列${ci + 1}` }}
+                              </th>
+                              <th />
+                            </tr>
+                          </thead>
+                          <tbody>
+                            <tr v-for="(row, ri) in form.inlineRows" :key="'r' + ri">
+                              <td class="text-caption rs-muted">{{ ri + 1 }}</td>
+                              <td v-for="(_, ci) in form.inlineColumns" :key="'c' + ci">
+                                <v-text-field
+                                  v-model="row[ci]"
+                                  density="compact"
+                                  variant="plain"
+                                  hide-details
+                                  style="min-width: 120px"
+                                />
+                              </td>
+                              <td>
+                                <v-btn
+                                  icon="mdi-delete-outline"
+                                  size="x-small"
+                                  variant="text"
+                                  color="error"
+                                  @click="form.inlineRows.splice(ri, 1)"
+                                />
+                              </td>
+                            </tr>
+                          </tbody>
+                        </table>
+                      </div>
+                      <div class="d-flex ga-2 mt-2 flex-wrap align-center">
+                        <v-btn size="small" variant="outlined" prepend-icon="mdi-plus" @click="addInlineRow">
+                          添加行
+                        </v-btn>
+                        <v-btn size="small" variant="outlined" prepend-icon="mdi-content-paste" @click="importInlineText">
+                          粘贴导入
+                        </v-btn>
+                        <v-btn size="small" variant="text" @click="form.inlineRows = []">清空行</v-btn>
+                      </div>
+                      <v-textarea
+                        v-model="inlineImportText"
+                        label="粘贴表格文本（首行表头，Tab 或逗号分隔）"
+                        variant="outlined"
+                        density="compact"
+                        rows="3"
+                        class="mt-2"
+                        hide-details
+                      />
+                      <div class="text-caption rs-muted mt-2">
+                        也可以先粘贴再点「粘贴导入」：自动识别列名和类型（数字 / 日期 / 文本），覆盖上面的列与数据行。
+                      </div>
+                    </div>
+                  </template>
+                </template>
+
                 <template v-else>
                   <div v-if="form.type === 'sqlite'" class="span-2">
                     <div class="text-body-2 mb-1">SQLite 数据库文件（相对 data 目录或绝对路径）</div>
@@ -585,6 +715,8 @@ type DataSource = {
   rowFilterSql?: string | null
   customSql?: string | null
   computedColumns?: { name?: string; expression?: string; format?: string | null }[]
+  inlineColumns?: { name?: string; type?: string }[]
+  inlineRows?: (string | null)[][]
   updatedAt?: string
   version?: number
 }
@@ -594,6 +726,7 @@ const typeOptions = [
   { title: 'MySQL / MariaDB', value: 'mysql' },
   { title: 'SQLite', value: 'sqlite' },
   { title: '其他数据源（SQL 派生）', value: 'derived' },
+  { title: '手填表格（无需上传）', value: 'inline' },
 ]
 
 const loading = ref(true)
@@ -643,7 +776,16 @@ const testingConnection = ref(false)
 const fileInputRef = ref<HTMLInputElement | null>(null)
 
 const isDerived = computed(() => form.value.type === 'derived')
-const isDb = computed(() => !isDerived.value && form.value.type !== 'excel')
+const isInline = computed(() => form.value.type === 'inline')
+const isDb = computed(() => !isDerived.value && !isInline.value && form.value.type !== 'excel')
+
+/// Hand-written tables: Text / Number / Date / Bool per column.
+const inlineTypeOptions = [
+  { title: '文本', value: 'Text' },
+  { title: '数字', value: 'Number' },
+  { title: '日期', value: 'Date' },
+  { title: '布尔', value: 'Bool' },
+]
 const isSqlite = computed(() => form.value.type === 'sqlite')
 const isMySql = computed(() => form.value.type === 'mysql')
 
@@ -653,6 +795,55 @@ const derivedSourceOptions = computed(() =>
     .filter((d) => d.id !== (form.value.id || '').trim())
     .map((d) => ({ title: `${d.name}（${d.id}）`, value: d.id })),
 )
+
+const inlineImportText = ref('')
+
+function addInlineColumn() {
+  form.value.inlineColumns.push({ name: '', type: 'Text' })
+  for (const row of form.value.inlineRows) row.push('')
+}
+
+function removeInlineColumn(index: number) {
+  form.value.inlineColumns.splice(index, 1)
+  for (const row of form.value.inlineRows) row.splice(index, 1)
+}
+
+function addInlineRow() {
+  form.value.inlineRows.push(form.value.inlineColumns.map(() => ''))
+}
+
+
+function guessInlineType(value: string): string {
+  const text = (value || '').trim()
+  if (!text) return 'Text'
+  if (/^-?\d+([.,]\d+)?$/.test(text)) return 'Number'
+  if (/^\d{4}[-/]\d{1,2}[-/]\d{1,2}([ T].*)?$/.test(text)) return 'Date'
+  return 'Text'
+}
+
+/// Parses pasted TSV/CSV: first line is the header, the rest are rows.
+function importInlineText() {
+  const text = (inlineImportText.value || '').replace(/\r\n/g, '\n').trim()
+  if (!text) {
+    modalError.value = '请先粘贴表格文本'
+    return
+  }
+  const lines = text.split('\n').filter((line) => line.trim().length > 0)
+  const split = (line: string) => (line.includes('\t') ? line.split('\t') : line.split(','))
+  const header = split(lines[0]).map((cell) => cell.trim())
+  if (!header.length) {
+    modalError.value = '没有解析到表头'
+    return
+  }
+  const body = lines.slice(1).map((line) => split(line).map((cell) => cell.trim()))
+  form.value.inlineColumns = header.map((name, index) => ({
+    name: name || `列${index + 1}`,
+    type: guessInlineType(body[0]?.[index] ?? ''),
+  }))
+  form.value.inlineRows = body.map((cells) => header.map((_, index) => cells[index] ?? ''))
+  inlineImportText.value = ''
+  modalError.value = ''
+}
 
 const previewOpen = ref(false)
 const previewLoading = ref(false)
@@ -687,35 +878,38 @@ const filteredDatasources = computed(() => {
 
 function sourceTypeOf(ds: DataSource): string {
   const type = (ds.type || 'excel').toLowerCase()
-  return type === 'mysql' || type === 'sqlite' || type === 'derived' ? type : 'excel'
+  return type === 'mysql' || type === 'sqlite' || type === 'derived' || type === 'inline' ? type : 'excel'
 }
 
 function sourceTypeLabel(ds: DataSource): string {
   const type = sourceTypeOf(ds)
   if (type === 'mysql') return 'MySQL'
   if (type === 'sqlite') return 'SQLite'
-  return type === 'derived' ? 'SQL 派生' : 'Excel'
+  if (type === 'derived') return 'SQL 派生'
+  return type === 'inline' ? '手填表' : 'Excel'
 }
 
 function sourceTypeColor(ds: DataSource): string {
   const type = sourceTypeOf(ds)
   if (type === 'mysql') return 'orange'
   if (type === 'sqlite') return 'blue'
-  return type === 'derived' ? 'deep-purple' : 'teal'
+  if (type === 'derived') return 'deep-purple'
+  return type === 'inline' ? 'cyan' : 'teal'
 }
 
 function sourceTypeIcon(ds: DataSource): string {
   const type = sourceTypeOf(ds)
   if (type === 'excel') return 'mdi-microsoft-excel'
   if (type === 'sqlite') return 'mdi-database-outline'
-  return type === 'derived' ? 'mdi-source-branch' : 'mdi-database'
+  if (type === 'derived') return 'mdi-source-branch'
+  return type === 'inline' ? 'mdi-table-edit' : 'mdi-database'
 }
 
 function sourceTypeIconClass(ds: DataSource): string {
   const type = sourceTypeOf(ds)
   if (type === 'mysql') return 'orange'
   if (type === 'sqlite') return 'blue'
-  return type === 'derived' ? 'purple' : ''
+  return type === 'derived' ? 'purple' : type === 'inline' ? 'blue' : ''
 }
 
 function sourceLocation(ds: DataSource): string {
@@ -725,6 +919,10 @@ function sourceLocation(ds: DataSource): string {
   if (type === 'derived') {
     const count = (ds.sourceIds || []).length
     return count > 0 ? `依赖 ${count} 个数据源` : '未选择依赖数据源'
+  }
+  if (type === 'inline') {
+    if (ds.customSql) return 'SQL 生成'
+    return `${(ds.inlineRows || []).length} 行 × ${(ds.inlineColumns || []).length} 列`
   }
   const base = fileNameOnly(ds.filePath) || ds.filePath || '未设置文件'
   const extra = (ds.extraFiles || []).length
@@ -740,6 +938,9 @@ function sourceDetail(ds: DataSource): string {
   }
   if (type === 'derived') {
     return [ds.customSql ? 'SQL 派生' : '未填写 SQL', ds.description].filter(Boolean).join(' · ')
+  }
+  if (type === 'inline') {
+    return [ds.customSql ? 'SQL 生成' : '手填数据', ds.description].filter(Boolean).join(' · ')
   }
   const sheet = ds.sheet ? `工作表：${ds.sheet}` : ''
   return [sheet, ds.description].filter(Boolean).join(' · ') || ds.filePath
@@ -789,7 +990,11 @@ function openNew() {
     customSql: '',
     sourceIds: [],
     computedColumns: [],
+    inlineColumns: [{ name: '', type: 'Text' }],
+    inlineRows: [],
+    inlineUseSql: false,
   }
+  inlineImportText.value = ''
   extraPathInput.value = ''
   modalOpen.value = true
 }
@@ -826,6 +1031,13 @@ function openEdit(ds: DataSource) {
     computedColumns: Array.isArray(ds.computedColumns)
       ? ds.computedColumns.map((c: any) => ({ name: c.name || '', expression: c.expression || '', format: c.format || '' }))
       : [],
+    inlineColumns: Array.isArray(ds.inlineColumns)
+      ? ds.inlineColumns.map((c: any) => ({ name: c.name || '', type: c.type || 'Text' }))
+      : [],
+    inlineRows: Array.isArray(ds.inlineRows)
+      ? ds.inlineRows.map((row: any[]) => (row || []).map((cell) => (cell == null ? '' : String(cell))))
+      : [],
+    inlineUseSql: !!ds.customSql,
   }
   extraPathInput.value = ''
   modalOpen.value = true
@@ -855,6 +1067,14 @@ function baseDefinition(): any {
     sheet: (form.value.sheet || '').trim(),
     headerRow: Number(form.value.headerRow) || 1,
     sourceIds: isDerived.value ? (form.value.sourceIds || []).filter(Boolean) : [],
+    inlineColumns: isInline.value && !form.value.inlineUseSql
+      ? (form.value.inlineColumns || [])
+          .filter((c: any) => (c?.name || '').trim())
+          .map((c: any) => ({ name: c.name.trim(), type: c.type || 'Text' }))
+      : [],
+    inlineRows: isInline.value && !form.value.inlineUseSql
+      ? (form.value.inlineRows || []).map((row: any[]) => (row || []).map((cell: any) => (cell == null || cell === '' ? null : String(cell))))
+      : [],
     computedColumns: (form.value.computedColumns || [])
       .filter((c: any) => (c?.name || '').trim() || (c?.expression || '').trim())
       .map((c: any) => ({
@@ -871,7 +1091,9 @@ function fullDefinition(): any {
     selectedColumns: form.value.selectedColumns || [],
     filters: form.value.filters || [],
     rowFilterSql: (form.value.rowFilterSql || '').trim() || null,
-    customSql: (form.value.customSql || '').trim() || null,
+    customSql: isInline.value && !form.value.inlineUseSql
+      ? null
+      : (form.value.customSql || '').trim() || null,
   }
 }
 
@@ -1015,11 +1237,11 @@ async function loadColumns() {
 }
 
 async function previewFromForm() {
-  if (!isDb.value && !form.value.filePath?.trim()) {
+  if (!isDb.value && !isInline.value && !form.value.filePath?.trim()) {
     modalError.value = '请先填写文件路径'
     return
   }
-  if (!isDb.value && !form.value.sheet?.trim()) {
+  if (!isDb.value && !isInline.value && !form.value.sheet?.trim()) {
     modalError.value = '请先选择工作表'
     return
   }
@@ -1144,6 +1366,30 @@ async function save() {
     if (!form.value.customSql?.trim()) {
       modalError.value = '请填写派生 SQL'
       return
+    }
+  } else if (isInline.value) {
+    if (form.value.inlineUseSql) {
+      if (!form.value.customSql?.trim()) {
+        modalError.value = '请填写用于生成表格的 SQL'
+        return
+      }
+    } else {
+      const columns = (form.value.inlineColumns || []).filter((c: any) => (c?.name || '').trim())
+      if (!columns.length) {
+        modalError.value = '手填表格至少需要一个列名'
+        return
+      }
+      const names = columns.map((c: any) => c.name.trim().toLowerCase())
+      if (new Set(names).size !== names.length) {
+        modalError.value = '列名重复'
+        return
+      }
+      for (let i = 0; i < (form.value.inlineRows || []).length; i += 1) {
+        if ((form.value.inlineRows[i] || []).length > form.value.inlineColumns.length) {
+          modalError.value = `第 ${i + 1} 行的单元格数量多于列数`
+          return
+        }
+      }
     }
   } else if (!isDb.value) {
     if (!form.value.filePath?.trim()) {
@@ -1310,3 +1556,24 @@ function copyTag(ds: DataSource) {
 
 onMounted(load)
 </script>
+<style scoped>
+.inline-grid {
+  border-collapse: collapse;
+  width: 100%;
+}
+
+.inline-grid th,
+.inline-grid td {
+  border-bottom: 1px solid rgba(128, 128, 128, 0.25);
+  padding: 2px 6px;
+  text-align: left;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+
+.inline-grid th {
+  font-size: 12px;
+  font-weight: 600;
+  opacity: 0.7;
+}
+</style>

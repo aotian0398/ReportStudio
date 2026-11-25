@@ -143,6 +143,44 @@ public static class ApiEndpoints
                 input.Filters = new List<FilterDefinition>();
                 input.RowFilterSql = null;
             }
+            else if (input.Type == "inline")
+            {
+                // A hand-written table reads no file and no database: columns/rows (or a
+                // standalone SQL script) are the whole definition.
+                input.FilePath = "";
+                input.ExtraFiles = new List<string>();
+                input.ConnectionString = null;
+                input.Table = null;
+                input.DbSql = null;
+                input.MaxRows = null;
+                input.Sheet = "";
+                input.Range = null;
+                input.DataStartRow = null;
+                input.SelectedColumns = new List<string>();
+                input.Filters = new List<FilterDefinition>();
+                input.RowFilterSql = null;
+
+                input.InlineColumns = (input.InlineColumns ?? new List<InlineColumn>())
+                    .Where(column => column is not null &&
+                                     (!string.IsNullOrWhiteSpace(column.Name) || !string.IsNullOrWhiteSpace(column.Type)))
+                    .Select(column => new InlineColumn
+                    {
+                        Name = (column.Name ?? "").Trim(),
+                        Type = InlineColumn.NormalizeType(column.Type)
+                    })
+                    .ToList();
+                input.InlineRows = (input.InlineRows ?? new List<List<string?>>())
+                    .Where(row => row is not null && row.Any(cell => !string.IsNullOrWhiteSpace(cell)))
+                    .Select(row => row.Select(cell => string.IsNullOrWhiteSpace(cell) ? null : cell!.Trim()).ToList())
+                    .ToList();
+
+                // SQL mode: the script defines the table, typed rows are ignored.
+                if (!string.IsNullOrWhiteSpace(input.CustomSql))
+                {
+                    input.InlineColumns = new List<InlineColumn>();
+                    input.InlineRows = new List<List<string?>>();
+                }
+            }
 
             // Computed columns: trimmed, de-duplicated and validated up front so a bad
             // expression fails the save instead of the next read.
@@ -872,6 +910,38 @@ public static class ApiEndpoints
             return FindDependencyCycle(input, store);
         }
 
+        if (type == "inline")
+        {
+            if (!string.IsNullOrWhiteSpace(input.CustomSql))
+            {
+                try { SqlGuard.ValidateScript(input.CustomSql, $"数据源「{input.Name}」的 SQL"); }
+                catch (Exception ex) { return ex.Message; }
+                return null;
+            }
+
+            if (input.InlineColumns is null || input.InlineColumns.Count == 0) return "手填表格至少需要一列";
+            if (input.InlineColumns.Count > 50) return "手填表格最多 50 列";
+
+            var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var column in input.InlineColumns)
+            {
+                if (column.Name.Length == 0) return "每一列都需要填写列名";
+                if (column.Name.Length > 60) return $"列名太长：{column.Name}";
+                if (!names.Add(column.Name)) return $"列名重复：{column.Name}";
+            }
+
+            var rows = input.InlineRows ?? new List<List<string?>>();
+            if (rows.Count > 5000) return "手填表格最多 5000 行";
+            for (var i = 0; i < rows.Count; i++)
+            {
+                if (rows[i].Count > input.InlineColumns.Count)
+                    return $"第 {i + 1} 行的单元格数量多于列数（{rows[i].Count} > {input.InlineColumns.Count}）";
+                if (rows[i].Any(cell => (cell ?? "").Length > 500))
+                    return $"第 {i + 1} 行有单元格超过 500 个字符";
+            }
+            return null;
+        }
+
         if (type == "sqlite")
         {
             if (string.IsNullOrWhiteSpace(input.ConnectionString))
@@ -952,7 +1022,9 @@ public static class ApiEndpoints
         {
             "sqlite" or "sqlite3" => "sqlite",
             "mysql" or "mariadb" => "mysql",
-            "derived" or "sql" or "source" or "datasource" => "derived",
+            "derived" or "source" or "datasource" => "derived",
+            "inline" or "manual" or "handwritten" or "rows" or "手填" => "inline",
+            "sqlscript" => "derived",
             _ => "excel"
         };
 
