@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>ReportStudio.Tools.StorageMigrate</RootNamespace>
+    <AssemblyName>StorageMigrate</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\ReportStudio.Core\ReportStudio.Core.csproj" />
+  </ItemGroup>
+
+</Project>
