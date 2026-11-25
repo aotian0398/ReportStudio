@@ -75,24 +75,45 @@ public class SqlGuardTests
     }
 
     [Fact]
-    public void Script_allows_create_or_replace_and_drop()
+    public void Script_allows_alter_update_and_insert()
     {
         var statements = SqlGuard.ValidateScript(
-            "CREATE TABLE t (a INT); CREATE OR REPLACE TEMP TABLE t AS SELECT 1 AS a; DROP TABLE IF EXISTS t; SELECT 1 AS a",
+            """
+            CREATE TABLE t (a INT);
+            CREATE OR REPLACE TEMP TABLE t AS SELECT 1 AS a;
+            ALTER TABLE t ADD COLUMN b VARCHAR;
+            UPDATE t SET b = 'x';
+            INSERT INTO t VALUES (2, 'y');
+            SELECT a, b FROM t
+            """,
             "测试");
 
-        Assert.Equal(4, statements.Count);
+        Assert.Equal(6, statements.Count);
     }
 
     [Theory]
-    [InlineData("SELECT 1; DROP TABLE t")]              // last statement must return rows
-    [InlineData("CREATE TEMP TABLE t AS SELECT 1 AS a")] // ditto
-    [InlineData("DELETE FROM t")]
+    [InlineData("CREATE TEMP TABLE t AS SELECT 1 AS a")]  // last statement must return rows
+    [InlineData("SELECT 1; DROP TABLE t")]                // DROP is forbidden anywhere
+    [InlineData("DROP TABLE t; SELECT 1")]
+    [InlineData("DELETE FROM t; SELECT 1")]
+    [InlineData("ALTER TABLE t DROP COLUMN a; SELECT 1")] // ALTER may not drop anything
     [InlineData("INSERT INTO t VALUES (1)")]
     [InlineData("ATTACH 'x.db'")]
     [InlineData("COPY t TO 'x.csv'")]
     public void Script_rejects_unsupported_statements(string sql) =>
         Assert.Throws<InvalidOperationException>(() => SqlGuard.ValidateScript(sql, "测试"));
+
+    [Fact]
+    public void Delete_and_drop_are_reported_explicitly()
+    {
+        var delete = Assert.Throws<InvalidOperationException>(() =>
+            SqlGuard.ValidateScript("DELETE FROM t; SELECT 1", "测试"));
+        Assert.Contains("禁止使用 DELETE / DROP", delete.Message);
+
+        var drop = Assert.Throws<InvalidOperationException>(() =>
+            SqlGuard.ValidateScript("DROP TABLE t; SELECT 1", "测试"));
+        Assert.Contains("禁止使用 DELETE / DROP", drop.Message);
+    }
 
     [Fact]
     public void Script_rejects_an_empty_script() =>

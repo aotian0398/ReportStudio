@@ -9,9 +9,10 @@ namespace ReportStudio.Data;
 /// <para>
 /// <see cref="Validate"/> keeps the single-statement rule used by metrics and tables.
 /// <see cref="ValidateScript"/> allows a datasource script — several statements separated by
-/// <c>;</c> — but only statements that cannot reach outside the in-memory DuckDB database:
-/// <c>SELECT</c> / <c>WITH</c>, <c>CREATE [OR REPLACE] [TEMP] TABLE ... AS ...</c> and
-/// <c>DROP TABLE [IF EXISTS] ...</c>. The last statement must return rows.
+/// <c>;</c> — but only statements that stay inside the in-memory DuckDB database:
+/// <c>SELECT</c> / <c>WITH</c>, <c>CREATE [OR REPLACE] [TEMP] TABLE ... AS ...</c>,
+/// <c>ALTER TABLE ... ADD ...</c>, <c>UPDATE ...</c> and <c>INSERT INTO ...</c>.
+/// <c>DELETE</c> and <c>DROP</c> are always rejected. The last statement must return rows.
 /// </para>
 /// DuckDB also runs with external access disabled (see <see cref="DuckDbSession"/>).
 /// </summary>
@@ -21,9 +22,17 @@ public static class SqlGuard
         @"^CREATE\s+(OR\s+REPLACE\s+)?(TEMP\s+|TEMPORARY\s+)?TABLE\s+(IF\s+NOT\s+EXISTS\s+)?",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
-    private static readonly Regex DropTableScript = new(
-        @"^DROP\s+TABLE\s+(IF\s+EXISTS\s+)?",
-        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    private static readonly Regex AlterTableScript = new(
+        @"^ALTER\s+TABLE\b", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    private static readonly Regex UpdateScript = new(
+        @"^UPDATE\s+\S", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    private static readonly Regex InsertScript = new(
+        @"^INSERT\s+INTO\b", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    /// <summary>ALTER TABLE is allowed, but not when it drops something.</summary>
+    private static readonly Regex DropKeyword = new(@"\bDROP\b", RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
     /// <summary>Single SELECT/WITH statement (metrics, tables, database source queries).</summary>
     public static string Validate(string? sql, string owner)
@@ -58,17 +67,25 @@ public static class SqlGuard
         {
             var statement = statements[i];
             var keyword = FirstKeyword(statement);
+            var body = StripLeadingComments(statement);
+
+            if (keyword is "DELETE" or "DROP" || (keyword == "ALTER" && DropKeyword.IsMatch(body)))
+                throw new InvalidOperationException($"{owner} 的第 {i + 1} 条语句禁止使用 DELETE / DROP。");
+
             var allowed = keyword switch
             {
                 "SELECT" or "WITH" => true,
-                "CREATE" => CreateTableScript.IsMatch(StripLeadingComments(statement)),
-                "DROP" => DropTableScript.IsMatch(StripLeadingComments(statement)),
+                "CREATE" => CreateTableScript.IsMatch(body),
+                "ALTER" => AlterTableScript.IsMatch(body),
+                "UPDATE" => UpdateScript.IsMatch(body),
+                "INSERT" => InsertScript.IsMatch(body),
                 _ => false
             };
 
             if (!allowed)
                 throw new InvalidOperationException(
-                    $"{owner} 的第 {i + 1} 条语句不支持：只允许 SELECT / WITH、CREATE [OR REPLACE] [TEMP] TABLE ... AS ...、DROP TABLE。");
+                    $"{owner} 的第 {i + 1} 条语句不支持：只允许 SELECT / WITH、CREATE [OR REPLACE] [TEMP] TABLE ... AS ...、" +
+                    "ALTER TABLE ... ADD ...、UPDATE ...、INSERT INTO ...；DELETE 与 DROP 一律禁止。");
         }
 
         var lastKeyword = FirstKeyword(statements[^1]);

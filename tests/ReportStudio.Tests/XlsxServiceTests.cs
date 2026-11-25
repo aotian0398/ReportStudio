@@ -307,6 +307,34 @@ public class XlsxServiceTests
     }
 
     [Fact]
+    public void Custom_sql_script_supports_alter_update_and_insert()
+    {
+        using var env = new TestEnv();
+        var source = new DataSourceDefinition
+        {
+            Id = "ds_stage",
+            Name = "加工脚本",
+            FilePath = "samples/测试明细.xlsx",
+            Sheet = "明细",
+            CustomSql = """
+                CREATE TEMP TABLE stage AS SELECT "名称", "数量" FROM __raw WHERE "数量" >= 2;
+                ALTER TABLE stage ADD COLUMN "标记" VARCHAR;
+                UPDATE stage SET "标记" = '大额';
+                INSERT INTO stage VALUES ('合计', 99, '汇总');
+                SELECT "名称", "数量", "标记" FROM stage ORDER BY "名称"
+                """
+        };
+
+        var table = new XlsxService(env.Files).Read(source);
+
+        Assert.Equal(new[] { "名称", "数量", "标记" }, table.Columns.Select(c => c.Name));
+        Assert.Equal(3, table.Rows.Count);
+        Assert.Equal(new[] { "B", "C", "合计" }, table.Rows.Select(r => Convert.ToString(r[0])));
+        Assert.Equal("大额", Convert.ToString(table.Rows[0][2]));
+        Assert.Equal("汇总", Convert.ToString(table.Rows[2][2]));
+    }
+
+    [Fact]
     public void Custom_sql_script_must_end_with_a_query()
     {
         using var env = new TestEnv();
