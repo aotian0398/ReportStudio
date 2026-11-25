@@ -129,6 +129,7 @@ public sealed class DocxRenderer
                 {
                     var clone = (TableRow)row.CloneNode(true);
                     FillRow(clone, keys, data, i, warnings);
+                    if (i == data.SummaryRowIndex && data.SummaryRowBold) MakeRowBold(clone);
                     PreventRowSplit(clone);
                     row.InsertBeforeSelf(clone);
                 }
@@ -167,6 +168,16 @@ public sealed class DocxRenderer
                 var value = data.Rows[index][col];
                 return TableFormatting.FormatCell(data, col, value, format);
             });
+        }
+    }
+
+    /// <summary>Renders the totals row bold (it is still a normal data row of the template).</summary>
+    private static void MakeRowBold(TableRow row)
+    {
+        foreach (var run in row.Descendants<Run>())
+        {
+            run.RunProperties ??= new RunProperties();
+            run.RunProperties.Bold = new Bold();
         }
     }
 

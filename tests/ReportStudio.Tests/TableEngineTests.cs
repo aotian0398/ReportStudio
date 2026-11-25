@@ -554,6 +554,124 @@ public class TableEngineTests
         Assert.Equal(5, data.Rows.Count);   // 甲(2×2) + 乙(1×1)
     }
 
+    // ------------------------------------------------------------ summary row
+
+    [Fact]
+    public void Summary_row_is_appended_with_default_sums()
+    {
+        using var env = new TestEnv();
+        var definition = Detail(
+            new TableColumn { Name = "名称", Kind = "field", Field = "名称" },
+            new TableColumn { Name = "数量", Kind = "field", Field = "数量" });
+        definition.SummaryRow = new TableSummaryRow { Label = "合计", LabelColumn = "名称" };
+
+        var data = Build(env, definition);
+
+        Assert.Equal(4, data.Rows.Count);           // 3 data rows + totals
+        Assert.Equal(3, data.SummaryRowIndex);
+        Assert.True(data.SummaryRowBold);
+        Assert.Equal("合计", data.Rows[3][0]);
+        Assert.Equal(6d, Convert.ToDouble(data.Rows[3][1]));
+    }
+
+    [Fact]
+    public void Summary_row_can_be_placed_at_the_top()
+    {
+        using var env = new TestEnv();
+        var definition = Detail(
+            new TableColumn { Name = "名称", Kind = "field", Field = "名称" },
+            new TableColumn { Name = "数量", Kind = "field", Field = "数量" });
+        definition.SummaryRow = new TableSummaryRow
+        {
+            Position = "top", Label = "总计", LabelColumn = "名称", Style = "normal"
+        };
+
+        var data = Build(env, definition);
+
+        Assert.Equal(0, data.SummaryRowIndex);
+        Assert.False(data.SummaryRowBold);
+        Assert.Equal("总计", data.Rows[0][0]);
+        Assert.Equal(6d, Convert.ToDouble(data.Rows[0][1]));
+    }
+
+    [Fact]
+    public void Summary_row_is_not_limited_by_the_row_cap()
+    {
+        using var env = new TestEnv();
+        var definition = Detail(new TableColumn { Name = "名称", Kind = "field", Field = "名称" });
+        definition.Limit = 2;
+        definition.SummaryRow = new TableSummaryRow { Label = "合计", LabelColumn = "名称" };
+
+        var data = Build(env, definition);
+
+        Assert.Equal(3, data.Rows.Count);           // 2 data rows + totals
+        Assert.Equal(2, data.SummaryRowIndex);
+        Assert.Equal("合计", data.Rows[2][0]);
+    }
+
+    [Fact]
+    public void Summary_row_supports_aggregates_expressions_and_text()
+    {
+        using var env = new TestEnv();
+        var definition = new TableDefinition
+        {
+            Id = "tbl_sum_group", Name = "分组汇总+合计", SourceId = TestEnv.SourceId,
+            GroupBy = "类别",
+            Columns =
+            {
+                new TableColumn { Name = "送检数", Kind = "agg", Agg = "count" },
+                new TableColumn { Name = "名单", Kind = "agg", Agg = "concat", Field = "名称" }
+            },
+            SummaryRow = new TableSummaryRow
+            {
+                Label = "合计", LabelColumn = "类别",
+                Columns =
+                {
+                    new SummaryColumn { Name = "送检数", Expression = "SUM(\"送检数\")" },
+                    new SummaryColumn { Name = "名单", Text = "—" }
+                }
+            }
+        };
+
+        var data = Build(env, definition);
+
+        Assert.Equal(3, data.Rows.Count);                       // 甲、乙 + totals
+        var summary = data.Rows[2];
+        Assert.Equal("合计", summary[0]);
+        Assert.Equal(3d, Convert.ToDouble(summary[1]));
+        Assert.Equal("—", Convert.ToString(summary[2]));
+    }
+
+    [Fact]
+    public void Summary_row_is_skipped_for_empty_results()
+    {
+        using var env = new TestEnv();
+        var definition = Detail(new TableColumn { Name = "名称", Kind = "field", Field = "名称" });
+        definition.Filters.Add(new FilterDefinition { Field = "名称", Operator = "=", Value = "没有这个" });
+        definition.SummaryRow = new TableSummaryRow { Label = "合计", LabelColumn = "名称" };
+
+        var data = Build(env, definition);
+
+        Assert.Empty(data.Rows);
+        Assert.Equal(-1, data.SummaryRowIndex);
+    }
+
+    [Fact]
+    public void Summary_row_reports_unknown_columns()
+    {
+        using var env = new TestEnv();
+        var definition = Detail(new TableColumn { Name = "数量", Kind = "field", Field = "数量" });
+        definition.SummaryRow = new TableSummaryRow
+        {
+            Label = "合计", LabelColumn = "数量",
+            Columns = { new SummaryColumn { Name = "不存在", Agg = "sum" } }
+        };
+
+        var data = Build(env, definition);
+
+        Assert.Contains(data.Warnings, w => w.Contains("不在表格结果中"));
+    }
+
     // ------------------------------------------------------------ raw SQL
 
     [Fact]

@@ -116,9 +116,13 @@ public sealed class HtmlTemplateRenderer
         foreach (var column in data.Columns)
             sb.Append("<th>").Append(WebUtility.HtmlEncode(column.Name)).Append("</th>");
         sb.Append("</tr></thead><tbody>");
-        foreach (var row in data.Rows)
+        for (var r = 0; r < data.Rows.Count; r++)
         {
-            sb.Append("<tr>");
+            var row = data.Rows[r];
+            var isSummary = r == data.SummaryRowIndex;
+            sb.Append(isSummary && data.SummaryRowBold
+                ? "<tr style=\"font-weight:600;background:#f5f5f5;\">"
+                : "<tr>");
             for (var c = 0; c < row.Length; c++)
                 sb.Append("<td>").Append(WebUtility.HtmlEncode(TableFormatting.FormatCell(data, c, row[c]))).Append("</td>");
             sb.Append("</tr>");

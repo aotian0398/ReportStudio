@@ -67,12 +67,132 @@ public sealed class TableEngine
                 ? BuildSql(definition, db, parameters, snapshots)
                 : BuildStructured(definition, db, parameters, snapshots, path);
             ApplyDefaultNumberFormat(result, definition);
+            ApplySummaryRow(result, definition, db);
             return result;
         }
         finally
         {
             path.Remove(definition.Id);
         }
+    }
+
+    /// <summary>
+    /// Adds the configured totals row. It is inserted after ordering and limiting — so it never
+    /// competes with a data row for a slot — and its cells are aggregated in DuckDB over the
+    /// finished result (which is exactly what grouped tables need for a grand total).
+    /// </summary>
+    private static void ApplySummaryRow(TableData result, TableDefinition definition, DuckDbSession db)
+    {
+        var summary = definition.SummaryRow;
+        if (summary is null || result.Columns.Count == 0 || result.Rows.Count == 0) return;
+
+        var label = string.IsNullOrWhiteSpace(summary.Label) ? "合计" : summary.Label.Trim();
+        var labelIndex = string.IsNullOrWhiteSpace(summary.LabelColumn)
+            ? 0
+            : result.IndexOf(summary.LabelColumn!);
+        if (labelIndex < 0)
+        {
+            result.Warnings.Add($"汇总行：标签列「{summary.LabelColumn}」不存在，已使用第一列。");
+            labelIndex = 0;
+        }
+
+        var configured = (summary.Columns ?? new List<SummaryColumn>())
+            .Where(column => column is not null && !string.IsNullOrWhiteSpace(column.Name))
+            .ToList();
+        var cells = new object?[result.Columns.Count];
+        cells[labelIndex] = label;
+
+        var literals = new List<(int Index, string Text)>();
+        var aggregates = new List<(int Index, string Sql, string Column)>();
+        var matched = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var config in configured)
+        {
+            var name = config.Name.Trim();
+            var index = result.IndexOf(name);
+            if (index < 0)
+            {
+                result.Warnings.Add($"汇总行：列「{name}」不在表格结果中，已忽略。");
+                continue;
+            }
+
+            matched.Add(name);
+
+            if (!string.IsNullOrWhiteSpace(config.Text))
+            {
+                literals.Add((index, config.Text!.Trim()));
+                continue;
+            }
+
+            if (!string.IsNullOrWhiteSpace(config.Expression))
+            {
+                var expression = SqlGuard.ValidateExpression(config.Expression,
+                    $"表格「{definition.Name}」汇总行列「{name}」");
+                aggregates.Add((index, expression, name));
+                continue;
+            }
+
+            var agg = (config.Agg ?? "").Trim().ToLowerInvariant();
+            if (agg.Length == 0) continue;   // an empty agg means "leave this cell blank"
+            aggregates.Add((index, SummaryAggregateSql(agg, result.Columns[index], definition.Name), name));
+        }
+
+        // Unlisted numeric columns get a plain SUM, which is what people expect from 合计.
+        for (var c = 0; c < result.Columns.Count; c++)
+        {
+            if (c == labelIndex) continue;
+            if (aggregates.Any(a => a.Index == c) || literals.Any(l => l.Index == c)) continue;
+            var column = result.Columns[c];
+            if (!string.Equals(column.Type, "Number", StringComparison.OrdinalIgnoreCase)) continue;
+            if (matched.Contains(column.Name)) continue;
+            aggregates.Add((c, $"SUM({DuckDbSession.Q(column.Name)})", column.Name));
+        }
+
+        if (aggregates.Count > 0)
+        {
+            db.EnsureTable("__summary_src", result);
+            var select = string.Join(", ", aggregates.Select(a => $"{a.Sql} AS s{a.Index}"));
+            try
+            {
+                var (_, rows) = db.Table($"SELECT {select} FROM \"__summary_src\"");
+                if (rows.Count > 0)
+                    for (var i = 0; i < aggregates.Count; i++)
+                        cells[aggregates[i].Index] = rows[0][i];
+            }
+            catch (Exception ex)
+            {
+                throw new InvalidOperationException(
+                    $"表格「{definition.Name}」的汇总行计算失败（列：{string.Join("、", aggregates.Select(a => a.Column))}）：{ex.Message}",
+                    ex);
+            }
+        }
+
+        foreach (var (index, text) in literals) cells[index] = text;
+
+        var rowIndex = string.Equals((summary.Position ?? "").Trim(), "top", StringComparison.OrdinalIgnoreCase)
+            ? 0
+            : result.Rows.Count;
+        result.Rows.Insert(rowIndex, cells);
+        result.SummaryRowIndex = rowIndex;
+        result.SummaryRowBold =
+            !string.Equals((summary.Style ?? "").Trim(), "normal", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static string SummaryAggregateSql(string agg, ColumnInfo column, string tableName)
+    {
+        var q = DuckDbSession.Q(column.Name);
+        return agg switch
+        {
+            "sum" => $"SUM(CAST({q} AS DOUBLE))",
+            "avg" => $"AVG(CAST({q} AS DOUBLE))",
+            "count" => $"COUNT({q})",
+            "countdistinct" or "count_distinct" => $"COUNT(DISTINCT {q})",
+            "min" => $"MIN({q})",
+            "max" => $"MAX({q})",
+            _ => throw new InvalidOperationException(
+                $"表格「{tableName}」的汇总行不支持聚合方式：{agg}" +
+                "（可用 sum / count / countDistinct / avg / min / max / 表达式 / 文本）")
+        };
     }
 
     /// <summary>Table-level default format fills numeric columns that do not set their own.</summary>

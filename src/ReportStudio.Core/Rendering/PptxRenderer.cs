@@ -377,7 +377,7 @@ public sealed class PptxRenderer
                 var cellProperties = dataCells != null && c < dataCells.Count
                     ? dataCells[c]?.CloneNode(true) as D.TableCellProperties
                     : null;
-                row.Append(MakeCell(text, false, cellProperties));
+                row.Append(MakeCell(text, r == data.SummaryRowIndex && data.SummaryRowBold, cellProperties));
             }
             table.Append(row);
         }

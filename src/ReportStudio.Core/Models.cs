@@ -127,6 +127,44 @@ public sealed class DataSourceDefinition : IDefinition
     public bool IsMerged => ExcelFiles.Count > 1;
 }
 
+/// <summary>
+/// A totals row for a table: inserted after ordering and limiting, so it never competes with
+/// the data rows. Cells are aggregated in DuckDB over the finished result.
+/// </summary>
+public sealed class TableSummaryRow
+{
+    /// <summary>bottom (default) or top.</summary>
+    public string Position { get; set; } = "bottom";
+
+    /// <summary>Text shown in the label column, e.g. 合计.</summary>
+    public string Label { get; set; } = "合计";
+
+    /// <summary>Column that shows <see cref="Label"/>; the first column when empty.</summary>
+    public string? LabelColumn { get; set; }
+
+    /// <summary>bold (default) or normal.</summary>
+    public string? Style { get; set; } = "bold";
+
+    /// <summary>Per-column totals; unlisted numeric columns default to SUM.</summary>
+    public List<SummaryColumn> Columns { get; set; } = new();
+}
+
+/// <summary>One cell of a totals row.</summary>
+public sealed class SummaryColumn
+{
+    /// <summary>Output column name.</summary>
+    public string Name { get; set; } = "";
+
+    /// <summary>sum | count | countdistinct | avg | min | max.</summary>
+    public string? Agg { get; set; }
+
+    /// <summary>SQL expression over the result columns, e.g. <c>sum("合格数") / sum("送检数")</c>.</summary>
+    public string? Expression { get; set; }
+
+    /// <summary>Fixed text for this cell.</summary>
+    public string? Text { get; set; }
+}
+
 /// <summary>One column of a hand-written (inline) datasource.</summary>
 public sealed class InlineColumn
 {
@@ -237,6 +275,9 @@ public sealed class TableDefinition : IDefinition
 
     /// <summary>datasource | table — what <see cref="SourceId"/> points at.</summary>
     public string? SourceKind { get; set; }
+
+    /// <summary>Optional totals row appended (or prepended) after the result is built.</summary>
+    public TableSummaryRow? SummaryRow { get; set; }
 
     /// <summary>Extra sources joined to <see cref="SourceId"/> (datasources, or tables when the join kind is "table").</summary>
     public List<TableJoin> Joins { get; set; } = new();
@@ -428,6 +469,12 @@ public sealed class TableData
     public List<ColumnInfo> Columns { get; set; } = new();
     public List<object?[]> Rows { get; set; } = new();
     public List<string> Warnings { get; set; } = new();
+
+    /// <summary>Index of the totals row (first or last), or -1 when the table has none.</summary>
+    public int SummaryRowIndex { get; set; } = -1;
+
+    /// <summary>Whether the totals row is rendered bold.</summary>
+    public bool SummaryRowBold { get; set; }
 
     public int IndexOf(string field) =>
         Columns.FindIndex(c => string.Equals(c.Name, field?.Trim(), StringComparison.OrdinalIgnoreCase));

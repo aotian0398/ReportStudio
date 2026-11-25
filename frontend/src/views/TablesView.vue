@@ -132,7 +132,11 @@
                   </tr>
                 </thead>
                 <tbody>
-                  <tr v-for="(row, ri) in previewData.displayRows || previewData.rows || []" :key="ri">
+                  <tr
+                    v-for="(row, ri) in previewData.displayRows || previewData.rows || []"
+                    :key="ri"
+                    :style="ri === previewData.summaryRowIndex ? 'font-weight:600;background:#f5f5f5' : ''"
+                  >
                     <td v-for="(cell, ci) in row" :key="ci">{{ cell }}</td>
                   </tr>
                 </tbody>
@@ -251,6 +255,110 @@
                 格式留空时数字列使用表级默认（未设置则是 <code>#,##0.##</code>）；填 <code>0.##</code> 或
                 <code>0</code> 可去掉千分位，日期可填 <code>yyyy-MM-dd</code>。
               </div>
+            </div>
+
+            <div class="rs-form-section">
+              <div class="rs-form-section-title">汇总行（可选）</div>
+              <v-checkbox
+                v-model="form.summaryEnabled"
+                label="在表格里加一行汇总（合计）"
+                density="compact"
+                hide-details
+                class="mb-2"
+              />
+              <template v-if="form.summaryEnabled">
+                <div class="d-flex ga-2 flex-wrap align-center mb-2">
+                  <v-select
+                    v-model="form.summaryPosition"
+                    :items="summaryPositionOptions"
+                    item-title="title"
+                    item-value="value"
+                    label="位置"
+                    density="compact"
+                    variant="outlined"
+                    hide-details
+                    style="max-width: 130px"
+                  />
+                  <v-text-field
+                    v-model="form.summaryLabel"
+                    label="标签（如 合计）"
+                    density="compact"
+                    variant="outlined"
+                    hide-details
+                    style="max-width: 170px"
+                  />
+                  <v-select
+                    v-model="form.summaryLabelColumn"
+                    :items="columnNameOptions"
+                    label="标签所在列"
+                    density="compact"
+                    variant="outlined"
+                    hide-details
+                    clearable
+                    style="max-width: 180px"
+                  />
+                  <v-checkbox v-model="form.summaryBold" label="加粗" density="compact" hide-details />
+                </div>
+                <div
+                  v-for="(cell, idx) in form.summaryCells"
+                  :key="'sum' + idx"
+                  class="d-flex ga-2 flex-wrap align-center mb-2"
+                >
+                  <v-select
+                    v-model="cell.name"
+                    :items="columnNameOptions"
+                    label="列"
+                    density="compact"
+                    variant="outlined"
+                    hide-details
+                    style="max-width: 180px"
+                  />
+                  <v-select
+                    v-model="cell.agg"
+                    :items="summaryAggOptions"
+                    item-title="title"
+                    item-value="value"
+                    label="方式"
+                    density="compact"
+                    variant="outlined"
+                    hide-details
+                    style="max-width: 150px"
+                  />
+                  <v-text-field
+                    v-if="cell.agg === 'expression'"
+                    v-model="cell.expression"
+                    label="表达式"
+                    placeholder='sum("合格数") / sum("送检数")'
+                    density="compact"
+                    variant="outlined"
+                    hide-details
+                    class="flex-grow-1"
+                  />
+                  <v-text-field
+                    v-if="cell.agg === 'text'"
+                    v-model="cell.text"
+                    label="文本"
+                    density="compact"
+                    variant="outlined"
+                    hide-details
+                    class="flex-grow-1"
+                  />
+                  <v-btn
+                    icon="mdi-delete-outline"
+                    size="small"
+                    variant="text"
+                    color="error"
+                    @click="form.summaryCells.splice(idx, 1)"
+                  />
+                </div>
+                <v-btn size="small" variant="outlined" prepend-icon="mdi-plus" @click="addSummaryCell">
+                  添加汇总列
+                </v-btn>
+                <div class="text-caption rs-muted mt-2">
+                  汇总行在排序和行数限制之后插入，不占数据行的名额；没有单独配置的数字列默认求和。
+                  百分比之类的列用表达式做加权，例如 <code>sum("合格数") / sum("送检数")</code>。
+                </div>
+              </template>
             </div>
 
             <div class="rs-form-section">
@@ -557,6 +665,12 @@ const form = ref<any>({
   descending: false,
   limit: null as number | null,
   columns: [] as any[],
+  summaryEnabled: false,
+  summaryPosition: 'bottom',
+  summaryLabel: '合计',
+  summaryLabelColumn: '',
+  summaryBold: true,
+  summaryCells: [] as any[],
   joins: [] as any[],
   sql: '',
   sourceIds: [] as string[],
@@ -570,6 +684,37 @@ const form = ref<any>({
 })
 /// Columns of the base source, offered as the left side of a join.
 const baseColumns = ref<string[]>([])
+
+const summaryPositionOptions = [
+  { title: '表末', value: 'bottom' },
+  { title: '表首', value: 'top' },
+]
+
+const summaryAggOptions = [
+  { title: '求和', value: 'sum' },
+  { title: '计数', value: 'count' },
+  { title: '去重计数', value: 'countDistinct' },
+  { title: '平均', value: 'avg' },
+  { title: '最小', value: 'min' },
+  { title: '最大', value: 'max' },
+  { title: '表达式', value: 'expression' },
+  { title: '文本', value: 'text' },
+  { title: '不汇总', value: 'none' },
+]
+
+/// Output column names, offered by the summary-row editor.
+const columnNameOptions = computed(() => {
+  const names = (form.value.columns || [])
+    .map((column: any) => (column?.name || '').trim())
+    .filter(Boolean)
+  const group = (form.value.groupBy || '').trim()
+  if (group) names.unshift(group.slice(group.lastIndexOf('.') + 1))
+  return Array.from(new Set(names))
+})
+
+function addSummaryCell() {
+  form.value.summaryCells.push({ name: columnNameOptions.value[0] || '', agg: 'sum', expression: '', text: '' })
+}
 
 const sourceKindOptions = [
   { title: '数据源', value: 'datasource' },
@@ -693,6 +838,12 @@ function openNew() {
     descending: false,
     limit: null,
     columns: [],
+    summaryEnabled: false,
+    summaryPosition: 'bottom',
+    summaryLabel: '合计',
+    summaryLabelColumn: '',
+    summaryBold: true,
+    summaryCells: [],
     joins: [],
     sql: '',
     sourceIds: [],
@@ -727,6 +878,19 @@ function openEdit(t: any) {
     descending: !!t.descending,
     limit: t.limit ?? null,
     columns: Array.isArray(t.columns) ? JSON.parse(JSON.stringify(t.columns)) : [],
+    summaryEnabled: !!t.summaryRow,
+    summaryPosition: t.summaryRow?.position === 'top' ? 'top' : 'bottom',
+    summaryLabel: t.summaryRow?.label || '合计',
+    summaryLabelColumn: t.summaryRow?.labelColumn || '',
+    summaryBold: t.summaryRow?.style !== 'normal',
+    summaryCells: Array.isArray(t.summaryRow?.columns)
+      ? t.summaryRow.columns.map((cell: any) => ({
+          name: cell.name || '',
+          agg: cell.expression ? 'expression' : cell.text ? 'text' : (cell.agg || 'sum'),
+          expression: cell.expression || '',
+          text: cell.text || '',
+        }))
+      : [],
     joins: toJoinRows(Array.isArray(t.joins) ? JSON.parse(JSON.stringify(t.joins)) : []),
     sql: t.sql || '',
     sourceIds: Array.isArray(t.sourceIds) ? [...t.sourceIds] : [],
@@ -788,6 +952,22 @@ function buildTablePayload() {
     description: form.value.description?.trim() || '',
     sourceId: form.value.sourceId || null,
     sourceKind: form.value.sourceKind === 'table' ? 'table' : 'datasource',
+    summaryRow: form.value.summaryEnabled
+      ? {
+          position: form.value.summaryPosition === 'top' ? 'top' : 'bottom',
+          label: (form.value.summaryLabel || '合计').trim() || '合计',
+          labelColumn: (form.value.summaryLabelColumn || '').trim() || null,
+          style: form.value.summaryBold === false ? 'normal' : 'bold',
+          columns: (form.value.summaryCells || [])
+            .filter((cell: any) => (cell?.name || '').trim())
+            .map((cell: any) => ({
+              name: cell.name.trim(),
+              agg: cell.agg === 'expression' || cell.agg === 'text' || cell.agg === 'none' ? null : cell.agg || 'sum',
+              expression: cell.agg === 'expression' ? (cell.expression || '').trim() || null : null,
+              text: cell.agg === 'text' ? (cell.text || '').trim() || null : null,
+            })),
+        }
+      : null,
     joins,
     groupBy: form.value.groupBy?.trim() || null,
     columns: (form.value.columns || []).map((c: any) => ({ ...c, format: formatText(c.format) })),
@@ -833,6 +1013,19 @@ async function save() {
   if (!editing.value && !/^[A-Za-z0-9_-]{1,64}$/.test(form.value.id || '')) {
     modalError.value = 'ID 只能包含字母、数字、下划线和短横线'
     return
+  }
+  if (form.value.summaryEnabled) {
+    for (let i = 0; i < (form.value.summaryCells || []).length; i += 1) {
+      const cell = form.value.summaryCells[i]
+      if (!(cell.name || '').trim()) {
+        modalError.value = `第 ${i + 1} 个汇总列需要选择列`
+        return
+      }
+      if (cell.agg === 'expression' && !(cell.expression || '').trim()) {
+        modalError.value = `第 ${i + 1} 个汇总列缺少表达式`
+        return
+      }
+    }
   }
   if (mode.value === 'structured') {
     if (!form.value.sourceId) {

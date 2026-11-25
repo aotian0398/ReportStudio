@@ -35,10 +35,13 @@ public static class TableExporter
         for (var r = 0; r < table.Rows.Count; r++)
         {
             var row = table.Rows[r];
+            var bold = r == table.SummaryRowIndex && table.SummaryRowBold;
             for (var c = 0; c < table.Columns.Count; c++)
             {
                 var value = c < row.Length ? row[c] : null;
-                WriteCell(worksheet.Cell(r + 2, c + 1), value, table.Columns[c]);
+                var cell = worksheet.Cell(r + 2, c + 1);
+                WriteCell(cell, value, table.Columns[c]);
+                if (bold) cell.Style.Font.Bold = true;
             }
         }
 

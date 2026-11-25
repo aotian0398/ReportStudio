@@ -51,6 +51,22 @@ public sealed class TableExporterTests
     }
 
     [Fact]
+    public void Xlsx_renders_the_summary_row_bold()
+    {
+        var table = SampleTable();
+        table.Rows.Add(new object?[] { "合计", 5d, new DateTime(2026, 1, 7), null });
+        table.SummaryRowIndex = 2;
+        table.SummaryRowBold = true;
+
+        var bytes = TableExporter.ToXlsx(table);
+
+        using var workbook = new XLWorkbook(new MemoryStream(bytes));
+        var sheet = workbook.Worksheet(1);
+        Assert.True(sheet.Cell(4, 1).Style.Font.Bold);      // header is row 1, summary is row 4
+        Assert.False(sheet.Cell(2, 1).Style.Font.Bold);
+    }
+
+    [Fact]
     public void Csv_starts_with_bom_and_quotes_special_fields()
     {
         var bytes = TableExporter.ToCsv(SampleTable(withNewline: true));

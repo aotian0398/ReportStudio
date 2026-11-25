@@ -468,6 +468,27 @@ public static class ApiEndpoints
                         .ToList();
                 }
             }
+            if (input.SummaryRow is not null)
+            {
+                var summary = input.SummaryRow;
+                summary.Position = string.Equals((summary.Position ?? "").Trim(), "top", StringComparison.OrdinalIgnoreCase)
+                    ? "top" : "bottom";
+                summary.Label = string.IsNullOrWhiteSpace(summary.Label) ? "合计" : summary.Label.Trim();
+                summary.LabelColumn = string.IsNullOrWhiteSpace(summary.LabelColumn) ? null : summary.LabelColumn.Trim();
+                summary.Style = string.Equals((summary.Style ?? "").Trim(), "normal", StringComparison.OrdinalIgnoreCase)
+                    ? "normal" : "bold";
+                summary.Columns = (summary.Columns ?? new List<SummaryColumn>())
+                    .Where(column => column is not null && !string.IsNullOrWhiteSpace(column.Name))
+                    .Select(column => new SummaryColumn
+                    {
+                        Name = (column.Name ?? "").Trim(),
+                        Agg = string.IsNullOrWhiteSpace(column.Agg) ? null : column.Agg!.Trim(),
+                        Expression = string.IsNullOrWhiteSpace(column.Expression) ? null : column.Expression!.Trim(),
+                        Text = string.IsNullOrWhiteSpace(column.Text) ? null : column.Text!.Trim()
+                    })
+                    .ToList();
+            }
+
             input.UpdatedAt = DateTime.Now;
 
             store.Save(input);
@@ -551,6 +572,8 @@ public static class ApiEndpoints
                         .Select(r => r.Select((cell, i) => TableFormatting.FormatCell(data, i, cell)).ToArray())
                         .ToList(),
                     totalRows = data.Rows.Count,
+                    summaryRowIndex = data.SummaryRowIndex,
+                    summaryRowBold = data.SummaryRowBold,
                     warnings = data.Warnings
                 });
             }
@@ -836,6 +859,32 @@ public static class ApiEndpoints
             foreach (var id in ids)
                 if (!SourceExists(id)) return $"数据源不存在：{id}";
             return null;
+        }
+
+        if (input.SummaryRow is { } summary)
+        {
+            if (summary.Label.Length > 40) return "汇总行标签太长（最多 40 个字符）";
+            if (summary.Columns.Count > 50) return "汇总行最多配置 50 列";
+
+            var allowedAgg = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+            {
+                "sum", "avg", "count", "countdistinct", "min", "max"
+            };
+            foreach (var cell in summary.Columns)
+            {
+                if (cell.Agg is not null && cell.Expression is not null)
+                    return $"汇总行列「{cell.Name}」只能选一种方式（聚合 / 表达式 / 文本）";
+                if (cell.Agg is not null && cell.Text is not null)
+                    return $"汇总行列「{cell.Name}」只能选一种方式（聚合 / 表达式 / 文本）";
+                if (cell.Agg is not null && !allowedAgg.Contains(cell.Agg))
+                    return $"汇总行列「{cell.Name}」的聚合方式不支持：{cell.Agg}";
+                if (cell.Expression is not null)
+                {
+                    try { SqlGuard.ValidateExpression(cell.Expression, $"汇总行列「{cell.Name}」"); }
+                    catch (Exception ex) { return ex.Message; }
+                }
+                if (cell.Text is { Length: > 100 }) return $"汇总行列「{cell.Name}」的文本太长（最多 100 个字符）";
+            }
         }
 
         if (string.IsNullOrWhiteSpace(input.SourceId)) return "请选择主来源";
