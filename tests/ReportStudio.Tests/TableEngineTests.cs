@@ -705,6 +705,86 @@ public class TableEngineTests
         Assert.Contains(data.Warnings, w => w.Contains("不在表格结果中"));
     }
 
+    [Fact]
+    public void Summary_row_recomputes_expression_columns_instead_of_summing_them()
+    {
+        using var env = new TestEnv();
+        var definition = new TableDefinition
+        {
+            Id = "tbl_rate_sum", Name = "合格率+汇总", SourceId = TestEnv.SourceId, GroupBy = "类别",
+            Columns =
+            {
+                new TableColumn { Name = "合格数", Kind = "agg", Agg = "sum", Field = "数量" },
+                new TableColumn { Name = "总数", Kind = "agg", Agg = "count" },
+                new TableColumn
+                {
+                    Name = "合格率", Kind = "expression",
+                    Expression = "[合格数] / ifnull([总数], 1)",
+                    Format = "0.00%"
+                }
+            },
+            SummaryRow = new TableSummaryRow { Label = "合计", LabelColumn = "类别" }
+        };
+
+        var data = Build(env, definition);
+
+        var summary = data.Rows[^1];
+        Assert.Equal("合计", summary[0]);
+        Assert.Equal(6d, Convert.ToDouble(summary[1]));            // 1+3 + 2
+        Assert.Equal(3d, Convert.ToDouble(summary[2]));            // 2 + 1
+        Assert.Equal(6d / 3d, Convert.ToDouble(summary[3]), 6);    // 合计的比率，不是 4/2 + 2/1 = 4
+    }
+
+    [Fact]
+    public void Summary_row_recomputes_expressions_that_reference_other_expressions()
+    {
+        using var env = new TestEnv();
+        var definition = Detail(
+            new TableColumn { Name = "数量", Kind = "field", Field = "数量" },
+            new TableColumn { Name = "翻倍", Kind = "expression", Expression = "[数量] * 2" },
+            new TableColumn { Name = "翻倍加一", Kind = "expression", Expression = "[翻倍] + 1" });
+        definition.SummaryRow = new TableSummaryRow { Label = "合计", LabelColumn = "数量" };
+
+        var data = Build(env, definition);
+
+        var summary = data.Rows[^1];
+        Assert.Equal(12d, Convert.ToDouble(summary[1]));   // 6 * 2
+        Assert.Equal(13d, Convert.ToDouble(summary[2]));   // 12 + 1（而不是 3 行之和 15）
+    }
+
+    [Fact]
+    public void Summary_row_expression_that_cannot_be_computed_gets_a_warning()
+    {
+        using var env = new TestEnv();
+        var definition = Detail(
+            new TableColumn { Name = "数量", Kind = "field", Field = "数量" },
+            new TableColumn { Name = "倒数", Kind = "expression", Expression = "1 / ([数量] - 6)" });
+        definition.SummaryRow = new TableSummaryRow { Label = "合计", LabelColumn = "数量" };
+
+        var data = Build(env, definition);
+
+        Assert.Contains(data.Warnings, warning => warning.Contains("无法重算"));
+        Assert.Null(data.Rows[^1][1]);
+    }
+
+    [Fact]
+    public void Summary_row_still_honours_an_explicit_cell_config()
+    {
+        using var env = new TestEnv();
+        var definition = Detail(
+            new TableColumn { Name = "数量", Kind = "field", Field = "数量" },
+            new TableColumn { Name = "占比", Kind = "expression", Expression = "[数量] / 6" });
+        definition.SummaryRow = new TableSummaryRow
+        {
+            Label = "合计", LabelColumn = "数量",
+            Columns = { new SummaryColumn { Name = "占比", Text = "—" } }
+        };
+
+        var data = Build(env, definition);
+
+        Assert.Equal("—", data.Rows[^1][1]);
+    }
+
     // ------------------------------------------------------------ raw SQL
 
     [Fact]

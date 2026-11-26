@@ -102,9 +102,19 @@ public sealed class TableEngine
         var cells = new object?[result.Columns.Count];
         cells[labelIndex] = label;
 
+        // Expression columns are not summed: the same expression is re-evaluated over the column
+        // totals (合格率 = 合格数合计 / 总数合计), which is what a totals row must show.
+        var expressionColumns = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var column in definition.Columns ?? new List<TableColumn>())
+        {
+            if (column?.IsExpression == true && !string.IsNullOrWhiteSpace(column.Name) &&
+                !string.IsNullOrWhiteSpace(column.Expression))
+                expressionColumns[column.Name.Trim()] = column.Expression!.Trim();
+        }
+
         var literals = new List<(int Index, string Text)>();
-        var aggregates = new List<(int Index, string Sql, string Column)>();
-        var matched = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var configuredSql = new Dictionary<int, (string Sql, string Column)>();
+        var blank = new HashSet<int>();
 
         foreach (var config in configured)
         {
@@ -116,8 +126,6 @@ public sealed class TableEngine
                 continue;
             }
 
-            matched.Add(name);
-
             if (!string.IsNullOrWhiteSpace(config.Text))
             {
                 literals.Add((index, config.Text!.Trim()));
@@ -128,43 +136,131 @@ public sealed class TableEngine
             {
                 var expression = SqlGuard.ValidateExpression(config.Expression,
                     $"表格「{definition.Name}」汇总行列「{name}」");
-                aggregates.Add((index, expression, name));
+                configuredSql[index] = (expression, name);
                 continue;
             }
 
             var agg = (config.Agg ?? "").Trim().ToLowerInvariant();
-            if (agg.Length == 0) continue;   // an empty agg means "leave this cell blank"
-            aggregates.Add((index, SummaryAggregateSql(agg, result.Columns[index], definition.Name), name));
+            if (agg.Length == 0)
+            {
+                blank.Add(index);   // an empty agg means "leave this cell blank"
+                continue;
+            }
+            configuredSql[index] = (SummaryAggregateSql(agg, result.Columns[index], definition.Name), name);
         }
 
-        // Unlisted numeric columns get a plain SUM, which is what people expect from 合计.
-        for (var c = 0; c < result.Columns.Count; c++)
-        {
-            if (c == labelIndex) continue;
-            if (aggregates.Any(a => a.Index == c) || literals.Any(l => l.Index == c)) continue;
-            var column = result.Columns[c];
-            if (!string.Equals(column.Type, "Number", StringComparison.OrdinalIgnoreCase)) continue;
-            if (matched.Contains(column.Name)) continue;
-            aggregates.Add((c, $"SUM({DuckDbSession.Q(column.Name)})", column.Name));
-        }
+        var numeric = Enumerable.Range(0, result.Columns.Count)
+            .Where(index => string.Equals(result.Columns[index].Type, "Number", StringComparison.OrdinalIgnoreCase))
+            .ToList();
 
-        if (aggregates.Count > 0)
+        var sums = new Dictionary<int, object?>();
+        var configuredValues = new Dictionary<int, object?>();
+        if (numeric.Count > 0 || configuredSql.Count > 0)
         {
             db.EnsureTable("__summary_src", result);
-            var select = string.Join(", ", aggregates.Select(a => $"{a.Sql} AS s{a.Index}"));
+            var parts = new List<string>();
+            foreach (var index in numeric)
+                parts.Add($"SUM({DuckDbSession.Q(result.Columns[index].Name)}) AS s{index}");
+            foreach (var (index, cell) in configuredSql)
+                parts.Add($"{cell.Sql} AS c{index}");
+
             try
             {
-                var (_, rows) = db.Table($"SELECT {select} FROM \"__summary_src\"");
+                var (_, rows) = db.Table($"SELECT {string.Join(", ", parts)} FROM \"__summary_src\"");
                 if (rows.Count > 0)
-                    for (var i = 0; i < aggregates.Count; i++)
-                        cells[aggregates[i].Index] = rows[0][i];
+                {
+                    var row = rows[0];
+                    for (var i = 0; i < numeric.Count; i++) sums[numeric[i]] = row[i];
+                    var offset = numeric.Count;
+                    foreach (var index in configuredSql.Keys)
+                    {
+                        configuredValues[index] = offset < row.Length ? row[offset] : null;
+                        offset++;
+                    }
+                }
             }
             catch (Exception ex)
             {
                 throw new InvalidOperationException(
-                    $"表格「{definition.Name}」的汇总行计算失败（列：{string.Join("、", aggregates.Select(a => a.Column))}）：{ex.Message}",
+                    $"表格「{definition.Name}」的汇总行计算失败（列：{string.Join("、", configuredSql.Values.Select(cell => cell.Column))}）：{ex.Message}",
                     ex);
             }
+        }
+
+        var memo = new Dictionary<int, double>();
+        var visiting = new HashSet<int>();
+
+        // The value a column contributes to an expression: its configured total, else its SUM.
+        double ColumnTotal(int index)
+        {
+            if (memo.TryGetValue(index, out var cached)) return cached;
+            if (!visiting.Add(index))
+                throw new InvalidOperationException($"列「{result.Columns[index].Name}」的表达式存在循环引用");
+
+            try
+            {
+                double value;
+                if (expressionColumns.TryGetValue(result.Columns[index].Name, out var expression))
+                {
+                    var evaluated = ExpressionEvaluator.Evaluate(expression, name =>
+                    {
+                        var target = result.IndexOf(name);
+                        if (target < 0)
+                            throw new InvalidOperationException($"列「{name}」不在表格结果中");
+                        return ColumnTotal(target);
+                    });
+                    value = Convert.ToDouble(evaluated, CultureInfo.InvariantCulture);
+                }
+                else if (configuredValues.TryGetValue(index, out var configuredValue) && configuredValue is not null)
+                {
+                    value = Convert.ToDouble(configuredValue, CultureInfo.InvariantCulture);
+                }
+                else if (sums.TryGetValue(index, out var sum) && sum is not null)
+                {
+                    value = Convert.ToDouble(sum, CultureInfo.InvariantCulture);
+                }
+                else
+                {
+                    throw new InvalidOperationException(
+                        $"列「{result.Columns[index].Name}」不是数值列，不能参与汇总表达式");
+                }
+
+                memo[index] = value;
+                return value;
+            }
+            finally
+            {
+                visiting.Remove(index);
+            }
+        }
+
+        for (var c = 0; c < result.Columns.Count; c++)
+        {
+            if (c == labelIndex) continue;
+            if (literals.Any(literal => literal.Index == c)) continue;
+
+            if (configuredSql.TryGetValue(c, out var cell) && configuredValues.TryGetValue(c, out var value))
+            {
+                cells[c] = value;
+                continue;
+            }
+            if (blank.Contains(c) || configuredSql.ContainsKey(c)) continue;
+
+            if (expressionColumns.ContainsKey(result.Columns[c].Name))
+            {
+                try
+                {
+                    cells[c] = ColumnTotal(c);
+                }
+                catch (Exception ex)
+                {
+                    result.Warnings.Add(
+                        $"汇总行：列「{result.Columns[c].Name}」的表达式无法重算（{ex.Message}），已留空。");
+                }
+                continue;
+            }
+
+            if (sums.TryGetValue(c, out var total)) cells[c] = total;
         }
 
         foreach (var (index, text) in literals) cells[index] = text;
