@@ -52,8 +52,9 @@
                 <v-list-group
                   v-for="project in projectTree"
                   :key="project.id"
-                  :value="project.id"
+                  :model-value="expandedProject === project.id"
                   density="compact"
+                  @update:model-value="(open) => setProjectOpen(project.id, open)"
                 >
                   <template #activator="{ props }">
                     <v-list-item v-bind="props" rounded="lg" :title="project.name">
@@ -65,13 +66,14 @@
                   <v-list-item
                     v-for="kind in projectKinds"
                     :key="kind.key"
-                    :to="{ path: kind.path, query: { project: project.id } }"
+                    :active="isProjectLeafActive(project, kind)"
+                    :color="isProjectLeafActive(project, kind) ? 'primary' : undefined"
                     :prepend-icon="kind.icon"
                     :title="kind.title"
                     rounded="lg"
                     density="compact"
                     class="project-leaf"
-                    @click="isMobile && (drawer = false)"
+                    @click="openProjectLeaf(project, kind)"
                   >
                     <template #append>
                       <span class="nav-badge">{{ project[kind.key] }}</span>
@@ -322,6 +324,30 @@ type ProjectNode = {
 
 const projectTree = ref<ProjectNode[]>([])
 
+/// Only one project is expanded at a time; it follows the current ?project= value.
+const expandedProject = ref('')
+
+function setProjectOpen(id: string, open: boolean) {
+  expandedProject.value = open ? id : ''
+}
+
+function isProjectLeafActive(project: ProjectNode, kind: { path: string }) {
+  return route.path === kind.path && String(route.query.project || '').trim() === project.id
+}
+
+function openProjectLeaf(project: ProjectNode, kind: { path: string }) {
+  expandedProject.value = project.id
+  void router.push({ path: kind.path, query: { project: project.id } })
+  if (isMobile.value) drawer.value = false
+}
+
+/// Expands the project referenced by the current URL (deep link / refresh / back).
+function syncExpandedFromRoute() {
+  const project = String(route.query.project || '').trim()
+  if (!project) return
+  if (projectTree.value.some((item) => item.id === project)) expandedProject.value = project
+}
+
 /// The five node types shown under every project in the sidebar.
 const projectKinds: { key: keyof ProjectNode; title: string; path: string; icon: string }[] = [
   { key: 'datasources', title: '数据源', path: '/datasources', icon: 'mdi-database-outline' },
@@ -335,6 +361,7 @@ async function loadProjectTree() {
   if (isAuthPage.value || isBarePage.value) return
   try {
     projectTree.value = await apiFetch<ProjectNode[]>('/api/projects')
+    syncExpandedFromRoute()
   } catch {
     projectTree.value = []
   }
@@ -403,6 +430,7 @@ const roleLabel = computed(() => (auth.isPlatformAdmin ? '平台管理员' : '�
 
 onMounted(loadProjectTree)
 watch(() => route.fullPath, loadProjectTree)
+watch(() => route.query.project, syncExpandedFromRoute)
 
 watch(isMobile, (value) => {
   drawer.value = !value
