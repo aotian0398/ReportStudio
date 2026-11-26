@@ -1037,6 +1037,21 @@ dotnet run --project tools\StorageMigrate -- --exec "delete from platform_user w
 
 > 迁移工具是 upsert：切到 `postgres` 之后**不要再反复执行**，否则会用 JSON 里的旧值覆盖数据库里的新值（包括把 version 打回去）。
 
+#### 切换检查清单
+
+1. **停应用**，把整个 `data/` 备份到仓库外（例：`D:\reportstudio-backups\data-<时间戳>`）。切过去之后 JSON 不再更新，回退只能靠这份备份。
+2. 执行上面的迁移命令。确认输出里的行数与 JSON 对得上；`projects.json` 也会一起迁移（`definition.kind = 'Project'`）。
+3. 用环境变量切换（推荐，避免把密码写进仓库）：
+   ```powershell
+   [Environment]::SetEnvironmentVariable('Storage__Provider','postgres','User')
+   [Environment]::SetEnvironmentVariable('Storage__Postgres__ConnectionString',
+     'Host=localhost;Port=5432;Database=report_studio;Username=postgres;Password=***','User')
+   ```
+   `setx` / `SetEnvironmentVariable` 只影响**之后启动**的进程，所以需要重启 VS / 终端（已经有环境变量的进程不会更新）。
+4. 重启应用，`GET /api/health` 应返回 `storage=postgres`；再核对 `/api/state`（各类定义数量、`projects`）、`/api/dashboards`、数据源预览与切换前一致。
+5. 做一次写操作（新建/修改一个定义），确认 `data/tenants/*/data/*.json` 的修改时间**不再变化**——写入已经走数据库。
+6. 回退：停应用 → 去掉 `Storage__Provider`（或改回 `json`）→ 恢复备份的 `data/`。切换后的新改动不会自动回写 JSON。
+
 ### 文件（Blob）层
 
 模板、报告、看板图片、上传的数据文件统一走 `IBlobStore`（[Blobs.cs](src/ReportStudio.Core/Storage/Blobs.cs)）：
