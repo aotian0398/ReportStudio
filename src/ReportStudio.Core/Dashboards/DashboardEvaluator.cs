@@ -94,6 +94,11 @@ public sealed class DashboardEvaluator
                         data.Metric = EvaluatePoints(card, parameters, db, out var tableInfo);
                         data.Table = tableInfo;
                     }
+                    else if (UsesTableData(card))
+                    {
+                        data.Metric = EvaluateSeriesFromTable(card, parameters, db, out var tableInfo);
+                        data.Table = tableInfo;
+                    }
                     else
                     {
                         data.Metric = EvaluateMetric(card, parameters, db, requireSeries: true);
@@ -156,6 +161,92 @@ public sealed class DashboardEvaluator
 
     private static bool IsPointChart(string? chartType) =>
         (chartType ?? "").Trim().ToLowerInvariant() is "scatter" or "bubble";
+
+    /// <summary>A bar / line / pie card is table-driven when it points at a table and no longer at a metric.</summary>
+    private static bool UsesTableData(DashboardCard card) =>
+        !string.IsNullOrWhiteSpace(card.TableId) &&
+        (string.IsNullOrWhiteSpace(card.MetricId) ||
+         !string.IsNullOrWhiteSpace(card.CategoryColumn) ||
+         !string.IsNullOrWhiteSpace(card.ValueColumn));
+
+    /// <summary>
+    /// Bar / line / pie charts can plot a table column instead of a metric series: one category
+    /// column (X / labels) plus one numeric column (Y). Unset columns fall back to the first
+    /// text column and the first numeric column.
+    /// </summary>
+    private DashboardMetricData EvaluateSeriesFromTable(DashboardCard card,
+        IReadOnlyDictionary<string, string>? parameters, DuckDbSession db, out DashboardTableData tableInfo)
+    {
+        var id = (card.TableId ?? "").Trim();
+        var definition = _store.Tables.FirstOrDefault(t =>
+            string.Equals(t.Id, id, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(t.Name, id, StringComparison.OrdinalIgnoreCase))
+            ?? throw new InvalidOperationException($"表格不存在：{id}");
+
+        var table = _tables.Build(definition, db, parameters);
+        tableInfo = new DashboardTableData
+        {
+            Columns = table.Columns.Select(column => column.Name).ToList(),
+            TotalRows = table.Rows.Count
+        };
+
+        var numeric = new List<int>();
+        for (var i = 0; i < table.Columns.Count; i++)
+        {
+            if (string.Equals(table.Columns[i].Type, "Number", StringComparison.OrdinalIgnoreCase))
+                numeric.Add(i);
+        }
+
+        var categoryIndex = ColumnIndex(table, card.CategoryColumn);
+        if (categoryIndex < 0)
+        {
+            categoryIndex = Enumerable.Range(0, table.Columns.Count)
+                .FirstOrDefault(index => !numeric.Contains(index), -1);
+        }
+        if (categoryIndex < 0) categoryIndex = 0;   // an all-numeric table still needs labels
+
+        var valueIndex = ColumnIndex(table, card.ValueColumn);
+        if (valueIndex < 0) valueIndex = numeric.FirstOrDefault(index => index != categoryIndex, -1);
+        if (valueIndex < 0)
+            throw new InvalidOperationException(
+                $"表格「{definition.Name}」没有可用的数值列，图表无法绘制（分类列：{table.Columns[categoryIndex].Name}）。");
+
+        var labelFormat = !string.IsNullOrWhiteSpace(card.Format)
+            ? card.Format!.Trim()
+            : (string.IsNullOrWhiteSpace(table.Columns[valueIndex].Format)
+                ? "#,##0.##"
+                : table.Columns[valueIndex].Format!);
+
+        const int maxPoints = 200;
+        var categories = new List<string>();
+        var values = new List<double>();
+        var labels = new List<string>();
+        foreach (var row in table.Rows)
+        {
+            var value = ToNumber(row, valueIndex);
+            if (value is null) continue;
+
+            categories.Add(categoryIndex < row.Length
+                ? Convert.ToString(row[categoryIndex], System.Globalization.CultureInfo.InvariantCulture) ?? ""
+                : "");
+            values.Add(value.Value);
+            labels.Add(ValueFormatter.Format(value.Value, labelFormat));
+            if (values.Count >= maxPoints) break;
+        }
+
+        if (values.Count == 0)
+            throw new InvalidOperationException($"表格「{definition.Name}」没有可用的数值行，图表无法绘制。");
+
+        return new DashboardMetricData
+        {
+            IsSeries = true,
+            Categories = categories,
+            Values = values,
+            ValueLabels = labels,
+            XAxis = table.Columns[categoryIndex].Name,
+            YAxis = table.Columns[valueIndex].Name
+        };
+    }
 
     /// <summary>Resolves each text placeholder to a display string; failures render as a dash.</summary>
     private Dictionary<string, string> EvaluatePlaceholders(DashboardCard card,

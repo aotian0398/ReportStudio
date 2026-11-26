@@ -234,16 +234,68 @@
                 </template>
 
                 <template v-else>
-                  <v-select
-                    v-model="selectedCard.metricId"
-                    :items="metricOptions"
-                    label="度量值（分组序列）"
+                  <v-btn-toggle
+                    v-model="chartSource"
+                    mandatory
+                    divided
                     density="compact"
-                    variant="outlined"
-                    hide-details
-                    class="prop-field"
-                    @update:model-value="touchCardData"
-                  />
+                    class="mb-2"
+                    @update:model-value="onChartSourceChange"
+                  >
+                    <v-btn value="metric" size="small">度量值</v-btn>
+                    <v-btn value="table" size="small">表格</v-btn>
+                  </v-btn-toggle>
+
+                  <template v-if="chartSource === 'metric'">
+                    <v-select
+                      v-model="selectedCard.metricId"
+                      :items="metricOptions"
+                      label="度量值（分组序列）"
+                      density="compact"
+                      variant="outlined"
+                      hide-details
+                      class="prop-field"
+                      @update:model-value="touchCardData"
+                    />
+                  </template>
+
+                  <template v-else>
+                    <v-select
+                      v-model="selectedCard.tableId"
+                      :items="tableOptions"
+                      label="数据表格"
+                      density="compact"
+                      variant="outlined"
+                      hide-details
+                      class="prop-field"
+                      @update:model-value="touchCardData"
+                    />
+                    <div class="prop-grid">
+                      <v-combobox
+                        v-model="selectedCard.categoryColumn"
+                        :items="pointColumnOptions"
+                        label="分类列（X 轴）"
+                        density="compact"
+                        variant="outlined"
+                        hide-details
+                        clearable
+                        @update:model-value="touchCardData"
+                      />
+                      <v-combobox
+                        v-model="selectedCard.valueColumn"
+                        :items="pointColumnOptions"
+                        label="数值列（Y 轴）"
+                        density="compact"
+                        variant="outlined"
+                        hide-details
+                        clearable
+                        @update:model-value="touchCardData"
+                      />
+                    </div>
+                    <div class="panel-hint">
+                      不选列时自动取表格第一个文本列作分类、第一个数值列作数值；数值列必须是数字类型。
+                    </div>
+                  </template>
                 </template>
 
                 <v-text-field v-model="selectedCard.format" label="数值格式（可留空）" density="compact" variant="outlined" hide-details class="prop-field" @update:model-value="touchCardData" />
@@ -465,16 +517,43 @@ const isPointChart = computed(() => {
 
 const isBubbleChart = computed(() => isPointChart.value && selectedCard.value?.chartType === 'bubble')
 
+/// Bar / line / pie cards can plot a metric series or a table column.
+const chartSource = ref<'metric' | 'table'>('metric')
+
+watch(selectedCard, (card: any) => {
+  if (!card || card.type !== 'chart') return
+  chartSource.value =
+    card.tableId && (!card.metricId || card.categoryColumn || card.valueColumn) ? 'table' : 'metric'
+})
+
+function onChartSourceChange(value: string) {
+  const card = selectedCard.value
+  if (!card) return
+  if (value === 'table') {
+    card.metricId = null
+  } else {
+    card.tableId = null
+    card.categoryColumn = null
+    card.valueColumn = null
+  }
+  markDirty()
+  touchCardData()
+}
+
 /// Columns offered for X / Y / size / label — the selected table's configured columns.
 const pointColumnOptions = computed(() => {
   const tableId = selectedCard.value?.tableId
   const table = (state.value?.tables || []).find((t: any) => t?.id === tableId)
   // Plain strings: a v-combobox with object items stores the whole {title,value} object,
   // which the API cannot deserialize into the string column property.
-  return (table?.columns || [])
+  const names = (table?.columns || [])
     .map((c: any) => (typeof c === 'string' ? c : c?.name))
     .filter((name: any) => !!name)
     .map((name: string) => name)
+  // Grouped tables also output the group column, which is not part of `columns`.
+  const group = String(table?.groupBy || '').trim()
+  if (group) names.unshift(group.slice(group.lastIndexOf('.') + 1))
+  return Array.from(new Set(names.filter(Boolean)))
 })
 
 const canvasStyle = computed(() => {

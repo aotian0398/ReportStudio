@@ -85,6 +85,10 @@ public sealed class DashboardCard
     public bool ShowValues { get; set; }
     public string? ChartColor { get; set; }
 
+    // bar / line / pie cards can also read a category + value column from a table
+    public string? CategoryColumn { get; set; }
+    public string? ValueColumn { get; set; }
+
     // scatter / bubble cards read points from a table
     public string? XColumn { get; set; }
     public string? YColumn { get; set; }

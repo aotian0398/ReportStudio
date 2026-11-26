@@ -106,6 +106,102 @@ public class DashboardTests
         Assert.Equal("3.00", data["card_kpi"].Metric!.Display);
     }
 
+    // ------------------------------------------------------------ table-driven charts
+
+    private static TableDefinition SeriesTable(string id = "tbl_series") => new()
+    {
+        Id = id,
+        Name = "序列表",
+        SourceId = TestEnv.SourceId,
+        GroupBy = "类别",
+        Columns = { new TableColumn { Name = "数量", Kind = "agg", Agg = "sum", Field = "数量" } }
+    };
+
+    [Fact]
+    public void Bar_chart_can_read_a_category_and_value_column_from_a_table()
+    {
+        using var env = new TestEnv();
+        env.Store.Tables.Add(SeriesTable());
+
+        var canvas = new DashboardCanvas
+        {
+            Id = "canvas_bar",
+            Name = "表格图表",
+            Cards =
+            {
+                new DashboardCard
+                {
+                    Id = "card_bar", Type = "chart", ChartType = "bar", TableId = "tbl_series",
+                    CategoryColumn = "类别", ValueColumn = "数量", Format = "#,##0"
+                }
+            }
+        };
+        var dashboard = new DashboardDefinition { Id = "dash_bar", Name = "表格图表", Canvases = { canvas } };
+
+        using var db = new DuckDbSession();
+        var data = Evaluator(env).Evaluate(dashboard, canvas, db);
+
+        var card = data["card_bar"];
+        Assert.Null(card.Error);
+        var bar = card.Metric!;
+        Assert.True(bar.IsSeries);
+        Assert.Equal("类别", bar.XAxis);
+        Assert.Equal("数量", bar.YAxis);
+        Assert.Equal(2, bar.Categories.Count);
+        var byCategory = bar.Categories.Zip(bar.Values).ToDictionary(pair => pair.First, pair => pair.Second);
+        Assert.Equal(4d, byCategory["甲"]);   // 甲: 数量 1 + 3
+        Assert.Equal(2d, byCategory["乙"]);
+        Assert.Equal(2, bar.ValueLabels.Count);
+    }
+
+    [Fact]
+    public void Table_chart_falls_back_to_the_first_text_and_numeric_columns()
+    {
+        using var env = new TestEnv();
+        env.Store.Tables.Add(SeriesTable());
+
+        var canvas = new DashboardCanvas
+        {
+            Id = "canvas_auto",
+            Name = "自动列",
+            Cards = { new DashboardCard { Id = "card_auto", Type = "chart", ChartType = "line", TableId = "tbl_series" } }
+        };
+        var dashboard = new DashboardDefinition { Id = "dash_auto", Name = "自动列", Canvases = { canvas } };
+
+        using var db = new DuckDbSession();
+        var data = Evaluator(env).Evaluate(dashboard, canvas, db);
+
+        Assert.Null(data["card_auto"].Error);
+        Assert.Equal("类别", data["card_auto"].Metric!.XAxis);
+        Assert.Equal("数量", data["card_auto"].Metric!.YAxis);
+    }
+
+    [Fact]
+    public void Table_chart_without_a_numeric_column_reports_a_clear_error()
+    {
+        using var env = new TestEnv();
+        env.Store.Tables.Add(new TableDefinition
+        {
+            Id = "tbl_text_only",
+            Name = "纯文本表",
+            SourceId = TestEnv.SourceId,
+            Columns = { new TableColumn { Name = "名称", Kind = "field", Field = "名称" } }
+        });
+
+        var canvas = new DashboardCanvas
+        {
+            Id = "canvas_text",
+            Name = "无数值",
+            Cards = { new DashboardCard { Id = "card_text", Type = "chart", ChartType = "bar", TableId = "tbl_text_only" } }
+        };
+        var dashboard = new DashboardDefinition { Id = "dash_text", Name = "无数值", Canvases = { canvas } };
+
+        using var db = new DuckDbSession();
+        var data = Evaluator(env).Evaluate(dashboard, canvas, db);
+
+        Assert.Contains("没有可用的数值列", data["card_text"].Error);
+    }
+
     // ------------------------------------------------------------ HTML export
 
     private static string RenderSample()

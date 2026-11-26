@@ -352,6 +352,8 @@ public static class DashboardApi
                 card.YColumn = string.IsNullOrWhiteSpace(card.YColumn) ? null : card.YColumn.Trim();
                 card.SizeColumn = string.IsNullOrWhiteSpace(card.SizeColumn) ? null : card.SizeColumn.Trim();
                 card.LabelColumn = string.IsNullOrWhiteSpace(card.LabelColumn) ? null : card.LabelColumn.Trim();
+                card.CategoryColumn = string.IsNullOrWhiteSpace(card.CategoryColumn) ? null : card.CategoryColumn.Trim();
+                card.ValueColumn = string.IsNullOrWhiteSpace(card.ValueColumn) ? null : card.ValueColumn.Trim();
 
                 // Text placeholders: keep valid {{key}} tokens only, deduplicate keys.
                 var keys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
