@@ -260,6 +260,81 @@ public class XlsxServiceTests
 
     // ------------------------------------------------------------ helpers
 
+    [Fact]
+    public void Totals_row_above_the_data_is_skipped_instead_of_stopping()
+    {
+        using var env = new TestEnv();
+        var path = env.PathOf("total-top.xlsx");
+        using (var wb = new XLWorkbook())
+        {
+            var ws = wb.AddWorksheet("明细");
+            ws.Cell(1, 1).Value = "名称";
+            ws.Cell(1, 2).Value = "数量";
+            ws.Cell(2, 1).Value = "总计";
+            ws.Cell(2, 2).Value = 6;
+            ws.Cell(3, 1).Value = "A";
+            ws.Cell(3, 2).Value = 1;
+            ws.Cell(4, 1).Value = "B";
+            ws.Cell(4, 2).Value = 5;
+            wb.SaveAs(path);
+        }
+
+        var table = new XlsxService(env.Files).Read(Source("明细", path));
+
+        Assert.Equal(2, table.Rows.Count);                 // 不能因为首行是合计行就读成 0 行
+        Assert.Equal("A", Convert.ToString(table.Rows[0][0]));
+        Assert.Contains(table.Warnings, warning => warning.Contains("合计行") && warning.Contains("跳过"));
+    }
+
+    [Fact]
+    public void A_sheet_with_only_a_totals_row_keeps_it_as_data()
+    {
+        using var env = new TestEnv();
+        var path = env.PathOf("total-only.xlsx");
+        using (var wb = new XLWorkbook())
+        {
+            var ws = wb.AddWorksheet("明细");
+            ws.Cell(1, 1).Value = "名称";
+            ws.Cell(1, 2).Value = "数量";
+            ws.Cell(2, 1).Value = "合计";
+            ws.Cell(2, 2).Value = 6;
+            wb.SaveAs(path);
+        }
+
+        var table = new XlsxService(env.Files).Read(Source("明细", path));
+
+        var row = Assert.Single(table.Rows);
+        Assert.Equal("合计", Convert.ToString(row[0]));
+        Assert.Contains(table.Warnings, warning => warning.Contains("保留"));
+    }
+
+    [Fact]
+    public void Data_start_row_can_skip_a_leading_totals_row()
+    {
+        using var env = new TestEnv();
+        var path = env.PathOf("total-start.xlsx");
+        using (var wb = new XLWorkbook())
+        {
+            var ws = wb.AddWorksheet("明细");
+            ws.Cell(1, 1).Value = "名称";
+            ws.Cell(1, 2).Value = "数量";
+            ws.Cell(2, 1).Value = "总计";
+            ws.Cell(2, 2).Value = 6;
+            ws.Cell(3, 1).Value = "A";
+            ws.Cell(3, 2).Value = 1;
+            wb.SaveAs(path);
+        }
+
+        var source = Source("明细", path);
+        source.DataStartRow = 3;
+
+        var table = new XlsxService(env.Files).Read(source);
+
+        var row = Assert.Single(table.Rows);
+        Assert.Equal("A", Convert.ToString(row[0]));
+        Assert.DoesNotContain(table.Warnings, warning => warning.Contains("合计行"));
+    }
+
     private static DataSourceDefinition Source(string sheet, params string[] files) => new()
     {
         Id = "ds_merge",

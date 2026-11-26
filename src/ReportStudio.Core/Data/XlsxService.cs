@@ -471,6 +471,7 @@ public sealed class XlsxService
 
         // ---- rows ----
         var stoppedAtTotal = false;
+        var skippedTopTotals = new List<(int Row, object?[] Raw)>();
         for (var r = dataStart; r <= lastRow; r++)
         {
             if (ds.SkipHiddenRows && ws.Row(r).IsHidden) continue;
@@ -495,10 +496,32 @@ public sealed class XlsxService
 
             if (ds.StopAtTotalRow && LooksLikeTotal(raw))
             {
+                // Some exported sheets put the totals row *above* the detail rows. Stopping here
+                // would silently produce an empty dataset, so skip it and keep reading.
+                if (table.Rows.Count == 0)
+                {
+                    skippedTopTotals.Add((r, raw));
+                    continue;
+                }
+
                 stoppedAtTotal = true;
                 break;
             }
             table.Rows.Add(raw);
+        }
+        if (skippedTopTotals.Count > 0)
+        {
+            if (table.Rows.Count == 0)
+            {
+                table.Rows.Add(skippedTopTotals[0].Raw);
+                table.Warnings.Add(
+                    $"第 {skippedTopTotals[0].Row} 行是合计行，表中没有其它数据行，已作为数据行保留。");
+            }
+            else
+            {
+                table.Warnings.Add(
+                    $"第 {string.Join("、", skippedTopTotals.Select(item => item.Row))} 行看起来是合计行，已跳过并继续读取后面的数据行。");
+            }
         }
         if (stoppedAtTotal) table.Warnings.Add($"第 {dataStart} 行起的数据中检测到合计行，已在其之前停止读取。");
 

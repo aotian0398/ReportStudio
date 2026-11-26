@@ -209,6 +209,32 @@
                   </div>
 
                   <div class="span-2">
+                    <div class="d-flex ga-3 align-center flex-wrap">
+                      <v-text-field
+                        v-model.number="form.dataStartRow"
+                        label="数据起始行（可选）"
+                        type="number"
+                        min="1"
+                        density="compact"
+                        variant="outlined"
+                        hide-details
+                        clearable
+                        style="max-width: 200px"
+                        placeholder="留空 = 表头下一行"
+                      />
+                      <v-checkbox
+                        v-model="form.stopAtTotalRow"
+                        label="遇到合计/总计行时停止读取"
+                        density="compact"
+                        hide-details
+                      />
+                    </div>
+                    <div class="text-caption rs-muted mt-1">
+                      合计行在数据<strong>上方</strong>时会自动跳过并继续读取；取消勾选则把合计行也当成数据行。
+                    </div>
+                  </div>
+
+                  <div class="span-2">
                     <div class="text-body-2 mb-1">合并文件（可选，需与主文件架构相同）</div>
                     <div class="d-flex ga-2 align-center flex-wrap mb-2">
                       <input
@@ -711,6 +737,8 @@ type DataSource = {
   maxRows?: number | null
   sheet?: string
   headerRow?: number
+  dataStartRow?: number | null
+  stopAtTotalRow?: boolean
   description?: string
   selectedColumns?: string[]
   filters?: any[]
@@ -984,6 +1012,8 @@ function openNew() {
     maxRows: null,
     sheet: '',
     headerRow: 1,
+    dataStartRow: null,
+    stopAtTotalRow: true,
     description: '',
     selectedColumns: [],
     filters: [],
@@ -1022,6 +1052,8 @@ function openEdit(ds: DataSource) {
     dbSql: ds.dbSql || '',
     maxRows: ds.maxRows || null,
     sheet: ds.sheet || '',
+    dataStartRow: ds.dataStartRow ?? null,
+    stopAtTotalRow: ds.stopAtTotalRow !== false,
     headerRow: ds.headerRow || 1,
     description: ds.description || '',
     selectedColumns: Array.isArray(ds.selectedColumns) ? [...ds.selectedColumns] : [],
@@ -1445,10 +1477,10 @@ async function save() {
       project: (form.value.project || '默认项目').trim(),
       headerRowCount: 1,
       range: null,
-      dataStartRow: null,
+      dataStartRow: form.value.dataStartRow ? Number(form.value.dataStartRow) : null,
       forwardFillMerged: true,
       skipHiddenRows: true,
-      stopAtTotalRow: true,
+      stopAtTotalRow: form.value.stopAtTotalRow !== false,
       typeOverrides: {},
       description: form.value.description?.trim() || '',
       filters: (form.value.filters || []).map((f: any) => ({
