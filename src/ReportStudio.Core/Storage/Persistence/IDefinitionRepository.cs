@@ -10,7 +10,8 @@ public enum DefinitionKind
     Metric,
     Table,
     Template,
-    Dashboard
+    Dashboard,
+    Project
 }
 
 /// <summary>

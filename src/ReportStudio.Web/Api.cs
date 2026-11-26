@@ -111,11 +111,48 @@ public static class ApiEndpoints
                 metrics = context.Store.Metrics,
                 tables = context.Store.Tables,
                 templates = context.Store.Templates,
-                projects = context.Store.ProjectNames(),
+                projects = context.Store.ProjectSummaries(),
+                projectNames = context.Store.ProjectNames(),
                 reports,
                 wordAvailable = PdfService.WordAvailable,
                 pdfAvailable = PdfService.Available
             });
+        });
+
+        // ------------------------------------------------------------ projects
+
+        api.MapGet("/projects", (ReportStore store) => Results.Ok(store.ProjectSummaries()));
+
+        api.MapPost("/projects", (ProjectDefinition input, ReportStore store) =>
+        {
+            var name = (input.Name ?? "").Trim();
+            if (name.Length == 0) return Results.BadRequest(new { error = "请填写项目名称" });
+            if (name.Length > 40) return Results.BadRequest(new { error = "项目名称最多 40 个字符" });
+
+            try
+            {
+                input.Name = name;
+                input.Id = string.IsNullOrWhiteSpace(input.Id) ? name : input.Id.Trim();
+                return Results.Ok(store.Save(input));
+            }
+            catch (InvalidOperationException ex)
+            {
+                return Results.BadRequest(new { error = ex.Message });
+            }
+        });
+
+        api.MapDelete("/projects/{id}", (string id, ReportStore store) =>
+        {
+            try
+            {
+                return store.DeleteProject(id)
+                    ? Results.NoContent()
+                    : Results.NotFound(new { error = "项目不存在" });
+            }
+            catch (InvalidOperationException ex)
+            {
+                return Results.BadRequest(new { error = ex.Message });
+            }
         });
 
         // ------------------------------------------------------------ data sources

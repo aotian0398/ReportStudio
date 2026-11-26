@@ -6,6 +6,17 @@
         <p class="rs-page-subtitle">在一张画布上拖放数字、图表、表格、文本与图片卡片，支持多画布与离线导出。</p>
       </div>
       <div class="rs-page-actions">
+        <v-select
+          v-model="projectFilter"
+          :items="projectOptions"
+          label="按项目筛选"
+          density="compact"
+          variant="outlined"
+          hide-details
+          prepend-inner-icon="mdi-folder-outline"
+          style="max-width: 190px"
+          @update:model-value="onProjectChange"
+        />
         <v-btn variant="outlined" prepend-icon="mdi-refresh" :loading="loading" @click="load">刷新</v-btn>
         <v-btn color="primary" prepend-icon="mdi-plus" @click="openNew">新建看板</v-btn>
       </div>
@@ -15,7 +26,7 @@
 
     <v-alert v-else-if="error" type="error" variant="tonal" class="ma-4">{{ error }}</v-alert>
 
-    <div v-else-if="!dashboards.length" class="dash-empty">
+    <div v-else-if="!filteredDashboards.length" class="dash-empty">
       <v-icon icon="mdi-view-dashboard-outline" size="46" />
       <div class="dash-empty-title">还没有看板</div>
       <div class="dash-empty-sub">新建一个画布，把度量值、表格和图片组合成一页驾驶舱。</div>
@@ -23,7 +34,7 @@
     </div>
 
     <v-row v-else>
-      <v-col v-for="item in dashboards" :key="item.id" cols="12" sm="6" lg="4">
+      <v-col v-for="item in filteredDashboards" :key="item.id" cols="12" sm="6" lg="4">
         <v-card class="dash-card" variant="outlined" @click="openDesigner(item.id)">
           <div class="dash-thumb" :style="{ background: item.background || '#eef2f6' }">
             <div class="thumb-grid">
@@ -78,15 +89,23 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { apiFetch } from '../lib/api'
+import { useProjectFilter } from '../lib/projectFilter'
 import { formatDateTime } from '../lib/format'
 
 const router = useRouter()
 const loading = ref(true)
 const error = ref('')
 const dashboards = ref<any[]>([])
+const { projectFilter, projectOptions, setProjectNames, onProjectChange } = useProjectFilter()
+
+const filteredDashboards = computed(() =>
+  projectFilter.value === '全部项目'
+    ? dashboards.value
+    : dashboards.value.filter((item: any) => (item.project || '默认项目') === projectFilter.value),
+)
 const dialogOpen = ref(false)
 const dialogError = ref('')
 const creating = ref(false)
@@ -97,6 +116,11 @@ async function load() {
   error.value = ''
   try {
     dashboards.value = await apiFetch<any[]>('/api/dashboards')
+    const projects = await apiFetch<any[]>('/api/projects')
+    setProjectNames([
+      ...(projects || []).map((project: any) => project?.name ?? project),
+      ...dashboards.value.map((dashboard: any) => dashboard.project || '默认项目'),
+    ])
   } catch (e: any) {
     error.value = e?.message || '加载失败'
   } finally {

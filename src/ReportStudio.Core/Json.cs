@@ -62,6 +62,7 @@ public sealed class ReportStore
     public List<TableDefinition> Tables { get; private set; } = new();
     public List<TemplateDefinition> Templates { get; private set; } = new();
     public List<DashboardDefinition> Dashboards { get; private set; } = new();
+    public List<ProjectDefinition> Projects { get; private set; } = new();
 
     /// <summary>Reloads every definition from the repository, replacing the in-memory lists.</summary>
     public void Reload()
@@ -74,6 +75,11 @@ public sealed class ReportStore
             Tables = Materialize<TableDefinition>(documents, DefinitionKind.Table);
             Templates = Materialize<TemplateDefinition>(documents, DefinitionKind.Template);
             Dashboards = Materialize<DashboardDefinition>(documents, DefinitionKind.Dashboard);
+            Projects = Materialize<ProjectDefinition>(documents, DefinitionKind.Project);
+
+            // Existing data only carries a project *name*; register one project per name so the
+            // sidebar can list them without rewriting any definition.
+            EnsureProjects();
         }
     }
 
@@ -116,24 +122,168 @@ public sealed class ReportStore
             AddDocuments(documents, DefinitionKind.Template, Templates);
             AddDocuments(documents, DefinitionKind.Dashboard, Dashboards);
             _repository.SaveAll(documents);
+
+            // Bulk writes (seeding, migration) bypass SaveCore, so make sure their projects exist.
+            EnsureProjects();
         }
     }
 
-    public List<string> ProjectNames()
+    public List<string> ProjectNames() => ProjectSummaries().Select(project => project.Name).ToList();
+
+    /// <summary>One project plus how much content it holds (used by the sidebar tree and the projects page).</summary>
+    public sealed record ProjectSummary(
+        string Id, string Name, string? Description, bool IsDefault, int Total,
+        int Datasources, int Metrics, int Tables, int Templates, int Dashboards, DateTime UpdatedAt);
+
+    public List<ProjectSummary> ProjectSummaries()
     {
-        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var source in DataSources) names.Add(ProjectDefaults.Normalize(source.Project));
-        foreach (var metric in Metrics) names.Add(ProjectDefaults.Normalize(metric.Project));
-        foreach (var table in Tables) names.Add(ProjectDefaults.Normalize(table.Project));
-        foreach (var template in Templates) names.Add(ProjectDefaults.Normalize(template.Project));
-        foreach (var dashboard in Dashboards) names.Add(ProjectDefaults.Normalize(dashboard.Project));
-        return names
-            .OrderByDescending(name => string.Equals(name, ProjectDefaults.DefaultName, StringComparison.Ordinal))
-            .ThenBy(name => name, StringComparer.CurrentCulture)
+        var summaries = new List<ProjectSummary>();
+        foreach (var project in Projects)
+        {
+            var datasources = DataSources.Count(item => SameProject(item.Project, project.Id));
+            var metrics = Metrics.Count(item => SameProject(item.Project, project.Id));
+            var tables = Tables.Count(item => SameProject(item.Project, project.Id));
+            var templates = Templates.Count(item => SameProject(item.Project, project.Id));
+            var dashboards = Dashboards.Count(item => SameProject(item.Project, project.Id));
+            summaries.Add(new ProjectSummary(
+                project.Id, project.Name, project.Description,
+                string.Equals(project.Id, ProjectDefaults.DefaultName, StringComparison.OrdinalIgnoreCase),
+                datasources + metrics + tables + templates + dashboards,
+                datasources, metrics, tables, templates, dashboards, project.UpdatedAt));
+        }
+        return summaries
+            .OrderByDescending(project => string.Equals(project.Id, ProjectDefaults.DefaultName, StringComparison.Ordinal))
+            .ThenBy(project => project.Name, StringComparer.CurrentCulture)
             .ToList();
     }
 
+    /// <summary>Creates or updates a project; a rename also moves its definitions to the new name.</summary>
+    public ProjectDefinition Save(ProjectDefinition project)
+    {
+        lock (_gate)
+        {
+            var name = ProjectDefaults.Normalize(project.Name);
+            var existing = Projects.FirstOrDefault(item =>
+                string.Equals(item.Id, project.Id, StringComparison.OrdinalIgnoreCase));
+            existing ??= Projects.FirstOrDefault(item => string.Equals(item.Name, name, StringComparison.OrdinalIgnoreCase));
+
+            if (Projects.Any(item => !ReferenceEquals(item, existing) &&
+                                     string.Equals(item.Id, name, StringComparison.OrdinalIgnoreCase)))
+                throw new InvalidOperationException($"项目「{name}」已存在。");
+
+            if (existing is null)
+            {
+                var created = new ProjectDefinition
+                {
+                    Id = name, Name = name, Project = name,
+                    Description = ProjectDescription(project.Description),
+                    Version = 1, CreatedAt = DateTime.Now, UpdatedAt = DateTime.Now
+                };
+                Projects.Add(created);
+                _repository.Save(ToDocument(DefinitionKind.Project, created));
+                return created;
+            }
+
+            var previousName = existing.Id;
+            if (!string.Equals(previousName, name, StringComparison.OrdinalIgnoreCase))
+            {
+                ReassignDefinitions(previousName, name);
+                existing.Id = name;
+            }
+
+            existing.Name = name;
+            existing.Project = name;
+            existing.Description = ProjectDescription(project.Description);
+            existing.Version++;
+            existing.UpdatedAt = DateTime.Now;
+            _repository.Save(ToDocument(DefinitionKind.Project, existing));
+            if (!string.Equals(previousName, name, StringComparison.OrdinalIgnoreCase))
+                _repository.Delete(DefinitionKind.Project, previousName);
+            return existing;
+        }
+    }
+
+    /// <summary>Deletes a project after moving its definitions to the default project.</summary>
+    public bool DeleteProject(string id)
+    {
+        lock (_gate)
+        {
+            var project = Projects.FirstOrDefault(item =>
+                string.Equals(item.Id, id, StringComparison.OrdinalIgnoreCase));
+            if (project is null) return false;
+            if (string.Equals(project.Id, ProjectDefaults.DefaultName, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("默认项目不能删除，可以把其它项目的内容移到这里。");
+
+            ReassignDefinitions(project.Id, ProjectDefaults.DefaultName);
+            Projects.Remove(project);
+            _repository.Delete(DefinitionKind.Project, project.Id);
+            return true;
+        }
+    }
+
     public string TemplatePath(TemplateDefinition t) => Path.Combine(_paths.TemplatesDir, t.FileName);
+
+    /// <summary>Maps a project name sent by a client to a registered project, creating it when new.</summary>
+    private string EnsureProjectName(string? value)
+    {
+        var name = ProjectDefaults.Normalize(value);
+        var project = Projects.FirstOrDefault(item => string.Equals(item.Id, name, StringComparison.OrdinalIgnoreCase))
+                      ?? Projects.FirstOrDefault(item => string.Equals(item.Name, name, StringComparison.OrdinalIgnoreCase));
+        if (project is not null) return project.Id;
+
+        var created = new ProjectDefinition
+        {
+            Id = name, Name = name, Project = name,
+            Version = 1, CreatedAt = DateTime.Now, UpdatedAt = DateTime.Now
+        };
+        Projects.Add(created);
+        _repository.Save(ToDocument(DefinitionKind.Project, created));
+        return name;
+    }
+
+    /// <summary>Registers a project for every name already used by a definition (zero-rewrite migration).</summary>
+    private void EnsureProjects()
+    {
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { ProjectDefaults.DefaultName };
+        foreach (var item in DataSources) names.Add(ProjectDefaults.Normalize(item.Project));
+        foreach (var item in Metrics) names.Add(ProjectDefaults.Normalize(item.Project));
+        foreach (var item in Tables) names.Add(ProjectDefaults.Normalize(item.Project));
+        foreach (var item in Templates) names.Add(ProjectDefaults.Normalize(item.Project));
+        foreach (var item in Dashboards) names.Add(ProjectDefaults.Normalize(item.Project));
+        foreach (var name in names) EnsureProjectName(name);
+    }
+
+    /// <summary>Moves every definition of one project to another (rename / delete).</summary>
+    private void ReassignDefinitions(string from, string to)
+    {
+        foreach (var item in DataSources.Where(item => SameProject(item.Project, from)))
+            Reassign(DefinitionKind.DataSource, item, to);
+        foreach (var item in Metrics.Where(item => SameProject(item.Project, from)))
+            Reassign(DefinitionKind.Metric, item, to);
+        foreach (var item in Tables.Where(item => SameProject(item.Project, from)))
+            Reassign(DefinitionKind.Table, item, to);
+        foreach (var item in Templates.Where(item => SameProject(item.Project, from)))
+            Reassign(DefinitionKind.Template, item, to);
+        foreach (var item in Dashboards.Where(item => SameProject(item.Project, from)))
+            Reassign(DefinitionKind.Dashboard, item, to);
+    }
+
+    private void Reassign<T>(DefinitionKind kind, T definition, string project) where T : class, IDefinition
+    {
+        definition.Project = project;
+        definition.Version++;
+        definition.UpdatedAt = DateTime.Now;
+        _repository.Save(ToDocument(kind, definition));
+    }
+
+    private static bool SameProject(string? value, string project) =>
+        string.Equals(ProjectDefaults.Normalize(value), project, StringComparison.OrdinalIgnoreCase);
+
+    private static string? ProjectDescription(string? value)
+    {
+        var text = (value ?? "").Trim();
+        return text.Length == 0 ? null : text.Length > 200 ? text[..200] : text;
+    }
 
     // ---------------------------------------------------------------- internals
 
@@ -145,7 +295,7 @@ public sealed class ReportStore
             if (id.Length == 0) throw new InvalidOperationException("ID 不能为空。");
             definition.Id = id;
             definition.Name = (definition.Name ?? "").Trim();
-            definition.Project = ProjectDefaults.Normalize(definition.Project);
+            definition.Project = EnsureProjectName(definition.Project);
 
             var existingIndex = list.FindIndex(item =>
                 string.Equals(item.Id, id, StringComparison.OrdinalIgnoreCase));

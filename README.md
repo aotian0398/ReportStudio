@@ -272,6 +272,15 @@ LEFT JOIN "ds_stations" AS s ON t."所属站点" = s."站点"
 - 上传文件保护照旧：文件只要被某个上游数据源引用，就不会被保留策略删除。
 
 
+## 项目管理
+
+左侧「项目管理」按项目组织内容：每个项目下挂 数据源 / 度量值 / 表格 / 模板 / 看板，并显示数量；点某个类型会跳到对应列表页并自动按该项目过滤（地址栏带 `?project=<项目名>`，刷新/分享/后退都保持）。
+
+- 项目是**独立实体**（名称即标识）：可以新建、重命名、写说明；重命名会把该项目下的所有内容一起迁到新名字。
+- 删除非默认项目时，里面的内容会**移到「默认项目」**，不会丢数据；「默认项目」本身不能删除。
+- 历史数据无需迁移：已有的 `project` 名称会在启动/加载时自动登记成项目（`projects.json` / PostgreSQL 的 `definition` 表 `kind=Project`）。
+- 「项目管理」页（左侧「管理」或 `/projects`）可以查看每个项目的内容数量和说明。
+
 ## 合并多个 Excel 文件
 
 同一个数据源可以配置**多个结构相同的 xlsx**，读取时按顺序纵向合并成一张表，适合按月、按站点、按批次拆分的明细文件。
@@ -785,7 +794,10 @@ ReportStudio/
 | `POST /api/tenant/members` | 按已注册邮箱邀请成员（所有者） |
 | `POST /api/tenant/members/{userId}/role` | 修改成员角色（所有者） |
 | `DELETE /api/tenant/members/{userId}` | 移除成员（所有者） |
-| `GET /api/state` | 当前租户的数据源、度量值、表格、模板、最近报告与 PDF 转换器状态（`wordAvailable` / `pdfAvailable`） |
+| `GET /api/state` | 当前租户的数据源、度量值、表格、模板、最近报告、项目清单（`projects`）与 PDF 转换器状态（`wordAvailable` / `pdfAvailable`） |
+| `GET /api/projects` | 项目清单（含各类内容数量、是否默认项目） |
+| `POST /api/projects` | 新建 / 重命名 / 修改项目说明（body：`{"id":…,"name":…,"description":…}`；改名会同步迁移该项目下的内容） |
+| `DELETE /api/projects/{id}` | 删除项目，内容自动移到「默认项目」（默认项目本身不能删除） |
 | `GET/POST /api/datasources` | 列出 / 新增或更新数据源 |
 | `DELETE /api/datasources/{id}` | 删除数据源 |
 | `POST /api/datasources/inspect` | 读取工作簿的工作表与命名区域 |

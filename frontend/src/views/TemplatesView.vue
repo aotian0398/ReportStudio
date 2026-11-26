@@ -16,13 +16,14 @@
       <div class="rs-search-row">
         <v-select
           v-model="projectFilter"
-          :items="projects"
+          :items="filterOptions"
           label="按项目筛选"
           density="compact"
           variant="outlined"
           hide-details
           prepend-inner-icon="mdi-folder-outline"
           class="rs-filter-select"
+          @update:model-value="onProjectChange"
         />
         <v-text-field
           v-model="keyword"
@@ -297,6 +298,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { apiFetch } from '../lib/api'
+import { useProjectFilter } from '../lib/projectFilter'
 import { fileExtension, formatBytes, formatDateTime } from '../lib/format'
 
 const loading = ref(true)
@@ -304,7 +306,7 @@ const error = ref('')
 const tagExample = '{{m:ID}}'
 const templates = ref<any[]>([])
 const metrics = ref<any[]>([])
-const projectFilter = ref('全部项目')
+const { projectFilter, projectOptions: filterOptions, setProjectNames, onProjectChange } = useProjectFilter()
 const keyword = ref('')
 const uploading = ref(false)
 const scanningId = ref<string | null>(null)
@@ -317,19 +319,8 @@ const scanError = ref('')
 const scanText = ref('')
 const scanParsed = ref<any>(null)
 
-const allStateProjects = ref<string[]>([])
-
-const projects = computed(() => {
-  const set = new Set<string>(allStateProjects.value)
-  templates.value.forEach((t) => set.add(t.project || '默认项目'))
-  return ['全部项目', ...Array.from(set).sort()]
-})
-
-const projectOptions = computed(() => {
-  const set = new Set<string>(allStateProjects.value)
-  templates.value.forEach((t) => set.add(t.project || '默认项目'))
-  return Array.from(set).sort()
-})
+/// Projects offered by the per-template quick switch (without the "全部项目" entry).
+const projectOptions = computed(() => filterOptions.value.filter((name) => name !== '全部项目'))
 
 const filteredTemplates = computed(() => {
   let items = templates.value
@@ -462,11 +453,12 @@ async function load() {
     const s = await apiFetch<any>('/api/state')
     templates.value = s.templates || []
     metrics.value = s.metrics || []
-    const set = new Set<string>()
-    ;(s.datasources || []).forEach((d: any) => set.add(d.project || '默认项目'))
-    ;(s.metrics || []).forEach((m: any) => set.add(m.project || '默认项目'))
-    ;(s.templates || []).forEach((t: any) => set.add(t.project || '默认项目'))
-    allStateProjects.value = Array.from(set).sort()
+    setProjectNames([
+      ...(s.projects || []).map((project: any) => project?.name ?? project),
+      ...(s.datasources || []).map((source: any) => source.project || '默认项目'),
+      ...(s.metrics || []).map((metric: any) => metric.project || '默认项目'),
+      ...(s.templates || []).map((template: any) => template.project || '默认项目'),
+    ])
   } catch (e: any) {
     error.value = e?.message || '加载失败'
   } finally {

@@ -15,13 +15,14 @@
       <div class="rs-search-row">
         <v-select
           v-model="projectFilter"
-          :items="projects"
+          :items="projectOptions"
           label="按项目筛选"
           density="compact"
           variant="outlined"
           hide-details
           prepend-inner-icon="mdi-folder-outline"
           class="rs-filter-select"
+          @update:model-value="onProjectChange"
         />
         <v-text-field
           v-model="keyword"
@@ -692,6 +693,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { apiFetch } from '../lib/api'
+import { useProjectFilter } from '../lib/projectFilter'
 import { fileNameOnly, formatDateTime } from '../lib/format'
 
 type DataSource = {
@@ -732,7 +734,7 @@ const typeOptions = [
 const loading = ref(true)
 const error = ref('')
 const datasources = ref<DataSource[]>([])
-const projectFilter = ref('全部项目')
+const { projectFilter, projectOptions, setProjectNames, onProjectChange } = useProjectFilter()
 const keyword = ref('')
 
 const modalOpen = ref(false)
@@ -854,11 +856,6 @@ const previewData = ref<any>(null)
 const previewDefinition = ref<any>(null)
 const exporting = ref(false)
 
-const projects = computed(() => {
-  const set = new Set<string>()
-  datasources.value.forEach((d) => set.add(d.project || '默认项目'))
-  return ['全部项目', ...Array.from(set).sort()]
-})
 
 const filteredDatasources = computed(() => {
   let items = datasources.value
@@ -952,6 +949,10 @@ async function load() {
   try {
     const s = await apiFetch<any>('/api/state')
     datasources.value = s.datasources || []
+    setProjectNames([
+      ...(s.projects || []).map((project: any) => project?.name ?? project),
+      ...(s.datasources || []).map((source: any) => source.project || '默认项目'),
+    ])
   } catch (e: any) {
     error.value = e?.message || '加载失败'
   } finally {

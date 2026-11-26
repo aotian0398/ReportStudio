@@ -13,6 +13,26 @@ public static class ProjectDefaults
     }
 }
 
+/// <summary>
+/// A project groups datasources / metrics / tables / templates / dashboards. The name is the
+/// identity (id == name), so existing definitions that store a project name keep working and the
+/// UI can show readable chips; renaming a project rewrites its definitions in one server-side step.
+/// </summary>
+public sealed class ProjectDefinition : IDefinition
+{
+    public string Id { get; set; } = "";
+    public string Name { get; set; } = "";
+
+    public string? Description { get; set; }
+
+    /// <summary>Kept for <see cref="IDefinition"/>; a project belongs to no project.</summary>
+    public string Project { get; set; } = "";
+
+    public int Version { get; set; }
+    public DateTime CreatedAt { get; set; } = DateTime.Now;
+    public DateTime UpdatedAt { get; set; } = DateTime.Now;
+}
+
 public sealed class DataSourceDefinition : IDefinition
 {
     public string Id { get; set; } = "";

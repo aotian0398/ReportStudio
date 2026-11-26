@@ -15,13 +15,14 @@
       <div class="rs-search-row">
         <v-select
           v-model="projectFilter"
-          :items="projects"
+          :items="projectOptions"
           label="按项目筛选"
           density="compact"
           variant="outlined"
           hide-details
           prepend-inner-icon="mdi-folder-outline"
           class="rs-filter-select"
+          @update:model-value="onProjectChange"
         />
         <v-select
           v-model="typeFilter"
@@ -32,6 +33,7 @@
           hide-details
           prepend-inner-icon="mdi-shape-outline"
           class="rs-filter-select"
+          @update:model-value="onProjectChange"
         />
         <v-text-field
           v-model="keyword"
@@ -530,12 +532,13 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { apiFetch } from '../lib/api'
+import { useProjectFilter } from '../lib/projectFilter'
 
 const loading = ref(true)
 const error = ref('')
 const metrics = ref<any[]>([])
 const datasources = ref<any[]>([])
-const projectFilter = ref('全部项目')
+const { projectFilter, projectOptions, setProjectNames, onProjectChange } = useProjectFilter()
 const typeFilter = ref('all')
 const keyword = ref('')
 
@@ -695,11 +698,6 @@ const form = ref<any>({
 
 const refMetrics = computed(() => metrics.value.filter((m: any) => !m.expression && !m.sql))
 
-const projects = computed(() => {
-  const set = new Set<string>()
-  metrics.value.forEach((m) => set.add(m.project || '默认项目'))
-  return ['全部项目', ...Array.from(set).sort()]
-})
 
 const filteredMetrics = computed(() => {
   let items = metrics.value
@@ -745,6 +743,10 @@ async function load() {
     const s = await apiFetch<any>('/api/state')
     metrics.value = s.metrics || []
     datasources.value = s.datasources || []
+    setProjectNames([
+      ...(s.projects || []).map((project: any) => project?.name ?? project),
+      ...(s.metrics || []).map((metric: any) => metric.project || '默认项目'),
+    ])
   } catch (e: any) {
     error.value = e?.message || '加载失败'
   } finally {

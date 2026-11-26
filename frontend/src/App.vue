@@ -42,6 +42,67 @@
                 </template>
               </v-list-item>
             </v-list>
+
+            <template v-if="section.title === '工作台'">
+              <div v-if="!rail || isMobile" class="nav-section-label nav-project-label">
+                项目管理
+                <router-link to="/projects" class="nav-project-manage">管理</router-link>
+              </div>
+              <v-list v-if="!rail || isMobile" nav density="compact" class="project-tree">
+                <v-list-group
+                  v-for="project in projectTree"
+                  :key="project.id"
+                  :value="project.id"
+                  density="compact"
+                >
+                  <template #activator="{ props }">
+                    <v-list-item v-bind="props" rounded="lg" :title="project.name">
+                      <template #append>
+                        <span class="nav-badge">{{ project.total }}</span>
+                      </template>
+                    </v-list-item>
+                  </template>
+                  <v-list-item
+                    v-for="kind in projectKinds"
+                    :key="kind.key"
+                    :to="{ path: kind.path, query: { project: project.id } }"
+                    :prepend-icon="kind.icon"
+                    :title="kind.title"
+                    rounded="lg"
+                    density="compact"
+                    class="project-leaf"
+                    @click="isMobile && (drawer = false)"
+                  >
+                    <template #append>
+                      <span class="nav-badge">{{ project[kind.key] }}</span>
+                    </template>
+                  </v-list-item>
+                </v-list-group>
+                <v-list-item
+                  v-if="!projectTree.length"
+                  to="/projects"
+                  prepend-icon="mdi-folder-outline"
+                  title="新建第一个项目"
+                  rounded="lg"
+                />
+              </v-list>
+              <v-list v-else nav density="compact">
+                <v-list-item
+                  to="/projects"
+                  prepend-icon="mdi-folder-multiple-outline"
+                  rounded="lg"
+                  @click="isMobile && (drawer = false)"
+                >
+                  <template #prepend>
+                    <v-tooltip text="项目管理" location="end" open-delay="200">
+                      <template #activator="{ props }">
+                        <v-icon v-bind="props" icon="mdi-folder-multiple-outline" size="19" />
+                      </template>
+                    </v-tooltip>
+                  </template>
+                </v-list-item>
+              </v-list>
+            </template>
           </template>
         </div>
 
@@ -222,6 +283,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { useDisplay, useTheme } from 'vuetify'
 import ThemeDrawer from './components/ThemeDrawer.vue'
 import { applyCssTheme, applyVuetifyTheme } from './lib/theme'
+import { apiFetch } from './lib/api'
 import { useAuthStore } from './stores/auth'
 import { useUiStore } from './stores/ui'
 
@@ -245,6 +307,38 @@ watch(
   },
   { immediate: true },
 )
+
+type ProjectNode = {
+  id: string
+  name: string
+  total: number
+  datasources: number
+  metrics: number
+  tables: number
+  templates: number
+  dashboards: number
+  isDefault: boolean
+}
+
+const projectTree = ref<ProjectNode[]>([])
+
+/// The five node types shown under every project in the sidebar.
+const projectKinds: { key: keyof ProjectNode; title: string; path: string; icon: string }[] = [
+  { key: 'datasources', title: '数据源', path: '/datasources', icon: 'mdi-database-outline' },
+  { key: 'metrics', title: '度量值', path: '/metrics', icon: 'mdi-chart-box-outline' },
+  { key: 'tables', title: '表格', path: '/tables', icon: 'mdi-table-large' },
+  { key: 'templates', title: '模板', path: '/templates', icon: 'mdi-file-word-outline' },
+  { key: 'dashboards', title: '看板', path: '/dashboards', icon: 'mdi-monitor-dashboard' },
+]
+
+async function loadProjectTree() {
+  if (isAuthPage.value || isBarePage.value) return
+  try {
+    projectTree.value = await apiFetch<ProjectNode[]>('/api/projects')
+  } catch {
+    projectTree.value = []
+  }
+}
 
 type NavItem = { title: string; to: string; icon: string; admin?: boolean; owner?: boolean }
 type NavSection = { title: string; items: NavItem[] }
@@ -306,6 +400,9 @@ const initials = computed(() => {
 })
 
 const roleLabel = computed(() => (auth.isPlatformAdmin ? '平台管理员' : '普通用户'))
+
+onMounted(loadProjectTree)
+watch(() => route.fullPath, loadProjectTree)
 
 watch(isMobile, (value) => {
   drawer.value = !value
