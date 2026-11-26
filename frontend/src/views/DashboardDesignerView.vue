@@ -1,9 +1,18 @@
 <template>
-  <div class="designer" :class="{ 'is-preview': preview }">
+  <div class="designer" :class="{ 'is-preview': preview, 'toolbar-hidden': preview && toolbarHidden }">
     <v-progress-linear v-if="loading" indeterminate color="primary" class="designer-loading" />
 
+    <!-- Preview only: a thin strip at the very top brings the toolbar back. -->
+    <div
+      v-if="preview && toolbarHidden"
+      class="preview-edge"
+      title="显示工具栏"
+      @mouseenter="showToolbar"
+      @click="showToolbar"
+    />
+
     <template v-else-if="dashboard">
-      <div class="designer-toolbar">
+      <div class="designer-toolbar" @mouseenter="keepToolbarVisible" @mouseleave="scheduleToolbarHide">
         <v-btn icon="mdi-arrow-left" variant="text" title="返回看板列表" @click="goBack" />
         <div class="designer-title">
           <v-text-field
@@ -38,6 +47,13 @@
 
         <v-btn v-if="!preview" variant="text" prepend-icon="mdi-eye-outline" @click="togglePreview">预览</v-btn>
         <v-btn v-else color="primary" variant="tonal" prepend-icon="mdi-pencil-outline" @click="togglePreview">退出预览</v-btn>
+        <v-btn
+          v-if="preview"
+          variant="text"
+          icon="mdi-chevron-up"
+          title="隐藏工具栏（鼠标移到顶部边缘可重新显示）"
+          @click="hideToolbar"
+        />
         <v-btn v-if="!preview" color="primary" :loading="saving" prepend-icon="mdi-content-save-outline" @click="save()">保存</v-btn>
         <v-menu location="bottom end">
           <template #activator="{ props }">
@@ -444,6 +460,40 @@ const state = ref<any>(null)
 const selectedCanvasId = ref('')
 const selectedCardId = ref('')
 const preview = ref(route.query.preview === '1')
+/// Preview only: hides the top toolbar so the canvas fills the screen.
+const toolbarHidden = ref(false)
+let toolbarTimer: ReturnType<typeof setTimeout> | null = null
+
+function clearToolbarTimer() {
+  if (toolbarTimer) {
+    clearTimeout(toolbarTimer)
+    toolbarTimer = null
+  }
+}
+
+function hideToolbar() {
+  clearToolbarTimer()
+  toolbarHidden.value = true
+}
+
+function showToolbar() {
+  clearToolbarTimer()
+  toolbarHidden.value = false
+}
+
+function keepToolbarVisible() {
+  clearToolbarTimer()
+}
+
+/// Leaves the toolbar visible for a moment, then hides it again (kiosk-style preview).
+function scheduleToolbarHide() {
+  if (!preview.value) return
+  clearToolbarTimer()
+  toolbarTimer = setTimeout(() => {
+    toolbarTimer = null
+    toolbarHidden.value = true
+  }, 900)
+}
 const dirty = ref(false)
 const cardData = ref<Record<string, any>>({})
 const dataLoading = ref(false)
@@ -1009,6 +1059,8 @@ function endDrag() {
 
 function togglePreview() {
   preview.value = !preview.value
+  toolbarHidden.value = false
+  clearToolbarTimer()
   selectedCardId.value = ''
   nextTick(() => {
     fitCanvas()
@@ -1067,7 +1119,15 @@ function isTyping(target: EventTarget | null) {
 }
 
 function onKeydown(event: KeyboardEvent) {
-  if (preview.value || isTyping(event.target)) return
+  // In preview, Esc brings the hidden toolbar back (the mouse may be far from the top edge).
+  if (preview.value) {
+    if (event.key === 'Escape' && toolbarHidden.value) {
+      event.preventDefault()
+      showToolbar()
+    }
+    return
+  }
+  if (isTyping(event.target)) return
   if (!selectedCard.value) return
   if (event.key === 'Delete' || event.key === 'Backspace') {
     event.preventDefault()
@@ -1108,6 +1168,7 @@ onBeforeUnmount(() => {
   window.removeEventListener('resize', onResize)
   window.removeEventListener('beforeunload', beforeUnload)
   if (dataTimer) clearTimeout(dataTimer)
+  clearToolbarTimer()
 })
 </script>
 
@@ -1137,6 +1198,33 @@ onBeforeUnmount(() => {
   border-bottom: 1px solid #e5e7eb;
   min-height: 58px;
   flex-wrap: wrap;
+}
+
+/* Preview: the toolbar can be hidden so the canvas fills the window. */
+.toolbar-hidden .designer-toolbar {
+  display: none;
+}
+
+.preview-edge {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 14px;
+  z-index: 100;
+  cursor: pointer;
+}
+
+.preview-edge::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: transparent;
+  transition: background 0.15s ease;
+}
+
+.preview-edge:hover::after {
+  background: linear-gradient(to bottom, rgba(13, 148, 136, 0.28), rgba(13, 148, 136, 0));
 }
 
 .designer-title {
