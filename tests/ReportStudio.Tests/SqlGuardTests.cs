@@ -55,6 +55,30 @@ public class SqlGuardTests
     }
 
     [Fact]
+    public void Optional_parameter_with_empty_value_drops_its_condition()
+    {
+        var optional = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "站点" };
+
+        var all = SqlText.WhereFragment(
+            "\"所属站点\" = {{p:站点}} AND 日期 >= {{p:start}}",
+            new Dictionary<string, string> { ["站点"] = "", ["start"] = "2026-10-01" },
+            new Dictionary<string, string> { ["站点"] = "text", ["start"] = "date" }, optional);
+
+        Assert.Equal("日期 >= '2026-10-01'", all);
+
+        var filtered = SqlText.WhereFragment(
+            "\"所属站点\" = {{p:站点}} AND 日期 >= {{p:start}}",
+            new Dictionary<string, string> { ["站点"] = "城北变", ["start"] = "2026-10-01" },
+            new Dictionary<string, string> { ["站点"] = "text", ["start"] = "date" }, optional);
+
+        Assert.Equal("\"所属站点\" = '城北变' AND 日期 >= '2026-10-01'", filtered);
+
+        // A fragment that is only the optional condition becomes empty (no WHERE filter at all).
+        Assert.Equal("", SqlText.WhereFragment("\"所属站点\" = '{{p:站点}}'",
+            new Dictionary<string, string> { ["站点"] = "" }, null, optional));
+    }
+
+    [Fact]
     public void Quoted_placeholders_do_not_double_quote()
     {
         var values = new Dictionary<string, string> { ["公司"] = "上海" };

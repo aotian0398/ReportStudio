@@ -44,7 +44,7 @@
           <td>{{ typeLabel(parameter.type) }}</td>
           <td>{{ parameter.defaultValue || '—' }}</td>
           <td>{{ (parameter.options || []).join(' / ') || '—' }}</td>
-          <td>{{ parameter.description || '—' }}</td>
+          <td>{{ parameter.description || '—' }}<v-chip v-if="parameter.optional" size="x-small" variant="tonal" class="ml-2">可选</v-chip></td>
           <td class="text-right">
             <v-btn size="x-small" variant="text" @click="openEdit(parameter)">编辑</v-btn>
             <v-btn size="x-small" variant="text" color="error" @click="remove(parameter)">删除</v-btn>
@@ -73,6 +73,7 @@
             placeholder="甲,乙,丙"
             class="mb-2"
           />
+          <v-checkbox v-model="form.optional" label="可选参数（值为空时不过滤）" density="compact" hide-details class="mb-2" />
           <v-text-field v-model="form.description" label="说明（可选）" />
           <v-alert v-if="formError" type="error" variant="tonal" class="mt-3">{{ formError }}</v-alert>
         </v-card-text>
@@ -99,6 +100,7 @@ type Parameter = {
   defaultValue?: string | null
   options?: string[]
   description?: string | null
+  optional?: boolean
 }
 
 const { projectFilter, projectOptions, setProjectNames, onProjectChange } = useProjectFilter()
@@ -109,7 +111,7 @@ const error = ref('')
 const dialogOpen = ref(false)
 const saving = ref(false)
 const formError = ref('')
-const form = ref({ id: '', name: '', project: '默认项目', type: 'text', defaultValue: '', optionsText: '', description: '' })
+const form = ref({ id: '', name: '', project: '默认项目', type: 'text', defaultValue: '', optionsText: '', description: '', optional: false })
 
 const typeOptions = [
   { title: '数值', value: 'number' },
@@ -152,6 +154,7 @@ function openNew() {
     defaultValue: '',
     optionsText: '',
     description: '',
+    optional: false,
   }
   dialogOpen.value = true
 }
@@ -166,6 +169,7 @@ function openEdit(parameter: Parameter) {
     defaultValue: parameter.defaultValue || '',
     optionsText: (parameter.options || []).join(','),
     description: parameter.description || '',
+    optional: !!parameter.optional,
   }
   dialogOpen.value = true
 }
@@ -190,6 +194,7 @@ async function save() {
           ? form.value.optionsText.split(',').map((item) => item.trim()).filter(Boolean)
           : [],
         description: form.value.description,
+        optional: form.value.optional,
       }),
     })
     dialogOpen.value = false

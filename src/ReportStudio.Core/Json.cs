@@ -162,6 +162,13 @@ public sealed class ReportStore
         return merged;
     }
 
+    /// <summary>Names of optional parameters (empty value = do not filter).</summary>
+    public HashSet<string> OptionalParameterNames(string? project) =>
+        ProjectParameters(project)
+            .Where(parameter => parameter.Optional)
+            .Select(parameter => parameter.Name.Trim())
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
     /// <summary>Parameter name → type for one project (used to render values in SQL).</summary>
     public Dictionary<string, string> ParameterTypes(string? project) =>
         ProjectParameters(project)

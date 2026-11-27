@@ -327,6 +327,68 @@ public static class SqlText
 
     private static readonly Regex QuotedParamRef = new(@"'\s*\{\{\s*p:([^}|]+?)\s*\}\}\s*'", RegexOptions.Compiled);
 
+    /// <summary>
+    /// Applies a WHERE fragment, dropping whole top-level AND conditions that only use an
+    /// optional parameter whose value is empty ("all"). This lets 站点 = {{p:站点}} mean
+    /// "every site" when the user picks 全部 in the preview.
+    /// </summary>
+    public static string WhereFragment(string where, IReadOnlyDictionary<string, string>? parameters,
+        IReadOnlyDictionary<string, string>? types = null, IReadOnlySet<string>? optional = null)
+    {
+        if (string.IsNullOrWhiteSpace(where)) return where ?? "";
+        if (optional is null || optional.Count == 0) return Substitute(where, parameters, types);
+
+        var dropped = optional
+            .Where(name => parameters is null ||
+                           !parameters.TryGetValue(name, out var value) ||
+                           string.IsNullOrWhiteSpace(value))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (dropped.Count == 0) return Substitute(where, parameters, types);
+
+        var kept = new List<string>();
+        foreach (var condition in SplitAndConditions(where))
+        {
+            if (References(condition).Any(name => dropped.Contains(name))) continue;
+            kept.Add(Substitute(condition, parameters, types).Trim());
+        }
+
+        kept.RemoveAll(condition => condition.Length == 0);
+        return kept.Count == 0 ? "" : string.Join(" AND ", kept);
+    }
+
+    /// <summary>Splits a WHERE expression on top-level AND (respecting quotes and parentheses).</summary>
+    private static List<string> SplitAndConditions(string where)
+    {
+        var parts = new List<string>();
+        var start = 0;
+        var depth = 0;
+        var inQuote = false;
+        for (var i = 0; i < where.Length; i++)
+        {
+            var ch = where[i];
+            if (ch == '\'')
+            {
+                if (inQuote && i + 1 < where.Length && where[i + 1] == '\'') { i++; continue; }
+                inQuote = !inQuote;
+                continue;
+            }
+            if (inQuote) continue;
+            if (ch == '(') { depth++; continue; }
+            if (ch == ')') { depth = Math.Max(0, depth - 1); continue; }
+            if (depth != 0) continue;
+            if ((ch == 'a' || ch == 'A') && where.AsSpan(i).StartsWith("AND", StringComparison.OrdinalIgnoreCase) &&
+                i > 0 && char.IsWhiteSpace(where[i - 1]) &&
+                i + 3 < where.Length && char.IsWhiteSpace(where[i + 3]))
+            {
+                parts.Add(where[start..i].Trim());
+                start = i + 3;
+                i += 2;
+            }
+        }
+        parts.Add(where[start..].Trim());
+        return parts;
+    }
+
     public static string Substitute(string sql, IReadOnlyDictionary<string, string>? parameters,
         IReadOnlyDictionary<string, string>? types = null)
     {

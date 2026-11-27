@@ -694,7 +694,9 @@
               <v-select
                 v-else-if="parameter.type === 'enum'"
                 v-model="previewParams[parameter.name]"
-                :items="parameter.options || []"
+                :items="enumOptions(parameter)"
+                item-title="title"
+                item-value="value"
                 :label="`${parameter.name}（枚举）`"
                 density="compact"
                 variant="outlined"
@@ -704,7 +706,7 @@
               <v-text-field
                 v-else
                 v-model="previewParams[parameter.name]"
-                :label="parameter.name"
+                :label="parameter.optional ? `${parameter.name}（留空=全部）` : parameter.name"
                 :type="parameter.type === 'date' ? 'date' : parameter.type === 'number' ? 'number' : 'text'"
                 density="compact"
                 variant="outlined"
@@ -938,6 +940,12 @@ function preparePreviewParams(project: string) {
       ? (parameter.defaultValue === 'true' ? 'true' : 'false')
       : (parameter.defaultValue || '')
   }
+}
+
+/// Enum parameters that are optional also offer "全部" (empty value = no filter).
+function enumOptions(parameter: any) {
+  const options = (parameter.options || []).map((option: string) => ({ title: option, value: option }))
+  return parameter.optional ? [{ title: '（全部）', value: '' }, ...options] : options
 }
 
 async function reloadPreview() {

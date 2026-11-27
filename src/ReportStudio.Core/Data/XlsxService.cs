@@ -101,9 +101,10 @@ public sealed class XlsxService
             .ToList();
 
         var types = _store?.ParameterTypes(ds.Project);
+        var optional = _store?.OptionalParameterNames(ds.Project);
         var table = files.Count == 1 ? ReadCore(files[0], ds) : ReadMerged(files, ds);
         table = ApplyComputedColumns(table, ds, parameters, types);
-        table = ApplyPostProcessing(table, ds, parameters, types);
+        table = ApplyPostProcessing(table, ds, parameters, types, optional);
         if (!string.IsNullOrWhiteSpace(ds.CustomSql))
         {
             table = ApplyCustomSqlOnRaw(table, SqlText.Substitute(ds.CustomSql!, parameters, types), ds.Name);
@@ -741,7 +742,8 @@ public sealed class XlsxService
 
     private static TableData ApplyPostProcessing(TableData table, DataSourceDefinition ds,
         IReadOnlyDictionary<string, string>? parameters = null,
-        IReadOnlyDictionary<string, string>? types = null)
+        IReadOnlyDictionary<string, string>? types = null,
+        IReadOnlySet<string>? optional = null)
     {
         // 1) Column selection
         if (ds.SelectedColumns != null && ds.SelectedColumns.Count > 0)
@@ -778,7 +780,7 @@ public sealed class XlsxService
         // 3) RowFilterSql via temp DuckDB
         if (!string.IsNullOrWhiteSpace(ds.RowFilterSql))
         {
-            table = ApplyRowFilterSql(table, SqlText.Substitute(ds.RowFilterSql!, parameters, types));
+            table = ApplyRowFilterSql(table, SqlText.WhereFragment(ds.RowFilterSql!, parameters, types, optional));
         }
 
         return table;

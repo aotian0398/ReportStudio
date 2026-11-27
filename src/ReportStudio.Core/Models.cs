@@ -49,6 +49,9 @@ public sealed class ParameterDefinition : IDefinition
 
     public string? DefaultValue { get; set; }
 
+    /// <summary>When true an empty value means "no filter": conditions using it are dropped from WHERE fragments.</summary>
+    public bool Optional { get; set; }
+
     /// <summary>Allowed values when <see cref="Type"/> is enum.</summary>
     public List<string> Options { get; set; } = new();
 
