@@ -824,10 +824,23 @@ public sealed class XlsxService
             table = new TableData { Name = table.Name, Columns = newCols, Rows = newRows, Warnings = table.Warnings };
         }
 
-        // 2) In-memory filters
+        // 2) In-memory filters — a filter that only uses an optional parameter left empty is skipped,
+        // so "全部" means no filter instead of comparing against ''.
         if (ds.Filters != null && ds.Filters.Count > 0)
         {
-            table.Rows = table.Rows.Where(row => RowMatchesFilters(table, row, ds.Filters, parameters)).ToList();
+            var withoutValue = (optional ?? new HashSet<string>())
+                .Where(name => parameters is null ||
+                               !parameters.TryGetValue(name, out var value) ||
+                               string.IsNullOrWhiteSpace(value))
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+            var active = withoutValue.Count == 0
+                ? ds.Filters
+                : ds.Filters.Where(filter =>
+                    !SqlText.References(filter.Value).Any(name => withoutValue.Contains(name))).ToList();
+
+            if (active.Count > 0)
+                table.Rows = table.Rows.Where(row => RowMatchesFilters(table, row, active, parameters)).ToList();
         }
 
         // 3) RowFilterSql via temp DuckDB

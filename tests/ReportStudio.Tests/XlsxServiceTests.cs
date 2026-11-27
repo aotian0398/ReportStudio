@@ -592,6 +592,32 @@ public class XlsxServiceTests
         Assert.Equal(new[] { "名称", "类别", "数量", "日期" }, preview.Columns.Select(c => c.Name));
     }
 
+    [Fact]
+    public void Row_filters_using_an_empty_optional_parameter_are_skipped()
+    {
+        using var env = new TestEnv();
+        env.Store.Save(new ParameterDefinition
+        {
+            Id = "p_filter_category", Name = "category", Project = "默认项目", Type = "text", Optional = true
+        });
+        var source = new DataSourceDefinition
+        {
+            Id = "ds_optional_filter",
+            Name = "可选行筛选",
+            FilePath = "samples/测试明细.xlsx",
+            Sheet = "明细",
+            Filters = { new FilterDefinition { Field = "类别", Operator = "=", Value = "{{p:category}}" } }
+        };
+        var xlsx = new XlsxService(env.Files, env.Store);
+
+        // 全部：条件被跳过，返回所有行
+        Assert.Equal(3, xlsx.Read(source).Rows.Count);
+
+        // 选了值：正常过滤
+        var filtered = xlsx.Read(source, new Dictionary<string, string> { ["category"] = "甲" });
+        Assert.Equal(2, filtered.Rows.Count);
+    }
+
     private static DataSourceDefinition Source(string sheet, params string[] files) => new()
     {
         Id = "ds_merge",
