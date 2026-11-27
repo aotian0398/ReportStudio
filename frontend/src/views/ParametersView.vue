@@ -109,6 +109,8 @@
                 <v-select
                   v-model="form.optionsField"
                   :items="fieldOptions"
+                  :loading="loadingFields"
+                  :no-data-text="loadingFields ? '读取列中…' : '该数据源没有列信息'"
                   label="列（去重后的值）"
                   density="compact"
                   variant="outlined"
@@ -147,7 +149,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { apiFetch } from '../lib/api'
 import { useProjectFilter } from '../lib/projectFilter'
 
@@ -197,6 +199,8 @@ const optionsSources = [
 ]
 
 const datasources = ref<any[]>([])
+const sourceFields = ref<string[]>([])
+const loadingFields = ref(false)
 const loadingOptions = ref(false)
 const previewOptions = ref<string[]>([])
 
@@ -205,9 +209,39 @@ const datasourceOptions = computed(() =>
 )
 
 const fieldOptions = computed(() => {
+  if (sourceFields.value.length) return sourceFields.value
   const source = (datasources.value || []).find((item) => item.id === form.value.optionsSourceId)
   return (source?.columns || []).map((column: any) => column?.name).filter(Boolean)
 })
+
+/// Older datasources have no saved column snapshot, so read the columns on demand.
+async function loadSourceFields() {
+  sourceFields.value = []
+  const id = form.value.optionsSourceId
+  if (!id) return
+  loadingFields.value = true
+  try {
+    const res = await apiFetch<{ columns: { name: string }[] }>('/api/sources/columns', {
+      method: 'POST',
+      body: JSON.stringify({ kind: 'datasource', id }),
+    })
+    sourceFields.value = (res.columns || []).map((column) => column.name).filter(Boolean)
+  } catch (e: any) {
+    formError.value = e?.message || '读取数据源列失败'
+  } finally {
+    loadingFields.value = false
+  }
+}
+
+watch(
+  () => form.value.optionsSourceId,
+  async (value, previous) => {
+    if (value === previous) return
+    form.value.optionsField = null
+    previewOptions.value = []
+    await loadSourceFields()
+  },
+)
 
 function sourceLabel(parameter: Parameter) {
   const source = (datasources.value || []).find((item) => item.id === (parameter as any).optionsSourceId)
@@ -321,6 +355,9 @@ function openEdit(parameter: Parameter) {
     optionsLimit: parameter.optionsLimit || 200,
   }
   previewOptions.value = parameter.options || []
+  if (form.value.optionsSource === 'datasource' && form.value.optionsSourceId) {
+    loadSourceFields()
+  }
   dialogOpen.value = true
 }
 
