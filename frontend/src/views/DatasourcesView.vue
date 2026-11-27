@@ -681,6 +681,39 @@
           </div>
         </v-card-title>
         <v-card-text>
+          <div v-if="previewParamDefs.length" class="d-flex ga-2 flex-wrap align-center mb-3">
+            <template v-for="parameter in previewParamDefs" :key="parameter.id">
+              <v-switch
+                v-if="parameter.type === 'bool'"
+                v-model="previewParams[parameter.name]"
+                :label="parameter.name"
+                density="compact"
+                hide-details
+                color="primary"
+              />
+              <v-select
+                v-else-if="parameter.type === 'enum'"
+                v-model="previewParams[parameter.name]"
+                :items="parameter.options || []"
+                :label="`${parameter.name}（枚举）`"
+                density="compact"
+                variant="outlined"
+                hide-details
+                style="max-width: 200px"
+              />
+              <v-text-field
+                v-else
+                v-model="previewParams[parameter.name]"
+                :label="parameter.name"
+                :type="parameter.type === 'date' ? 'date' : parameter.type === 'number' ? 'number' : 'text'"
+                density="compact"
+                variant="outlined"
+                hide-details
+                style="max-width: 200px"
+              />
+            </template>
+            <v-btn size="small" variant="tonal" :loading="previewLoading" @click="reloadPreview">应用参数</v-btn>
+          </div>
           <v-progress-linear v-if="previewLoading" indeterminate color="primary" class="mb-4" />
           <v-alert v-else-if="previewError" type="error" variant="tonal">{{ previewError }}</v-alert>
           <div v-else>
@@ -890,6 +923,46 @@ const previewData = ref<any>(null)
 /// Definition behind the current preview (saved source or unsaved draft), used for export.
 const previewDefinition = ref<any>(null)
 const exporting = ref(false)
+const previewParamDefs = ref<any[]>([])
+const previewParams = ref<Record<string, string>>({})
+const previewTarget = ref<any>(null)
+
+/// Parameters of the previewed datasource's project, prefilled with their defaults.
+function preparePreviewParams(project: string) {
+  previewParamDefs.value = (allParameters.value || []).filter(
+    (parameter: any) => (parameter.project || '默认项目') === (project || '默认项目'),
+  )
+  previewParams.value = {}
+  for (const parameter of previewParamDefs.value) {
+    previewParams.value[parameter.name] = parameter.type === 'bool'
+      ? (parameter.defaultValue === 'true' ? 'true' : 'false')
+      : (parameter.defaultValue || '')
+  }
+}
+
+async function reloadPreview() {
+  const target = previewTarget.value
+  if (!target) return
+  previewLoading.value = true
+  previewError.value = ''
+  try {
+    if (target.kind === 'saved') {
+      previewData.value = await apiFetch(`/api/datasources/${encodeURIComponent(target.id)}/preview?limit=30`, {
+        method: 'POST',
+        body: JSON.stringify({ params: previewParams.value }),
+      })
+    } else {
+      previewData.value = await apiFetch('/api/datasources/preview', {
+        method: 'POST',
+        body: JSON.stringify({ definition: target.definition, limit: 50, params: previewParams.value }),
+      })
+    }
+  } catch (e: any) {
+    previewError.value = e?.message || (typeof e === 'string' ? e : '预览失败')
+  } finally {
+    previewLoading.value = false
+  }
+}
 
 
 const filteredDatasources = computed(() => {
@@ -1294,9 +1367,11 @@ async function previewFromForm() {
   modalError.value = ''
   try {
     const def: any = fullDefinition()
+    previewTarget.value = { kind: 'draft', definition: def }
+    preparePreviewParams(form.value.project || '默认项目')
     const res = await apiFetch<any>('/api/datasources/preview', {
       method: 'POST',
-      body: JSON.stringify({ definition: def, limit: 50 }),
+      body: JSON.stringify({ definition: def, limit: 50, params: previewParams.value }),
     })
     previewTitle.value = form.value.name || form.value.id || '草稿'
     previewData.value = res
@@ -1572,19 +1647,12 @@ async function downloadExport(url: string, payload: any, fallbackName: string) {
 async function preview(ds: DataSource) {
   previewTitle.value = ds.name
   previewOpen.value = true
-  previewLoading.value = true
   previewError.value = ''
   previewData.value = null
-  try {
-    previewDefinition.value = ds
-    previewData.value = await apiFetch(`/api/datasources/${encodeURIComponent(ds.id)}/preview?limit=30`, {
-      method: 'POST',
-    })
-  } catch (e: any) {
-    previewError.value = e?.message || '预览失败'
-  } finally {
-    previewLoading.value = false
-  }
+  previewDefinition.value = ds
+  previewTarget.value = { kind: 'saved', id: ds.id }
+  preparePreviewParams(ds.project || '默认项目')
+  await reloadPreview()
 }
 
 function copyTag(ds: DataSource) {

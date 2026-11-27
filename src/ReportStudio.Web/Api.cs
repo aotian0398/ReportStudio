@@ -13,6 +13,11 @@ using ReportStudio.Tenancy;
 
 namespace ReportStudio;
 
+public sealed class SavedPreviewRequest
+{
+    public Dictionary<string, string>? Params { get; set; }
+}
+
 public sealed class PreviewRequest
 {
     public DataSourceDefinition Definition { get; set; } = new();
@@ -371,11 +376,28 @@ public static class ApiEndpoints
             catch (Exception ex) { return Results.BadRequest(new { error = ex.Message }); }
         });
 
-        api.MapPost("/datasources/{id}/preview", (string id, int? limit, ReportStore store, XlsxService xlsx) =>
+        api.MapPost("/datasources/{id}/preview", async (string id, int? limit, HttpRequest request, ReportStore store, XlsxService xlsx) =>
         {
             var source = store.DataSources.FirstOrDefault(d => d.Id == id);
             if (source is null) return Results.NotFound(new { error = "数据源不存在" });
-            try { return Results.Ok(xlsx.Preview(source, Math.Clamp(limit ?? 30, 1, 200))); }
+
+            // The body is optional: callers that just want the defaults send no body at all.
+            Dictionary<string, string>? parameters = null;
+            if (request.ContentLength is > 0)
+            {
+                try
+                {
+                    var body = await JsonSerializer.DeserializeAsync<SavedPreviewRequest>(request.Body,
+                        new JsonSerializerOptions(JsonSerializerDefaults.Web));
+                    parameters = body?.Params;
+                }
+                catch
+                {
+                    // Ignore malformed bodies — preview still works with parameter defaults.
+                }
+            }
+
+            try { return Results.Ok(xlsx.Preview(source, Math.Clamp(limit ?? 30, 1, 200), parameters)); }
             catch (Exception ex) { return Results.BadRequest(new { error = ex.Message }); }
         });
 
