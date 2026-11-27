@@ -17,6 +17,8 @@ public sealed class PreviewRequest
 {
     public DataSourceDefinition Definition { get; set; } = new();
     public int Limit { get; set; } = 30;
+    /// <summary>Values for {{p:name}} placeholders in the datasource SQL (preview only).</summary>
+    public Dictionary<string, string>? Params { get; set; }
 }
 
 public sealed class InspectRequest
@@ -67,6 +69,8 @@ public sealed class ExportRequest
 {
     public DataSourceDefinition Definition { get; set; } = new();
     public string? Format { get; set; }
+    /// <summary>Values for {{p:name}} placeholders in the datasource SQL.</summary>
+    public Dictionary<string, string>? Params { get; set; }
 }
 
 /// <summary>Export a table (saved or draft) as xlsx / csv.</summary>
@@ -308,7 +312,7 @@ public static class ApiEndpoints
 
         api.MapPost("/datasources/preview", (PreviewRequest request, XlsxService xlsx) =>
         {
-            try { return Results.Ok(xlsx.Preview(request.Definition, Math.Clamp(request.Limit, 1, 200))); }
+            try { return Results.Ok(xlsx.Preview(request.Definition, Math.Clamp(request.Limit, 1, 200), request.Params)); }
             catch (Exception ex) { return Results.BadRequest(new { error = ex.Message }); }
         });
 
@@ -327,7 +331,7 @@ public static class ApiEndpoints
 
             try
             {
-                if (!TryExportRows(xlsx.Read(request.Definition), out var table, out var sizeError))
+                if (!TryExportRows(xlsx.Read(request.Definition, request.Params), out var table, out var sizeError))
                     return Results.BadRequest(new { error = sizeError! });
 
                 var displayName = string.IsNullOrWhiteSpace(request.Definition.Name) ? "datasource" : request.Definition.Name;

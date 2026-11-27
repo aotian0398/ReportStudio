@@ -43,18 +43,26 @@ public sealed class XlsxService
     /// Reads a datasource. A derived source (type = derived) reads its dependencies first —
     /// recursively, so a chain refreshes bottom-up — then runs its SQL over them.
     /// </summary>
-    public TableData Read(DataSourceDefinition ds) =>
-        ReadInternal(ds, new HashSet<string>(StringComparer.OrdinalIgnoreCase));
+    public TableData Read(DataSourceDefinition ds, IReadOnlyDictionary<string, string>? parameters = null) =>
+        ReadInternal(ds, new HashSet<string>(StringComparer.OrdinalIgnoreCase), parameters);
 
-    private TableData ReadInternal(DataSourceDefinition ds, HashSet<string> path)
+    private TableData ReadInternal(DataSourceDefinition ds, HashSet<string> path,
+        IReadOnlyDictionary<string, string>? parameters)
     {
-        if (ds.IsDerived) return ReadDerived(ds, path);
-        if (ds.IsInline) return ReadInline(ds);
-        if (ds.IsDatabase) return ReadDatabase(ds);
-        return ReadFile(ds);
+        if (ds.IsDerived) return ReadDerived(ds, path, parameters);
+        if (ds.IsInline) return ReadInline(ds, parameters);
+        if (ds.IsDatabase) return ReadDatabase(ds, parameters);
+        return ReadFile(ds, parameters);
     }
 
-    private TableData ReadFile(DataSourceDefinition ds)
+    /// <summary>Key fragment so the datasource cache cannot leak values between parameter sets.</summary>
+    private static string ParameterKey(IReadOnlyDictionary<string, string>? parameters) =>
+        parameters is null || parameters.Count == 0
+            ? ""
+            : string.Join(";", parameters.OrderBy(pair => pair.Key, StringComparer.Ordinal)
+                .Select(pair => $"{pair.Key}={pair.Value}"));
+
+    private TableData ReadFile(DataSourceDefinition ds, IReadOnlyDictionary<string, string>? parameters)
     {
         var references = ds.ExcelFiles;
         if (references.Count == 0)
@@ -78,7 +86,7 @@ public sealed class XlsxService
         var computedKey = string.Join(";", (ds.ComputedColumns ?? new List<ComputedColumn>())
             .Where(c => !string.IsNullOrWhiteSpace(c.Name))
             .Select(c => $"{c.Name}={c.Expression}|{c.Format}"));
-        var key = $"{string.Join(";", references)}|{ds.Sheet}|{ds.HeaderRow}|{ds.HeaderRowCount}|{ds.Range}|{ds.DataStartRow}|{ds.ForwardFillMerged}|{ds.SkipHiddenRows}|{ds.StopAtTotalRow}|{string.Join(",", ds.TypeOverrides.OrderBy(x => x.Key).Select(x => $"{x.Key}={x.Value}"))}|SRC:{ds.SourceFileNameColumn}|SEL:{selKey}|F:{filtKey}|SQL:{sqlKey2}|CSQL:{customKey}|CC:{computedKey}";
+        var key = $"{string.Join(";", references)}|{ds.Sheet}|{ds.HeaderRow}|{ds.HeaderRowCount}|{ds.Range}|{ds.DataStartRow}|{ds.ForwardFillMerged}|{ds.SkipHiddenRows}|{ds.StopAtTotalRow}|{string.Join(",", ds.TypeOverrides.OrderBy(x => x.Key).Select(x => $"{x.Key}={x.Value}"))}|SRC:{ds.SourceFileNameColumn}|SEL:{selKey}|F:{filtKey}|SQL:{sqlKey2}|CSQL:{customKey}|CC:{computedKey}|P:{ParameterKey(parameters)}";
 
         if (_cache.TryGetValue(key, out var cached) && cached.Signature == signature)
             return cached.Table;
@@ -90,11 +98,11 @@ public sealed class XlsxService
             .ToList();
 
         var table = files.Count == 1 ? ReadCore(files[0], ds) : ReadMerged(files, ds);
-        table = ApplyComputedColumns(table, ds);
-        table = ApplyPostProcessing(table, ds);
+        table = ApplyComputedColumns(table, ds, parameters);
+        table = ApplyPostProcessing(table, ds, parameters);
         if (!string.IsNullOrWhiteSpace(ds.CustomSql))
         {
-            table = ApplyCustomSqlOnRaw(table, ds.CustomSql!, ds.Name);
+            table = ApplyCustomSqlOnRaw(table, SqlText.Substitute(ds.CustomSql!, parameters), ds.Name);
         }
         _cache[key] = new CacheEntry(signature, table);
         return table;
@@ -105,13 +113,13 @@ public sealed class XlsxService
     /// standalone SQL script with no dependency tables. Never cached — the definition itself is
     /// the data, so it is cheap to rebuild.
     /// </summary>
-    private TableData ReadInline(DataSourceDefinition ds)
+    private TableData ReadInline(DataSourceDefinition ds, IReadOnlyDictionary<string, string>? parameters)
     {
         if (!string.IsNullOrWhiteSpace(ds.CustomSql))
         {
             using var db = new DuckDbSession();
-            var scripted = RunScript(db, ds.CustomSql!, ds.Name, warnings: null);
-            return ApplyComputedColumns(scripted, ds);
+            var scripted = RunScript(db, SqlText.Substitute(ds.CustomSql!, parameters), ds.Name, warnings: null);
+            return ApplyComputedColumns(scripted, ds, parameters);
         }
 
         var table = new TableData { Name = ds.Name };
@@ -194,7 +202,8 @@ public sealed class XlsxService
     /// changed upstream derived source is picked up), and the result is never cached: the SQL is
     /// cheap, and caching it would hide upstream changes.
     /// </summary>
-    private TableData ReadDerived(DataSourceDefinition ds, HashSet<string> path)
+    private TableData ReadDerived(DataSourceDefinition ds, HashSet<string> path,
+        IReadOnlyDictionary<string, string>? parameters)
     {
         var key = string.IsNullOrWhiteSpace(ds.Id) ? ds.Name : ds.Id.Trim();
         if (!path.Add(key))
@@ -223,13 +232,14 @@ public sealed class XlsxService
                              ?? throw new InvalidOperationException($"派生数据源「{ds.Name}」依赖的数据源不存在：{sourceId}");
 
                 // Dependencies refresh first; a derived dependency recurses with the same path set.
-                var table = ReadInternal(source, path);
+                var table = ReadInternal(source, path, parameters);
                 db.EnsureTable(source.Id, table);
                 _loadedFiles.TryAdd($"derived:{source.Id}", 0);
             }
 
-            var derived = RunScript(db, ds.CustomSql, ds.Name, warnings: null);
-            return ApplyComputedColumns(derived, ds);
+            var script = SqlText.Substitute(ds.CustomSql!, parameters);
+            var derived = RunScript(db, script, ds.Name, warnings: null);
+            return ApplyComputedColumns(derived, ds, parameters);
         }
         catch (InvalidOperationException)
         {
@@ -376,20 +386,20 @@ public sealed class XlsxService
         }
     }
 
-    private TableData ReadDatabase(DataSourceDefinition ds)
+    private TableData ReadDatabase(DataSourceDefinition ds, IReadOnlyDictionary<string, string>? parameters)
     {
         // XlsxService is scoped to one request/render, so this cache only avoids
         // querying the same database source once per report job.
-        var key = "db|" + JsonSerializer.Serialize(ds);
+        var key = "db|" + JsonSerializer.Serialize(ds) + "|P:" + ParameterKey(parameters);
         if (_databaseCache.TryGetValue(key, out var cached)) return cached;
 
         _loadedFiles.TryAdd($"{ds.Type}:{ds.Name}", 0);
-        var table = _database.Read(ds);
-        table = ApplyComputedColumns(table, ds);
-        table = ApplyPostProcessing(table, ds);
+        var table = _database.Read(ds, parameters);
+        table = ApplyComputedColumns(table, ds, parameters);
+        table = ApplyPostProcessing(table, ds, parameters);
         if (!string.IsNullOrWhiteSpace(ds.CustomSql))
         {
-            table = ApplyCustomSqlOnRaw(table, ds.CustomSql!, ds.Name);
+            table = ApplyCustomSqlOnRaw(table, SqlText.Substitute(ds.CustomSql!, parameters), ds.Name);
         }
         _databaseCache[key] = table;
         return table;
@@ -547,9 +557,10 @@ public sealed class XlsxService
         return table;
     }
 
-    public PreviewInfo Preview(DataSourceDefinition ds, int limit = 30)
+    public PreviewInfo Preview(DataSourceDefinition ds, int limit = 30,
+        IReadOnlyDictionary<string, string>? parameters = null)
     {
-        var table = Read(ds);
+        var table = Read(ds, parameters);
         return new PreviewInfo
         {
             Columns = table.Columns,
@@ -657,7 +668,8 @@ public sealed class XlsxService
     /// filters and SQL, so all of them can reference the new columns. The expressions run in
     /// DuckDB, so date / string / numeric functions are available.
     /// </summary>
-    private static TableData ApplyComputedColumns(TableData table, DataSourceDefinition ds)
+    private static TableData ApplyComputedColumns(TableData table, DataSourceDefinition ds,
+        IReadOnlyDictionary<string, string>? parameters = null)
     {
         var configured = (ds.ComputedColumns ?? new List<ComputedColumn>())
             .Where(c => !string.IsNullOrWhiteSpace(c.Name) || !string.IsNullOrWhiteSpace(c.Expression))
@@ -678,7 +690,8 @@ public sealed class XlsxService
             if (table.Columns.Any(c => string.Equals(c.Name, name, StringComparison.OrdinalIgnoreCase)))
                 throw new InvalidOperationException($"数据源「{ds.Name}」的计算列「{name}」与已有列重名。");
 
-            var expression = SqlGuard.ValidateExpression(column.Expression, $"计算列「{name}」");
+            var expression = SqlGuard.ValidateExpression(
+                SqlText.Substitute(column.Expression, parameters), $"计算列「{name}」");
             computed.Add(new ComputedColumn
             {
                 Name = name,
@@ -718,7 +731,8 @@ public sealed class XlsxService
         }
     }
 
-    private static TableData ApplyPostProcessing(TableData table, DataSourceDefinition ds)
+    private static TableData ApplyPostProcessing(TableData table, DataSourceDefinition ds,
+        IReadOnlyDictionary<string, string>? parameters = null)
     {
         // 1) Column selection
         if (ds.SelectedColumns != null && ds.SelectedColumns.Count > 0)
@@ -749,19 +763,20 @@ public sealed class XlsxService
         // 2) In-memory filters
         if (ds.Filters != null && ds.Filters.Count > 0)
         {
-            table.Rows = table.Rows.Where(row => RowMatchesFilters(table, row, ds.Filters)).ToList();
+            table.Rows = table.Rows.Where(row => RowMatchesFilters(table, row, ds.Filters, parameters)).ToList();
         }
 
         // 3) RowFilterSql via temp DuckDB
         if (!string.IsNullOrWhiteSpace(ds.RowFilterSql))
         {
-            table = ApplyRowFilterSql(table, ds.RowFilterSql!);
+            table = ApplyRowFilterSql(table, SqlText.Substitute(ds.RowFilterSql!, parameters));
         }
 
         return table;
     }
 
-    private static bool RowMatchesFilters(TableData table, object?[] row, List<FilterDefinition> filters)
+    private static bool RowMatchesFilters(TableData table, object?[] row, List<FilterDefinition> filters,
+        IReadOnlyDictionary<string, string>? parameters = null)
     {
         foreach (var f in filters)
         {
@@ -770,7 +785,7 @@ public sealed class XlsxService
             if (idx < 0) continue;
             var val = idx < row.Length ? row[idx] : null;
             var op = (f.Operator ?? "=").Trim().ToLowerInvariant();
-            var raw = (f.Value ?? "").Trim();
+            var raw = SqlText.Expand(f.Value, parameters).Trim();
             if (!MatchOne(val, table.Columns[idx].Type, op, raw)) return false;
         }
         return true;

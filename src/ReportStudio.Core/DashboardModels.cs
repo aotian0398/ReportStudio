@@ -80,6 +80,17 @@ public sealed class DashboardCard
     public string? ImageName { get; set; }
     public string Fit { get; set; } = "cover";
 
+    // parameter input card (type = param)
+    /// <summary>Key in <see cref="DashboardDefinition.Params"/> this card edits.</summary>
+    public string? ParamName { get; set; }
+    public string? ParamLabel { get; set; }
+    /// <summary>text | select | date</summary>
+    public string? ParamInput { get; set; } = "text";
+    /// <summary>Options offered by a select input.</summary>
+    public List<string> ParamOptions { get; set; } = new();
+    /// <summary>Value used when Params has no entry for <see cref="ParamName"/>.</summary>
+    public string? ParamDefault { get; set; }
+
     // chart card
     public bool ShowLegend { get; set; } = true;
     public bool ShowValues { get; set; }

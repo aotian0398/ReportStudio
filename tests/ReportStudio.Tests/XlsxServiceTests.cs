@@ -335,6 +335,96 @@ public class XlsxServiceTests
         Assert.DoesNotContain(table.Warnings, warning => warning.Contains("合计行"));
     }
 
+    // ------------------------------------------------------------ parameterized reads
+
+    [Fact]
+    public void Custom_sql_can_use_parameters_and_the_cache_follows_them()
+    {
+        using var env = new TestEnv();
+        var source = new DataSourceDefinition
+        {
+            Id = "ds_param",
+            Name = "参数化数据源",
+            FilePath = "samples/测试明细.xlsx",
+            Sheet = "明细",
+            CustomSql = "SELECT * FROM __raw WHERE \"类别\" = {{p:category}}"
+        };
+        var xlsx = new XlsxService(env.Files);
+
+        var jia = xlsx.Read(source, new Dictionary<string, string> { ["category"] = "甲" });
+        Assert.Equal(2, jia.Rows.Count);
+
+        // Same file + same definition, different parameters: must not reuse the cached table.
+        var yi = xlsx.Read(source, new Dictionary<string, string> { ["category"] = "乙" });
+        var row = Assert.Single(yi.Rows);
+        Assert.Equal("B", Convert.ToString(row[0]));
+    }
+
+    [Fact]
+    public void Row_filters_and_where_fragments_can_use_parameters()
+    {
+        using var env = new TestEnv();
+        var filters = new DataSourceDefinition
+        {
+            Id = "ds_param_filters",
+            Name = "参数化筛选",
+            FilePath = "samples/测试明细.xlsx",
+            Sheet = "明细",
+            Filters = { new FilterDefinition { Field = "类别", Operator = "=", Value = "{{p:category}}" } }
+        };
+        var xlsx = new XlsxService(env.Files);
+
+        var table = xlsx.Read(filters, new Dictionary<string, string> { ["category"] = "甲" });
+        Assert.Equal(2, table.Rows.Count);
+
+        var whereSql = new DataSourceDefinition
+        {
+            Id = "ds_param_where",
+            Name = "参数化 WHERE",
+            FilePath = "samples/测试明细.xlsx",
+            Sheet = "明细",
+            RowFilterSql = "\"数量\" >= {{p:min}}"
+        };
+        var filtered = xlsx.Read(whereSql, new Dictionary<string, string> { ["min"] = "2" });
+        Assert.Equal(2, filtered.Rows.Count);
+    }
+
+    [Fact]
+    public void Computed_columns_can_use_parameters()
+    {
+        using var env = new TestEnv();
+        var source = new DataSourceDefinition
+        {
+            Id = "ds_param_cc",
+            Name = "参数化计算列",
+            FilePath = "samples/测试明细.xlsx",
+            Sheet = "明细",
+            ComputedColumns = { new ComputedColumn { Name = "标签", Expression = "{{p:label}} || '-' || \"类别\"" } }
+        };
+
+        var table = new XlsxService(env.Files).Read(source,
+            new Dictionary<string, string> { ["label"] = "十月" });
+
+        Assert.Equal("十月-甲", Convert.ToString(table.Rows[0][^1]));
+    }
+
+    [Fact]
+    public void Missing_parameter_is_reported()
+    {
+        using var env = new TestEnv();
+        var source = new DataSourceDefinition
+        {
+            Id = "ds_param_missing",
+            Name = "缺参数",
+            FilePath = "samples/测试明细.xlsx",
+            Sheet = "明细",
+            CustomSql = "SELECT * FROM __raw WHERE \"类别\" = {{p:category}}"
+        };
+
+        var error = Assert.Throws<InvalidOperationException>(() => new XlsxService(env.Files).Read(source));
+        Assert.Contains("模板参数未提供", error.Message);
+    }
+
     private static DataSourceDefinition Source(string sheet, params string[] files) => new()
     {
         Id = "ds_merge",

@@ -109,7 +109,7 @@ public sealed class DocxRenderer
                     keys.Add(source.Name);
                     try
                     {
-                        data = _xlsx.Read(source);
+                        data = _xlsx.Read(source, parameters);
                     }
                     catch (Exception ex)
                     {

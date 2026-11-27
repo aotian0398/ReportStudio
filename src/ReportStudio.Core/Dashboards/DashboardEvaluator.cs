@@ -14,6 +14,8 @@ public sealed class DashboardCardData
     public DashboardTableData? Table { get; set; }
     /// <summary>Resolved {{key}} values for text cards.</summary>
     public Dictionary<string, string> Placeholders { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>Current value of a parameter input card (export renders it as text).</summary>
+    public string? ParamValue { get; set; }
 }
 
 public sealed class DashboardPointData
@@ -68,9 +70,19 @@ public sealed class DashboardEvaluator
     public Dictionary<string, DashboardCardData> Evaluate(DashboardDefinition dashboard, DashboardCanvas canvas,
         DuckDbSession db)
     {
-        var parameters = dashboard.Params is null || dashboard.Params.Count == 0
-            ? null
-            : dashboard.Params.ToDictionary(kv => kv.Key, kv => kv.Value);
+        // Parameter input cards provide defaults for keys the dashboard does not set yet, so a
+        // dashboard with {{p:x}} placeholders works before the user touches any input.
+        var merged = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var pair in dashboard.Params ?? new Dictionary<string, string>())
+            merged[pair.Key] = pair.Value;
+        foreach (var card in (canvas.Cards ?? new List<DashboardCard>())
+                     .Where(c => string.Equals(c.Type, "param", StringComparison.OrdinalIgnoreCase)))
+        {
+            var key = (card.ParamName ?? "").Trim();
+            if (key.Length == 0 || merged.ContainsKey(key)) continue;
+            merged[key] = (card.ParamDefault ?? "").Trim();
+        }
+        var parameters = merged.Count == 0 ? null : merged;
         var result = new Dictionary<string, DashboardCardData>(StringComparer.OrdinalIgnoreCase);
         foreach (var card in canvas.Cards ?? new List<DashboardCard>())
             result[card.Id] = EvaluateCard(card, parameters, db);
@@ -109,6 +121,14 @@ public sealed class DashboardEvaluator
                     break;
                 case "text":
                     data.Placeholders = EvaluatePlaceholders(card, parameters, db);
+                    break;
+                case "param":
+                    var key = (card.ParamName ?? "").Trim();
+                    data.ParamValue = key.Length == 0
+                        ? card.ParamDefault ?? ""
+                        : (parameters is not null && parameters.TryGetValue(key, out var value)
+                            ? value
+                            : card.ParamDefault ?? "");
                     break;
             }
         }

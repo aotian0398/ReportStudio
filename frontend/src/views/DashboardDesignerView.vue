@@ -110,7 +110,14 @@
                 @pointerdown.stop="beginDrag($event, card)"
                 @click.stop="onCardClick(card)"
               >
-                <DashCard :card="card" :data="cardData[card.id]" :preview="preview" :loading="dataLoading" />
+                <DashCard
+                  :card="card"
+                  :data="cardData[card.id]"
+                  :preview="preview"
+                  :loading="dataLoading"
+                  :param-value="paramValue(card)"
+                  @update:param="(value) => setParam(card, value)"
+                />
 
                 <div v-if="!preview && card.id === selectedCardId" class="handles">
                   <span
@@ -378,6 +385,48 @@
                 <v-select v-model="selectedCard.fit" :items="fitOptions" label="填充方式" density="compact" variant="outlined" hide-details class="prop-field" @update:model-value="markDirty" />
               </template>
 
+              <template v-else-if="selectedCard.type === 'param'">
+                <v-text-field
+                  v-model="selectedCard.paramName"
+                  label="参数名（对应 SQL 里的 {{p:名称}}）"
+                  placeholder="月份"
+                  density="compact"
+                  variant="outlined"
+                  hide-details
+                  class="prop-field"
+                  @update:model-value="markDirty"
+                />
+                <v-text-field v-model="selectedCard.paramLabel" label="显示标签" placeholder="统计月份" density="compact" variant="outlined" hide-details class="prop-field" @update:model-value="markDirty" />
+                <v-select
+                  v-model="selectedCard.paramInput"
+                  :items="paramInputOptions"
+                  item-title="title"
+                  item-value="value"
+                  label="控件类型"
+                  density="compact"
+                  variant="outlined"
+                  hide-details
+                  class="prop-field"
+                  @update:model-value="markDirty"
+                />
+                <v-text-field
+                  v-if="selectedCard.paramInput === 'select'"
+                  :model-value="(selectedCard.paramOptions || []).join(',')"
+                  label="下拉选项（逗号分隔）"
+                  placeholder="2026-09,2026-10,2026-11"
+                  density="compact"
+                  variant="outlined"
+                  hide-details
+                  class="prop-field"
+                  @update:model-value="(value) => setParamOptions(value)"
+                />
+                <v-text-field v-model="selectedCard.paramDefault" label="默认值（可留空）" density="compact" variant="outlined" hide-details class="prop-field" @update:model-value="markDirty" />
+                <div class="panel-hint">
+                  在数据源 / 度量值 / 表格的 SQL 或筛选里写 <code v-pre>{{p:参数名}}</code>，这里输入的值会传给它们；
+                  数字不加引号、其它按字符串处理。
+                </div>
+              </template>
+
               <div class="prop-title">外观</div>
               <div class="prop-grid">
                 <v-text-field v-model="selectedCard.background" type="color" label="背景" :disabled="selectedCard.transparent" density="compact" variant="outlined" hide-details @update:model-value="markDirty" />
@@ -512,7 +561,24 @@ const cardTypes = [
   { type: 'table', title: '表格卡片', icon: 'mdi-table' },
   { type: 'text', title: '文本卡片', icon: 'mdi-text-box-outline' },
   { type: 'image', title: '图像卡片', icon: 'mdi-image-outline' },
+  { type: 'param', title: '参数输入', icon: 'mdi-form-textbox' },
 ]
+
+const paramInputOptions = [
+  { title: '文本输入', value: 'text' },
+  { title: '下拉选择', value: 'select' },
+  { title: '日期', value: 'date' },
+]
+
+function setParamOptions(value: unknown) {
+  const card = selectedCard.value
+  if (!card) return
+  card.paramOptions = String(value ?? '')
+    .split(',')
+    .map((item) => item.trim())
+    .filter((item) => item.length > 0)
+  markDirty()
+}
 
 const chartTypeOptions = [
   { title: '柱状图', value: 'bar' },
@@ -652,6 +718,25 @@ function markDirty() {
 
 function touchCard() {
   markDirty()
+}
+
+/// Current value of a parameter card, falling back to the card's default.
+function paramValue(card: any) {
+  const key = String(card?.paramName || '').trim()
+  if (!key) return String(card?.paramDefault || '')
+  const params = dashboard.value?.params || {}
+  return String(params[key] ?? card?.paramDefault ?? '')
+}
+
+/// Writes a parameter input back into dashboard.Params and refreshes every card's data.
+function setParam(card: any, value: string) {
+  const key = String(card?.paramName || '').trim()
+  if (!key || !dashboard.value) return
+  if (!dashboard.value.params) dashboard.value.params = {}
+  if (String(dashboard.value.params[key] ?? '') === value) return
+  dashboard.value.params[key] = value
+  if (!preview.value) markDirty()
+  scheduleData()
 }
 
 function touchCardData() {
@@ -915,6 +1000,7 @@ function addCard(type: string) {
     table: { w: 600, h: 380, title: '表格', maxRows: 12, fontSize: 12 },
     text: { w: 360, h: 150, title: '', text: '在右侧属性面板编辑文本', fontSize: 16 },
     image: { w: 340, h: 220, title: '图片' },
+    param: { w: 240, h: 110, title: '', paramLabel: '参数', paramName: '', paramInput: 'text', paramDefault: '' },
   }
   const config = defaults[type] || defaults.text
   const spot = findSpot(config.w, config.h)

@@ -29,11 +29,11 @@ public sealed class DatabaseSourceReader
 
     public DatabaseSourceReader(IDataFileStore files) => _files = files;
 
-    public TableData Read(DataSourceDefinition source)
+    public TableData Read(DataSourceDefinition source, IReadOnlyDictionary<string, string>? parameters = null)
     {
         using var connection = CreateConnection(source);
         connection.Open();
-        var sql = ResolveSql(source);
+        var sql = ResolveSql(source, parameters);
         using var command = connection.CreateCommand();
         command.CommandText = sql;
         command.CommandTimeout = 60;
@@ -134,12 +134,12 @@ public sealed class DatabaseSourceReader
         _leases.Clear();
     }
 
-    private string ResolveSql(DataSourceDefinition source)
+    private string ResolveSql(DataSourceDefinition source, IReadOnlyDictionary<string, string>? parameters = null)
     {
         string sql;
         if (!string.IsNullOrWhiteSpace(source.DbSql))
         {
-            sql = SqlGuard.Validate(source.DbSql, $"数据源「{source.Name}」");
+            sql = SqlText.Substitute(SqlGuard.Validate(source.DbSql, $"数据源「{source.Name}」"), parameters);
         }
         else
         {

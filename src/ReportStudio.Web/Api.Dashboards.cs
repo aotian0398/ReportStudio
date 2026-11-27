@@ -20,7 +20,7 @@ public static class DashboardApi
 {
     private static readonly Regex IdPattern = new("^[A-Za-z0-9_-]{1,64}$", RegexOptions.Compiled);
     private static readonly Regex FileNamePattern = new("^[A-Za-z0-9_.-]{1,100}$", RegexOptions.Compiled);
-    private static readonly string[] CardTypes = { "metric", "chart", "table", "text", "image" };
+    private static readonly string[] CardTypes = { "metric", "chart", "table", "text", "image", "param" };
     private static readonly string[] ChartTypes = { "bar", "barh", "line", "area", "pie", "donut", "scatter", "bubble" };
     private static readonly Regex PlaceholderKey = new("^[A-Za-z0-9_.-]{1,40}$", RegexOptions.Compiled);
 
@@ -298,7 +298,11 @@ public static class DashboardApi
         dashboard.Width = Math.Clamp(Finite(dashboard.Width, 1280), 320, 4000);
         dashboard.Height = Math.Clamp(Finite(dashboard.Height, 800), 240, 4000);
         dashboard.Background = NormalizeColor(dashboard.Background, "#eef2f6");
-        dashboard.Params ??= new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        dashboard.Params = (dashboard.Params ?? new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase))
+            .Where(pair => !string.IsNullOrWhiteSpace(pair.Key))
+            .Take(30)
+            .ToDictionary(pair => pair.Key.Trim(), pair => pair.Value ?? "",
+                StringComparer.OrdinalIgnoreCase);
 
         dashboard.Canvases ??= new List<DashboardCanvas>();
         if (dashboard.Canvases.Count == 0)
@@ -354,6 +358,18 @@ public static class DashboardApi
                 card.LabelColumn = string.IsNullOrWhiteSpace(card.LabelColumn) ? null : card.LabelColumn.Trim();
                 card.CategoryColumn = string.IsNullOrWhiteSpace(card.CategoryColumn) ? null : card.CategoryColumn.Trim();
                 card.ValueColumn = string.IsNullOrWhiteSpace(card.ValueColumn) ? null : card.ValueColumn.Trim();
+                card.ParamName = string.IsNullOrWhiteSpace(card.ParamName) ? null : card.ParamName.Trim();
+                card.ParamLabel = string.IsNullOrWhiteSpace(card.ParamLabel) ? null : card.ParamLabel.Trim();
+                card.ParamInput = (card.ParamInput ?? "").Trim().ToLowerInvariant() is "select" or "date"
+                    ? card.ParamInput!.Trim().ToLowerInvariant()
+                    : "text";
+                card.ParamOptions = (card.ParamOptions ?? new List<string>())
+                    .Select(option => (option ?? "").Trim())
+                    .Where(option => option.Length > 0)
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .Take(50)
+                    .ToList();
+                card.ParamDefault = string.IsNullOrWhiteSpace(card.ParamDefault) ? null : card.ParamDefault.Trim();
 
                 // Text placeholders: keep valid {{key}} tokens only, deduplicate keys.
                 var keys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);

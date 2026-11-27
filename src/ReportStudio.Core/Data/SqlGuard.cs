@@ -261,6 +261,22 @@ public static class SqlText
 {
     private static readonly Regex ParamRef = new(@"\{\{\s*p:([^}|]+?)\s*\}\}", RegexOptions.Compiled);
 
+    /// <summary>
+    /// Replaces <c>{{p:name}}</c> with the raw value (no quoting) — used for in-memory
+    /// comparisons such as a datasource row filter, where the value is compared directly.
+    /// </summary>
+    public static string Expand(string? text, IReadOnlyDictionary<string, string>? parameters)
+    {
+        if (string.IsNullOrEmpty(text)) return text ?? "";
+        return ParamRef.Replace(text, match =>
+        {
+            var key = match.Groups[1].Value.Trim();
+            if (parameters is null || !parameters.TryGetValue(key, out var value))
+                throw new InvalidOperationException($"SQL 中使用的模板参数未提供：{key}");
+            return value ?? "";
+        });
+    }
+
     public static string Substitute(string sql, IReadOnlyDictionary<string, string>? parameters)
     {
         if (string.IsNullOrEmpty(sql)) return sql;

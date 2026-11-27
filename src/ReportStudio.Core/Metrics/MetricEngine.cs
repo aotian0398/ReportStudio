@@ -115,7 +115,7 @@ public sealed class MetricEngine
         if (ids.Count == 0 && !string.IsNullOrWhiteSpace(metric.SourceId)) ids.Add(metric.SourceId);
         if (ids.Count == 0)
             throw new InvalidOperationException($"度量值「{metric.Name}」的 SQL 需要选择至少一个数据源。");
-        foreach (var id in ids) EnsureSource(id, db);
+        foreach (var id in ids) EnsureSource(id, db, parameters);
 
         var sql = SqlText.Substitute(SqlGuard.Validate(metric.Sql, $"度量值「{metric.Name}」"), parameters);
         var (columns, rows) = db.Table(sql);
@@ -153,11 +153,11 @@ public sealed class MetricEngine
         };
     }
 
-    private void EnsureSource(string sourceId, DuckDbSession db)
+    private void EnsureSource(string sourceId, DuckDbSession db, IReadOnlyDictionary<string, string>? parameters)
     {
         var source = _store.DataSources.FirstOrDefault(d => string.Equals(d.Id, sourceId, StringComparison.OrdinalIgnoreCase))
                      ?? throw new InvalidOperationException($"数据源不存在：{sourceId}");
-        db.EnsureTable(source.Id, _xlsx.Read(source));
+        db.EnsureTable(source.Id, _xlsx.Read(source, parameters));
     }
 
     private MetricResult EvalBase(MetricDefinition metric, DuckDbSession db, IReadOnlyDictionary<string, string>? parameters)
@@ -166,7 +166,7 @@ public sealed class MetricEngine
             throw new InvalidOperationException($"度量值「{metric.Name}」没有选择数据源。");
         var source = _store.DataSources.FirstOrDefault(d => d.Id == metric.SourceId)
                      ?? throw new InvalidOperationException($"数据源不存在：{metric.SourceId}");
-        var table = _xlsx.Read(source);
+        var table = _xlsx.Read(source, parameters);
         var tableName = db.EnsureTable(source.Id, table);
 
         var agg = (metric.Agg ?? "sum").Trim();

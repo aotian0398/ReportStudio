@@ -315,7 +315,7 @@ public sealed class TableEngine
         if (ids.Count == 0 && !string.IsNullOrWhiteSpace(definition.SourceId)) ids.Add(definition.SourceId);
         if (ids.Count == 0)
             throw new InvalidOperationException($"表格「{definition.Name}」的 SQL 需要选择至少一个数据源。");
-        foreach (var id in ids) Load(RequireSource(id, definition.Name), db);
+        foreach (var id in ids) Load(RequireSource(id, definition.Name), db, parameters);
 
         var sql = SqlText.Substitute(SqlGuard.Validate(definition.Sql, $"表格「{definition.Name}」"), parameters);
         var compareRequested = HasCompare(definition);
@@ -704,7 +704,7 @@ public sealed class TableEngine
     {
         if (source.Table is null)
         {
-            var data = _xlsx.Read(source.DataSource!);
+            var data = _xlsx.Read(source.DataSource!, parameters);
             var name = db.EnsureTable(source.DataSource!.Id, data);
             return new LoadedSource(alias, name, source.Display, data);
         }
@@ -998,9 +998,10 @@ public sealed class TableEngine
         _store.DataSources.FirstOrDefault(d => string.Equals(d.Id, id, StringComparison.OrdinalIgnoreCase))
         ?? throw new InvalidOperationException($"表格「{owner}」的数据源不存在：{id}");
 
-    private TableData Load(DataSourceDefinition source, DuckDbSession db)
+    private TableData Load(DataSourceDefinition source, DuckDbSession db,
+        IReadOnlyDictionary<string, string>? parameters = null)
     {
-        var table = _xlsx.Read(source);
+        var table = _xlsx.Read(source, parameters);
         db.EnsureTable(source.Id, table);
         return table;
     }

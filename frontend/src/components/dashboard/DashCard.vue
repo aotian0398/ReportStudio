@@ -55,6 +55,30 @@
           <div class="text-card" :style="textStyle">{{ renderedText }}</div>
         </template>
 
+        <template v-else-if="card.type === 'param'">
+          <div class="param-card" @pointerdown.stop @click.stop>
+            <div class="param-label">{{ card.paramLabel || card.paramName || '参数' }}</div>
+            <v-select
+              v-if="card.paramInput === 'select'"
+              :model-value="currentParam"
+              :items="card.paramOptions || []"
+              density="compact"
+              variant="outlined"
+              hide-details
+              @update:model-value="emitParam"
+            />
+            <v-text-field
+              v-else
+              :model-value="currentParam"
+              :type="card.paramInput === 'date' ? 'date' : 'text'"
+              density="compact"
+              variant="outlined"
+              hide-details
+              @update:model-value="emitParam"
+            />
+          </div>
+        </template>
+
         <template v-else-if="card.type === 'image'">
           <img v-if="imageUrl" class="card-image" :src="imageUrl" :style="{ objectFit: card.fit === 'contain' ? 'contain' : 'cover' }" alt="" />
           <div v-else class="image-empty">未选择图片</div>
@@ -75,7 +99,17 @@ const props = defineProps<{
   data?: any
   preview?: boolean
   loading?: boolean
+  /// Current value of a parameter card (owned by the designer's dashboard.Params).
+  paramValue?: string
 }>()
+
+const emit = defineEmits<{ (e: 'update:param', value: string): void }>()
+
+const currentParam = computed(() => props.paramValue ?? props.card?.paramDefault ?? '')
+
+function emitParam(value: unknown) {
+  emit('update:param', String(value ?? ''))
+}
 
 const metric = computed(() => props.data?.metric)
 const table = computed(() => props.data?.table)
@@ -267,3 +301,15 @@ const imageUrl = computed(() => {
   padding-top: 4px;
 }
 </style>
+.param-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  justify-content: center;
+  height: 100%;
+}
+
+.param-label {
+  font-size: 12px;
+  opacity: 0.65;
+}

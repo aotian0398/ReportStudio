@@ -202,6 +202,48 @@ public class DashboardTests
         Assert.Contains("没有可用的数值列", data["card_text"].Error);
     }
 
+    [Fact]
+    public void Param_card_default_is_passed_to_cards_and_its_value_is_returned()
+    {
+        using var env = new TestEnv();
+        env.Store.Metrics.Add(new MetricDefinition
+        {
+            Id = "m_param",
+            Name = "分类计数",
+            SourceId = TestEnv.SourceId,
+            Agg = "count",
+            Filters = { new FilterDefinition { Field = "类别", Operator = "=", Value = "{{p:category}}" } }
+        });
+
+        var canvas = new DashboardCanvas
+        {
+            Id = "canvas_param",
+            Name = "参数",
+            Cards =
+            {
+                new DashboardCard
+                {
+                    Id = "card_input", Type = "param", ParamName = "category", ParamLabel = "类别",
+                    ParamInput = "select", ParamOptions = { "甲", "乙" }, ParamDefault = "甲"
+                },
+                new DashboardCard { Id = "card_kpi", Type = "metric", MetricId = "m_param" }
+            }
+        };
+        var dashboard = new DashboardDefinition { Id = "dash_param", Name = "参数看板", Canvases = { canvas } };
+
+        using var db = new DuckDbSession();
+        var data = Evaluator(env).Evaluate(dashboard, canvas, db);
+
+        Assert.Null(data["card_input"].Error);
+        Assert.Equal("甲", data["card_input"].ParamValue);   // default applies when Params is empty
+        Assert.Equal("2", data["card_kpi"].Metric!.Display);
+
+        dashboard.Params["category"] = "乙";
+        var changed = Evaluator(env).Evaluate(dashboard, canvas, db);
+        Assert.Equal("乙", changed["card_input"].ParamValue);
+        Assert.Equal("1", changed["card_kpi"].Metric!.Display);
+    }
+
     // ------------------------------------------------------------ HTML export
 
     private static string RenderSample()

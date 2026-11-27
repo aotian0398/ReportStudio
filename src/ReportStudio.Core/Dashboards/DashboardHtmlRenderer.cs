@@ -142,6 +142,8 @@ public static class DashboardHtmlRenderer
                 return TextBody(card, data?.Placeholders);
             case "image":
                 return ImageBody(card, images);
+            case "param":
+                return ParamBody(card, data?.ParamValue);
             default:
                 return "<div class=\"card-error\">未知卡片类型</div>";
         }
@@ -170,6 +172,18 @@ public static class DashboardHtmlRenderer
 
     private static readonly Regex PlaceholderPattern =
         new(@"\{\{\s*([A-Za-z0-9_.\-]{1,40})\s*\}\}", RegexOptions.Compiled);
+
+    /// <summary>Exports are static, so a parameter input renders as "label + current value".</summary>
+    private static string ParamBody(DashboardCard card, string? value)
+    {
+        var label = string.IsNullOrWhiteSpace(card.ParamLabel)
+            ? (card.ParamName ?? "参数")
+            : card.ParamLabel!.Trim();
+        var shown = string.IsNullOrWhiteSpace(value) ? "—" : value;
+        return "<div style=\"display:flex;flex-direction:column;justify-content:center;height:100%;gap:6px;\">" +
+               "<div style=\"font-size:12px;opacity:0.65;\">" + E(label) + "</div>" +
+               "<div style=\"font-size:20px;font-weight:600;\">" + E(shown) + "</div></div>";
+    }
 
     private static string TextBody(DashboardCard card, IReadOnlyDictionary<string, string>? placeholders)
     {
