@@ -319,6 +319,7 @@ type ProjectNode = {
   tables: number
   templates: number
   dashboards: number
+  parameters: number
   isDefault: boolean
 }
 
@@ -355,6 +356,7 @@ const projectKinds: { key: keyof ProjectNode; title: string; path: string; icon:
   { key: 'tables', title: '表格', path: '/tables', icon: 'mdi-table-large' },
   { key: 'templates', title: '模板', path: '/templates', icon: 'mdi-file-word-outline' },
   { key: 'dashboards', title: '看板', path: '/dashboards', icon: 'mdi-monitor-dashboard' },
+  { key: 'parameters', title: '参数', path: '/parameters', icon: 'mdi-tune-variant' },
 ]
 
 async function loadProjectTree() {

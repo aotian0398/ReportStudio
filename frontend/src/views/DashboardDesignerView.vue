@@ -386,15 +386,16 @@
               </template>
 
               <template v-else-if="selectedCard.type === 'param'">
-                <v-text-field
-                  v-model="selectedCard.paramName"
-                  label="参数名（对应 SQL 里的 {{p:名称}}）"
-                  placeholder="月份"
+                <v-select
+                  :items="projectParameterNames"
+                  :model-value="selectedCard.paramName || null"
+                  label="参数（来自项目参数定义）"
                   density="compact"
                   variant="outlined"
                   hide-details
+                  clearable
                   class="prop-field"
-                  @update:model-value="markDirty"
+                  @update:model-value="pickParameter"
                 />
                 <v-text-field v-model="selectedCard.paramLabel" label="显示标签" placeholder="统计月份" density="compact" variant="outlined" hide-details class="prop-field" @update:model-value="markDirty" />
                 <v-select
@@ -563,6 +564,40 @@ const cardTypes = [
   { type: 'image', title: '图像卡片', icon: 'mdi-image-outline' },
   { type: 'param', title: '参数输入', icon: 'mdi-form-textbox' },
 ]
+
+/// Parameters of this dashboard's project — the only ones a card can bind to.
+const projectParameterNames = computed(() =>
+  (state.value?.parameters || [])
+    .filter((parameter: any) => (parameter.project || '默认项目') === (dashboard.value?.project || '默认项目'))
+    .map((parameter: any) => parameter.name),
+)
+
+function pickParameter(name: string | null) {
+  const card = selectedCard.value
+  if (!card) return
+  if (!name) {
+    card.paramName = null
+    markDirty()
+    return
+  }
+  const definition = (state.value?.parameters || []).find(
+    (parameter: any) =>
+      parameter.name === name &&
+      (parameter.project || '默认项目') === (dashboard.value?.project || '默认项目'),
+  )
+  card.paramName = name
+  if (definition) {
+    card.paramLabel = definition.description || definition.name
+    card.paramInput =
+      definition.type === 'enum' ? 'select'
+        : definition.type === 'number' ? 'number'
+          : definition.type === 'bool' ? 'bool'
+            : definition.type === 'date' ? 'date' : 'text'
+    card.paramOptions = definition.options || []
+    if (!card.paramDefault) card.paramDefault = definition.defaultValue || ''
+  }
+  markDirty()
+}
 
 const paramInputOptions = [
   { title: '文本输入', value: 'text' },

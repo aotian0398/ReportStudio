@@ -371,6 +371,7 @@
               </div>
             </div>
 
+            <ParamPicker class="mb-2" :parameters="allParameters" :project="form.project" @insert="(token) => (form.sql = (form.sql || '') + token)" />
             <v-textarea
               v-model="form.sql"
               label="SQL"
@@ -533,10 +534,12 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { apiFetch } from '../lib/api'
 import { useProjectFilter } from '../lib/projectFilter'
+import ParamPicker from '../components/ParamPicker.vue'
 
 const loading = ref(true)
 const error = ref('')
 const metrics = ref<any[]>([])
+const allParameters = ref<any[]>([])
 const datasources = ref<any[]>([])
 const { projectFilter, projectOptions, setProjectNames, onProjectChange } = useProjectFilter()
 const typeFilter = ref('all')
@@ -743,6 +746,7 @@ async function load() {
     const s = await apiFetch<any>('/api/state')
     metrics.value = s.metrics || []
     datasources.value = s.datasources || []
+    allParameters.value = s.parameters || []
     setProjectNames([
       ...(s.projects || []).map((project: any) => project?.name ?? project),
       ...(s.metrics || []).map((metric: any) => metric.project || '默认项目'),

@@ -8,6 +8,7 @@ import MetricsView from '../views/MetricsView.vue'
 import TablesView from '../views/TablesView.vue'
 import TemplatesView from '../views/TemplatesView.vue'
 import ProjectsView from '../views/ProjectsView.vue'
+import ParametersView from '../views/ParametersView.vue'
 import GenerateView from '../views/GenerateView.vue'
 import HelpView from '../views/HelpView.vue'
 import DashboardsView from '../views/DashboardsView.vue'
@@ -28,6 +29,7 @@ const router = createRouter({
       meta: { requiresAdmin: true, requiresAuth: true, title: '用户管理' },
     },
     { path: '/projects', name: 'projects', component: ProjectsView, meta: { title: '项目管理', requiresAuth: true } },
+    { path: '/parameters', name: 'parameters', component: ParametersView, meta: { title: '参数', requiresAuth: true } },
     { path: '/datasources', name: 'datasources', component: DatasourcesView, meta: { title: '数据源', requiresAuth: true } },
     { path: '/metrics', name: 'metrics', component: MetricsView, meta: { title: '度量值', requiresAuth: true } },
     { path: '/tables', name: 'tables', component: TablesView, meta: { title: '表格', requiresAuth: true } },

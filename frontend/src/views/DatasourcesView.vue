@@ -606,6 +606,7 @@
 
                 <div class="span-2">
                   <div class="rs-form-section-title">SQL 筛选（WHERE 片段，可选）</div>
+                  <ParamPicker class="mb-2" :parameters="allParameters" :project="form.project" @insert="(token) => (form.rowFilterSql = (form.rowFilterSql || '') + token)" />
                   <v-textarea
                     v-model="form.rowFilterSql"
                     label="SQL WHERE 片段"
@@ -639,6 +640,10 @@
                 <b>禁止 <code>DELETE</code> 与 <code>DROP</code></b>；最后一条必须是
                 <code>SELECT</code> / <code>WITH</code> 查询，它决定数据源的列和数据。
               </v-alert>
+              <div class="d-flex ga-2 align-center mb-2 flex-wrap">
+                <ParamPicker :parameters="allParameters" :project="form.project" @insert="(token) => (form.customSql = (form.customSql || '') + token)" />
+                <span class="text-caption rs-muted">插入已定义的参数（下拉选择），也可以手写 <code v-pre>{{p:名称}}</code>。</span>
+              </div>
               <v-textarea
                 v-model="form.customSql"
                 :label="isDerived ? '派生 SQL（可多条，; 分隔）' : '自定义 SQL（可多条，; 分隔）'"
@@ -720,6 +725,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { apiFetch } from '../lib/api'
 import { useProjectFilter } from '../lib/projectFilter'
+import ParamPicker from '../components/ParamPicker.vue'
 import { fileNameOnly, formatDateTime } from '../lib/format'
 
 type DataSource = {
@@ -875,6 +881,7 @@ function importInlineText() {
   modalError.value = ''
 }
 
+const allParameters = ref<any[]>([])
 const previewOpen = ref(false)
 const previewLoading = ref(false)
 const previewError = ref('')
@@ -977,6 +984,7 @@ async function load() {
   try {
     const s = await apiFetch<any>('/api/state')
     datasources.value = s.datasources || []
+    allParameters.value = s.parameters || []
     setProjectNames([
       ...(s.projects || []).map((project: any) => project?.name ?? project),
       ...(s.datasources || []).map((source: any) => source.project || '默认项目'),
