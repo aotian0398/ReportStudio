@@ -1029,6 +1029,27 @@ const exporting = ref(false)
 const previewParamDefs = ref<any[]>([])
 const previewParams = ref<Record<string, string>>({})
 const previewTarget = ref<any>(null)
+const optionCache = new Map<string, string[]>()
+
+/// Enum parameters whose options live in a datasource column: resolve lazily, once per parameter.
+async function resolvePreviewOptions() {
+  await Promise.all(previewParamDefs.value.map(async (parameter: any) => {
+    if (parameter.type !== 'enum' || parameter.optionsSource !== 'datasource') return
+    if (Array.isArray(parameter.options) && parameter.options.length) return
+    const cached = optionCache.get(parameter.id)
+    if (cached) {
+      parameter.options = cached
+      return
+    }
+    try {
+      const res = await apiFetch<{ options: string[] }>(`/api/parameters/${encodeURIComponent(parameter.id)}/options`)
+      parameter.options = res.options || []
+      optionCache.set(parameter.id, parameter.options)
+    } catch {
+      parameter.options = []
+    }
+  }))
+}
 
 /// Parameters of the previewed datasource's project, prefilled with their defaults.
 function preparePreviewParams(project: string) {
@@ -1507,6 +1528,7 @@ async function previewFromForm() {
     const def: any = fullDefinition()
     previewTarget.value = { kind: 'draft', definition: def }
     preparePreviewParams(form.value.project || '默认项目')
+    void resolvePreviewOptions()
     const res = await apiFetch<any>('/api/datasources/preview', {
       method: 'POST',
       body: JSON.stringify({ definition: def, limit: 50, params: previewParams.value }),
@@ -1791,6 +1813,7 @@ async function preview(ds: DataSource) {
   previewDefinition.value = ds
   previewTarget.value = { kind: 'saved', id: ds.id }
   preparePreviewParams(ds.project || '默认项目')
+  void resolvePreviewOptions()
   await reloadPreview()
 }
 

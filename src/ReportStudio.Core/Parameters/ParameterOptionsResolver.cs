@@ -11,6 +11,11 @@ namespace ReportStudio.Parameters;
 /// </summary>
 public sealed class ParameterOptionsResolver
 {
+    // Cross-request cache: reading a workbook just to list options is expensive and the values
+    // change rarely, so reuse a result for a short window instead of reading on every request.
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, (DateTime At, List<string> Values)> Shared = new();
+    private static readonly TimeSpan SharedTtl = TimeSpan.FromSeconds(30);
+
     private readonly ReportStore _store;
     private readonly XlsxService _xlsx;
     private readonly Dictionary<string, List<string>> _cache = new(StringComparer.OrdinalIgnoreCase);
@@ -52,6 +57,13 @@ public sealed class ParameterOptionsResolver
             .Select(pair => $"{pair.Key}={pair.Value}"))}";
         if (_cache.TryGetValue(cacheKey, out var cached)) return cached;
 
+        var sharedKey = $"{System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(_store)}|{cacheKey}";
+        if (Shared.TryGetValue(sharedKey, out var shared) && DateTime.UtcNow - shared.At < SharedTtl)
+        {
+            _cache[cacheKey] = shared.Values;
+            return shared.Values;
+        }
+
         var table = _xlsx.Read(source, effective);
         var index = table.IndexOf(name);
         if (index < 0) throw new InvalidOperationException($"数据源「{source.Name}」中不存在列「{name}」。");
@@ -67,6 +79,12 @@ public sealed class ParameterOptionsResolver
         if (limit > 0) valuesOut = valuesOut.Take(limit).ToList();
 
         _cache[cacheKey] = valuesOut;
+        Shared[sharedKey] = (DateTime.UtcNow, valuesOut);
+        if (Shared.Count > 200)
+        {
+            foreach (var stale in Shared.Where(pair => DateTime.UtcNow - pair.Value.At > SharedTtl).Select(pair => pair.Key).ToList())
+                Shared.TryRemove(stale, out _);
+        }
         return valuesOut;
     }
 

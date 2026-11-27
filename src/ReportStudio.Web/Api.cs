@@ -131,7 +131,9 @@ public static class ApiEndpoints
                 tables = context.Store.Tables,
                 templates = context.Store.Templates,
                 projects = context.Store.ProjectSummaries(),
-                parameters = context.Store.Parameters.Select(parameter => ParameterResponse(parameter, options)),
+                // Raw definitions only: resolving datasource-backed enum options here would read
+                // every datasource on every page load.
+                parameters = context.Store.Parameters,
                 projectNames = context.Store.ProjectNames(),
                 reports,
                 wordAvailable = PdfService.WordAvailable,
@@ -177,11 +179,13 @@ public static class ApiEndpoints
 
         // ------------------------------------------------------------ project parameters
 
-        api.MapGet("/parameters", (ReportStore store, ParameterOptionsResolver options) => Results.Ok(
+        api.MapGet("/parameters", (bool? resolve, ReportStore store, ParameterOptionsResolver options) => Results.Ok(
             store.Parameters
                 .OrderBy(parameter => parameter.Project, StringComparer.CurrentCulture)
                 .ThenBy(parameter => parameter.Name, StringComparer.CurrentCulture)
-                .Select(parameter => ParameterResponse(parameter, options))));
+                .Select(parameter => resolve == true
+                    ? ParameterResponse(parameter, options)
+                    : ParameterResponse(parameter, null))));
 
         // Distinct values of a datasource column, for enum parameters whose options come from data.
         api.MapGet("/parameters/{id}/options", (string id, ReportStore store, ParameterOptionsResolver options) =>
@@ -1022,11 +1026,12 @@ public static class ApiEndpoints
         return list;
     }
 
-    private static object ParameterResponse(ParameterDefinition parameter, ParameterOptionsResolver resolver)
+    private static object ParameterResponse(ParameterDefinition parameter, ParameterOptionsResolver? resolver)
     {
         var options = parameter.Options ?? new List<string>();
         string? error = null;
-        if (string.Equals(parameter.OptionsSource, "datasource", StringComparison.OrdinalIgnoreCase))
+        if (resolver is not null &&
+            string.Equals(parameter.OptionsSource, "datasource", StringComparison.OrdinalIgnoreCase))
         {
             try { options = resolver.Resolve(parameter); }
             catch (Exception ex) { error = ex.Message; }
