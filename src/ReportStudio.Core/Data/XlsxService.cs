@@ -16,7 +16,13 @@ public sealed class XlsxService
     private readonly ConcurrentDictionary<string, byte> _loadedFiles = new(StringComparer.OrdinalIgnoreCase);
     private readonly DatabaseSourceReader _database;
 
-    private sealed record CacheEntry(string Signature, TableData Table);
+    private sealed record CacheEntry(string Signature, TableData Table, DateTime At);
+
+    // Cross-request cache of file-based reads. The key already carries every read-affecting setting
+    // plus the parameters, and the signature carries file mtime/size, so a stale file is always
+    // re-read. Kept small: a dashboard refresh usually reuses the same handful of tables.
+    private static readonly ConcurrentDictionary<string, CacheEntry> SharedCache = new(StringComparer.Ordinal);
+    private const int SharedCacheLimit = 64;
 
     /// <summary>Files read by this (scoped) instance, recorded in snapshots for provenance.</summary>
     public IReadOnlyCollection<string> LoadedFiles => _loadedFiles.Keys.ToList();
@@ -58,6 +64,21 @@ public sealed class XlsxService
         return ReadFile(ds, parameters);
     }
 
+    private static void TrimSharedCache()
+    {
+        if (SharedCache.Count <= SharedCacheLimit) return;
+
+        var stale = SharedCache.Where(pair => DateTime.UtcNow - pair.Value.At > TimeSpan.FromMinutes(15))
+            .Select(pair => pair.Key).ToList();
+        foreach (var key in stale) SharedCache.TryRemove(key, out _);
+
+        while (SharedCache.Count > SharedCacheLimit)
+        {
+            var oldest = SharedCache.OrderBy(pair => pair.Value.At).First().Key;
+            SharedCache.TryRemove(oldest, out _);
+        }
+    }
+
     /// <summary>Key fragment so the datasource cache cannot leak values between parameter sets.</summary>
     private static string ParameterKey(IReadOnlyDictionary<string, string>? parameters) =>
         parameters is null || parameters.Count == 0
@@ -94,6 +115,12 @@ public sealed class XlsxService
         if (_cache.TryGetValue(key, out var cached) && cached.Signature == signature)
             return cached.Table;
 
+        if (SharedCache.TryGetValue(key, out var shared) && shared.Signature == signature)
+        {
+            _cache[key] = shared;
+            return shared.Table;
+        }
+
         using var leases = new LeaseScope();
         var files = references
             .Select(reference => leases.Add(_files.Lease(reference)))
@@ -109,7 +136,10 @@ public sealed class XlsxService
         {
             table = ApplyCustomSqlOnRaw(table, SqlText.Substitute(ds.CustomSql!, parameters, types), ds.Name);
         }
-        _cache[key] = new CacheEntry(signature, table);
+        var entry = new CacheEntry(signature, table, DateTime.UtcNow);
+        _cache[key] = entry;
+        SharedCache[key] = entry;
+        TrimSharedCache();
         return table;
     }
 

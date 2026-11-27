@@ -776,7 +776,8 @@ function setParam(card: any, value: string) {
 
 function touchCardData() {
   markDirty()
-  scheduleData()
+  const card = selectedCard.value
+  scheduleData(card?.id ? [card.id] : undefined)
 }
 
 function addPlaceholder() {
@@ -871,17 +872,21 @@ async function load() {
   }
 }
 
-async function loadData() {
+/// Evaluates the whole canvas, or only the given cards when ids are passed.
+async function loadData(cardIds?: string[]) {
   if (!dashboard.value || !currentCanvas.value) return
   dataLoading.value = true
   try {
+    const body: any = { dashboard: dashboard.value, canvasId: currentCanvas.value.id }
+    if (cardIds?.length) body.cardIds = cardIds
     const res = await apiFetch<any>('/api/dashboards/data', {
       method: 'POST',
-      body: JSON.stringify({ dashboard: dashboard.value, canvasId: currentCanvas.value.id }),
+      body: JSON.stringify(body),
     })
-    cardData.value = res.cards || {}
+    const cards = res.cards || {}
+    cardData.value = cardIds?.length ? { ...cardData.value, ...cards } : cards
   } catch (e: any) {
-    cardData.value = {}
+    if (!cardIds?.length) cardData.value = {}
     notify(e?.message || '数据加载失败')
   } finally {
     dataLoading.value = false
@@ -889,9 +894,23 @@ async function loadData() {
 }
 
 let dataTimer: ReturnType<typeof setTimeout> | null = null
-function scheduleData() {
+let pendingCardIds: string[] | undefined
+
+function scheduleData(cardIds?: string[]) {
+  if (cardIds?.length) {
+    const merged = new Set([...(pendingCardIds || []), ...cardIds])
+    // Too many cards in one batch is no cheaper than the whole canvas.
+    pendingCardIds = merged.size > 8 ? undefined : Array.from(merged)
+  } else {
+    pendingCardIds = undefined
+  }
+
   if (dataTimer) clearTimeout(dataTimer)
-  dataTimer = setTimeout(loadData, 350)
+  dataTimer = setTimeout(() => {
+    const ids = pendingCardIds
+    pendingCardIds = undefined
+    loadData(ids)
+  }, 350)
 }
 
 /// Scatter / bubble column bindings must be strings (or empty). Older drafts or a widget

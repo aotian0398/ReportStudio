@@ -560,4 +560,31 @@ public class DashboardTests
         Assert.True(data["card_sites"].ParamMultiple);
         Assert.Equal(new[] { "A", "B" }, data["card_sites"].ParamValues);
     }
+
+    [Fact]
+    public void Evaluate_can_target_a_single_card()
+    {
+        using var env = new TestEnv();
+        env.Store.Metrics.Add(new MetricDefinition
+        {
+            Id = "m_single", Name = "单卡", SourceId = TestEnv.SourceId, Agg = "count"
+        });
+        var canvas = new DashboardCanvas
+        {
+            Id = "canvas_single",
+            Name = "单卡",
+            Cards =
+            {
+                new DashboardCard { Id = "card_a", Type = "metric", MetricId = "m_single" },
+                new DashboardCard { Id = "card_b", Type = "metric", MetricId = "m_single" }
+            }
+        };
+        var dashboard = new DashboardDefinition { Id = "dash_single", Name = "单卡", Canvases = { canvas } };
+
+        using var db = new DuckDbSession();
+        var data = Evaluator(env).Evaluate(dashboard, canvas, db, new[] { "card_b" });
+
+        Assert.False(data.ContainsKey("card_a"));
+        Assert.Equal("3", data["card_b"].Metric!.Display);
+    }
 }

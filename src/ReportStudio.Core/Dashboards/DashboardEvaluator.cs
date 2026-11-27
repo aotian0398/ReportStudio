@@ -78,7 +78,7 @@ public sealed class DashboardEvaluator
     }
 
     public Dictionary<string, DashboardCardData> Evaluate(DashboardDefinition dashboard, DashboardCanvas canvas,
-        DuckDbSession db)
+        DuckDbSession db, IReadOnlyCollection<string>? onlyCardIds = null)
     {
         // Parameter input cards provide defaults for keys the dashboard does not set yet, so a
         // dashboard with {{p:x}} placeholders works before the user touches any input.
@@ -96,7 +96,10 @@ public sealed class DashboardEvaluator
         var result = new Dictionary<string, DashboardCardData>(StringComparer.OrdinalIgnoreCase);
         var project = dashboard.Project;
         foreach (var card in canvas.Cards ?? new List<DashboardCard>())
+        {
+            if (onlyCardIds is { Count: > 0 } && !onlyCardIds.Contains(card.Id)) continue;
             result[card.Id] = EvaluateCard(card, parameters, db, project);
+        }
         return result;
     }
 

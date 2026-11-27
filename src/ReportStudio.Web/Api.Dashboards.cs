@@ -15,6 +15,9 @@ public sealed class DashboardDataRequest
 {
     public DashboardDefinition Dashboard { get; set; } = new();
     public string? CanvasId { get; set; }
+
+    /// <summary>Evaluate only these cards (designer edits one card at a time).</summary>
+    public List<string>? CardIds { get; set; }
 }
 
 public static class DashboardApi
@@ -100,18 +103,19 @@ public static class DashboardApi
 
         // ------------------------------------------------------------ data
 
-        api.MapGet("/dashboards/{id}/data", (string id, string? canvasId, TenantContext context,
+        api.MapGet("/dashboards/{id}/data", (string id, string? canvasId, string? cards, TenantContext context,
             MetricEngine metrics, TableEngine tables, ParameterOptionsResolver parameterOptions) =>
         {
             var dashboard = Find(context.Store, id);
             if (dashboard is null) return Results.NotFound(new { error = "看板不存在" });
-            return Evaluate(dashboard, canvasId, context.Store, metrics, tables, parameterOptions);
+            return Evaluate(dashboard, canvasId, context.Store, metrics, tables, parameterOptions, ParseCards(cards));
         });
 
         // Evaluates an unsaved dashboard (designer refresh without saving first).
         api.MapPost("/dashboards/data", (DashboardDataRequest request, TenantContext context,
             MetricEngine metrics, TableEngine tables, ParameterOptionsResolver parameterOptions) =>
-            Evaluate(request.Dashboard, request.CanvasId, context.Store, metrics, tables, parameterOptions));
+            Evaluate(request.Dashboard, request.CanvasId, context.Store, metrics, tables, parameterOptions,
+                request.CardIds));
 
         // ------------------------------------------------------------ images
 
@@ -219,8 +223,16 @@ public static class DashboardApi
     private static DashboardDefinition? Find(ReportStore store, string id) =>
         store.Dashboards.FirstOrDefault(d => string.Equals(d.Id, id, StringComparison.OrdinalIgnoreCase));
 
+    private static List<string>? ParseCards(string? cards) =>
+        string.IsNullOrWhiteSpace(cards)
+            ? null
+            : cards.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
     private static IResult Evaluate(DashboardDefinition dashboard, string? canvasId, ReportStore store,
-        MetricEngine metrics, TableEngine tables, ParameterOptionsResolver parameterOptions)
+        MetricEngine metrics, TableEngine tables, ParameterOptionsResolver parameterOptions,
+        IReadOnlyCollection<string>? cardIds = null)
     {
         var canvases = dashboard.Canvases ?? new List<DashboardCanvas>();
         var canvas = canvases.FirstOrDefault(c =>
@@ -231,7 +243,7 @@ public static class DashboardApi
 
         using var db = new DuckDbSession();
         var evaluator = new DashboardEvaluator(store, metrics, tables, parameterOptions);
-        var cards = evaluator.Evaluate(dashboard, canvas, db);
+        var cards = evaluator.Evaluate(dashboard, canvas, db, cardIds);
         return Results.Ok(new { canvasId = canvas.Id, cards, evaluatedAt = DateTime.Now });
     }
 
