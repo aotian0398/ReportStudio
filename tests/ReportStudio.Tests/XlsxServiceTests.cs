@@ -409,6 +409,30 @@ public class XlsxServiceTests
     }
 
     [Fact]
+    public void Typed_parameter_values_are_validated_when_reading()
+    {
+        using var env = new TestEnv();
+        env.Store.Save(new ParameterDefinition
+        {
+            Id = "p_min", Name = "min", Project = "默认项目", Type = "number", DefaultValue = "2"
+        });
+        var source = new DataSourceDefinition
+        {
+            Id = "ds_typed_param",
+            Name = "数值参数",
+            FilePath = "samples/测试明细.xlsx",
+            Sheet = "明细",
+            RowFilterSql = "\"数量\" >= {{p:min}}"
+        };
+        var xlsx = new XlsxService(env.Files, env.Store);
+
+        Assert.Equal(2, xlsx.Read(source, new Dictionary<string, string> { ["min"] = "2" }).Rows.Count);
+        var error = Assert.Throws<InvalidOperationException>(() =>
+            xlsx.Read(source, new Dictionary<string, string> { ["min"] = "abc" }));
+        Assert.Contains("需要数值", error.Message);
+    }
+
+    [Fact]
     public void Missing_parameter_is_reported()
     {
         using var env = new TestEnv();

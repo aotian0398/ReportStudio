@@ -360,7 +360,7 @@ public static class DashboardApi
                 card.ValueColumn = string.IsNullOrWhiteSpace(card.ValueColumn) ? null : card.ValueColumn.Trim();
                 card.ParamName = string.IsNullOrWhiteSpace(card.ParamName) ? null : card.ParamName.Trim();
                 card.ParamLabel = string.IsNullOrWhiteSpace(card.ParamLabel) ? null : card.ParamLabel.Trim();
-                card.ParamInput = (card.ParamInput ?? "").Trim().ToLowerInvariant() is "select" or "date"
+                card.ParamInput = (card.ParamInput ?? "").Trim().ToLowerInvariant() is "select" or "date" or "number" or "bool"
                     ? card.ParamInput!.Trim().ToLowerInvariant()
                     : "text";
                 card.ParamOptions = (card.ParamOptions ?? new List<string>())

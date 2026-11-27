@@ -97,12 +97,13 @@ public sealed class XlsxService
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
 
+        var types = _store?.ParameterTypes(ds.Project);
         var table = files.Count == 1 ? ReadCore(files[0], ds) : ReadMerged(files, ds);
-        table = ApplyComputedColumns(table, ds, parameters);
-        table = ApplyPostProcessing(table, ds, parameters);
+        table = ApplyComputedColumns(table, ds, parameters, types);
+        table = ApplyPostProcessing(table, ds, parameters, types);
         if (!string.IsNullOrWhiteSpace(ds.CustomSql))
         {
-            table = ApplyCustomSqlOnRaw(table, SqlText.Substitute(ds.CustomSql!, parameters), ds.Name);
+            table = ApplyCustomSqlOnRaw(table, SqlText.Substitute(ds.CustomSql!, parameters, types), ds.Name);
         }
         _cache[key] = new CacheEntry(signature, table);
         return table;
@@ -115,11 +116,12 @@ public sealed class XlsxService
     /// </summary>
     private TableData ReadInline(DataSourceDefinition ds, IReadOnlyDictionary<string, string>? parameters)
     {
+        var types = _store?.ParameterTypes(ds.Project);
         if (!string.IsNullOrWhiteSpace(ds.CustomSql))
         {
             using var db = new DuckDbSession();
-            var scripted = RunScript(db, SqlText.Substitute(ds.CustomSql!, parameters), ds.Name, warnings: null);
-            return ApplyComputedColumns(scripted, ds, parameters);
+            var scripted = RunScript(db, SqlText.Substitute(ds.CustomSql!, parameters, types), ds.Name, warnings: null);
+            return ApplyComputedColumns(scripted, ds, parameters, types);
         }
 
         var table = new TableData { Name = ds.Name };
@@ -158,7 +160,7 @@ public sealed class XlsxService
         }
         table.Warnings.AddRange(warnings);
 
-        return ApplyComputedColumns(table, ds);
+        return ApplyComputedColumns(table, ds, parameters, types);
     }
 
 
@@ -237,9 +239,10 @@ public sealed class XlsxService
                 _loadedFiles.TryAdd($"derived:{source.Id}", 0);
             }
 
-            var script = SqlText.Substitute(ds.CustomSql!, parameters);
+            var types = _store.ParameterTypes(ds.Project);
+            var script = SqlText.Substitute(ds.CustomSql!, parameters, types);
             var derived = RunScript(db, script, ds.Name, warnings: null);
-            return ApplyComputedColumns(derived, ds, parameters);
+            return ApplyComputedColumns(derived, ds, parameters, types);
         }
         catch (InvalidOperationException)
         {
@@ -394,12 +397,13 @@ public sealed class XlsxService
         if (_databaseCache.TryGetValue(key, out var cached)) return cached;
 
         _loadedFiles.TryAdd($"{ds.Type}:{ds.Name}", 0);
-        var table = _database.Read(ds, parameters);
-        table = ApplyComputedColumns(table, ds, parameters);
-        table = ApplyPostProcessing(table, ds, parameters);
+        var types = _store?.ParameterTypes(ds.Project);
+        var table = _database.Read(ds, parameters, types);
+        table = ApplyComputedColumns(table, ds, parameters, types);
+        table = ApplyPostProcessing(table, ds, parameters, types);
         if (!string.IsNullOrWhiteSpace(ds.CustomSql))
         {
-            table = ApplyCustomSqlOnRaw(table, SqlText.Substitute(ds.CustomSql!, parameters), ds.Name);
+            table = ApplyCustomSqlOnRaw(table, SqlText.Substitute(ds.CustomSql!, parameters, types), ds.Name);
         }
         _databaseCache[key] = table;
         return table;
@@ -669,7 +673,8 @@ public sealed class XlsxService
     /// DuckDB, so date / string / numeric functions are available.
     /// </summary>
     private static TableData ApplyComputedColumns(TableData table, DataSourceDefinition ds,
-        IReadOnlyDictionary<string, string>? parameters = null)
+        IReadOnlyDictionary<string, string>? parameters = null,
+        IReadOnlyDictionary<string, string>? types = null)
     {
         var configured = (ds.ComputedColumns ?? new List<ComputedColumn>())
             .Where(c => !string.IsNullOrWhiteSpace(c.Name) || !string.IsNullOrWhiteSpace(c.Expression))
@@ -691,7 +696,7 @@ public sealed class XlsxService
                 throw new InvalidOperationException($"数据源「{ds.Name}」的计算列「{name}」与已有列重名。");
 
             var expression = SqlGuard.ValidateExpression(
-                SqlText.Substitute(column.Expression, parameters), $"计算列「{name}」");
+                SqlText.Substitute(column.Expression, parameters, types), $"计算列「{name}」");
             computed.Add(new ComputedColumn
             {
                 Name = name,
@@ -732,7 +737,8 @@ public sealed class XlsxService
     }
 
     private static TableData ApplyPostProcessing(TableData table, DataSourceDefinition ds,
-        IReadOnlyDictionary<string, string>? parameters = null)
+        IReadOnlyDictionary<string, string>? parameters = null,
+        IReadOnlyDictionary<string, string>? types = null)
     {
         // 1) Column selection
         if (ds.SelectedColumns != null && ds.SelectedColumns.Count > 0)
@@ -769,7 +775,7 @@ public sealed class XlsxService
         // 3) RowFilterSql via temp DuckDB
         if (!string.IsNullOrWhiteSpace(ds.RowFilterSql))
         {
-            table = ApplyRowFilterSql(table, SqlText.Substitute(ds.RowFilterSql!, parameters));
+            table = ApplyRowFilterSql(table, SqlText.Substitute(ds.RowFilterSql!, parameters, types));
         }
 
         return table;

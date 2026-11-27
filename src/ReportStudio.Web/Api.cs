@@ -116,6 +116,7 @@ public static class ApiEndpoints
                 tables = context.Store.Tables,
                 templates = context.Store.Templates,
                 projects = context.Store.ProjectSummaries(),
+                parameters = context.Store.Parameters,
                 projectNames = context.Store.ProjectNames(),
                 reports,
                 wordAvailable = PdfService.WordAvailable,
@@ -158,6 +159,60 @@ public static class ApiEndpoints
                 return Results.BadRequest(new { error = ex.Message });
             }
         });
+
+        // ------------------------------------------------------------ project parameters
+
+        api.MapGet("/parameters", (ReportStore store) => Results.Ok(store.Parameters
+            .OrderBy(parameter => parameter.Project, StringComparer.CurrentCulture)
+            .ThenBy(parameter => parameter.Name, StringComparer.CurrentCulture)));
+
+        api.MapPost("/parameters", (ParameterDefinition input, ReportStore store) =>
+        {
+            var name = (input.Name ?? "").Trim();
+            if (name.Length == 0) return Results.BadRequest(new { error = "请填写参数名" });
+            if (name.Length > 40) return Results.BadRequest(new { error = "参数名最多 40 个字符" });
+            if (name.Any(ch => char.IsWhiteSpace(ch) || ch is '{' or '}' or ':'))
+                return Results.BadRequest(new { error = "参数名不能包含空格、花括号或冒号" });
+
+            var type = (input.Type ?? "").Trim().ToLowerInvariant();
+            if (type is not ("number" or "text" or "bool" or "date" or "enum"))
+                return Results.BadRequest(new { error = "参数类型只支持 number / text / bool / date / enum" });
+
+            input.Options = (input.Options ?? new List<string>())
+                .Select(option => (option ?? "").Trim())
+                .Where(option => option.Length > 0)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .Take(100)
+                .ToList();
+            if (type == "enum" && input.Options.Count == 0)
+                return Results.BadRequest(new { error = "枚举型参数至少需要一个选项" });
+
+            input.DefaultValue = string.IsNullOrWhiteSpace(input.DefaultValue) ? null : input.DefaultValue.Trim();
+            if (input.DefaultValue is not null)
+            {
+                if (type == "enum" && !input.Options.Contains(input.DefaultValue, StringComparer.OrdinalIgnoreCase))
+                    return Results.BadRequest(new { error = $"默认值「{input.DefaultValue}」不在枚举选项里" });
+                try { SqlText.Literal(name, input.DefaultValue, type); }
+                catch (Exception ex) { return Results.BadRequest(new { error = ex.Message }); }
+            }
+
+            input.Name = name;
+            input.Type = type;
+            input.Id = string.IsNullOrWhiteSpace(input.Id) ? "p_" + Guid.NewGuid().ToString("N")[..8] : input.Id.Trim();
+            input.Project = ProjectDefaults.Normalize(input.Project);
+            if (store.Parameters.Any(parameter =>
+                    !string.Equals(parameter.Id, input.Id, StringComparison.OrdinalIgnoreCase) &&
+                    string.Equals(parameter.Name, name, StringComparison.OrdinalIgnoreCase) &&
+                    string.Equals(ProjectDefaults.Normalize(parameter.Project), input.Project,
+                        StringComparison.OrdinalIgnoreCase)))
+                return Results.BadRequest(new { error = $"项目「{input.Project}」里已经有一个叫「{name}」的参数" });
+
+            try { return Results.Ok(store.Save(input)); }
+            catch (Exception ex) { return Results.BadRequest(new { error = ex.Message }); }
+        });
+
+        api.MapDelete("/parameters/{id}", (string id, ReportStore store) =>
+            store.DeleteParameter(id) ? Results.NoContent() : Results.NotFound(new { error = "参数不存在" }));
 
         // ------------------------------------------------------------ data sources
 
@@ -878,6 +933,25 @@ public static class ApiEndpoints
         return list;
     }
 
+    /// <summary>Every {{p:name}} must be declared on the same project before it can be used.</summary>
+    private static string? ValidateParameterReferences(string? project, IEnumerable<string?> fragments, ReportStore store)
+    {
+        var normalized = ProjectDefaults.Normalize(project);
+        var known = store.ProjectParameters(normalized)
+            .Select(parameter => parameter.Name)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var fragment in fragments)
+        {
+            foreach (var name in SqlText.References(fragment))
+            {
+                if (!known.Contains(name))
+                    return $"参数「{name}」未在项目「{normalized}」中定义，请先在参数管理里新增";
+            }
+        }
+        return null;
+    }
+
     private static string? ValidateTable(TableDefinition input, ReportStore store)
     {
         if (!IdPattern.IsMatch(input.Id?.Trim() ?? ""))
@@ -901,6 +975,11 @@ public static class ApiEndpoints
                 if (!SourceExists(id)) return $"数据源不存在：{id}";
             return null;
         }
+
+        var referenceError = ValidateParameterReferences(input.Project,
+            new[] { input.Sql }.Concat((input.Filters ?? new List<FilterDefinition>()).Select(filter => filter.Value)),
+            store);
+        if (referenceError is not null) return referenceError;
 
         if (input.SummaryRow is { } summary)
         {
@@ -983,6 +1062,13 @@ public static class ApiEndpoints
 
         var type = NormalizeSourceType(input.Type);
         input.Type = type;
+
+        var referenceError = ValidateParameterReferences(input.Project,
+            new[] { input.CustomSql, input.RowFilterSql, input.DbSql }
+                .Concat((input.Filters ?? new List<FilterDefinition>()).Select(filter => filter.Value))
+                .Concat((input.ComputedColumns ?? new List<ComputedColumn>()).Select(column => column.Expression)),
+            store);
+        if (referenceError is not null) return referenceError;
 
         if (type == "derived")
         {

@@ -58,10 +58,18 @@
         <template v-else-if="card.type === 'param'">
           <div class="param-card" @pointerdown.stop @click.stop>
             <div class="param-label">{{ card.paramLabel || card.paramName || '参数' }}</div>
+            <v-switch
+              v-if="paramInput === 'bool'"
+              :model-value="currentParam === 'true' || currentParam === '1' || currentParam === '是'"
+              density="compact"
+              hide-details
+              color="primary"
+              @update:model-value="(value) => emit('update:param', value ? 'true' : 'false')"
+            />
             <v-select
-              v-if="card.paramInput === 'select'"
+              v-else-if="paramInput === 'select'"
               :model-value="currentParam"
-              :items="card.paramOptions || []"
+              :items="paramSelectOptions"
               density="compact"
               variant="outlined"
               hide-details
@@ -70,7 +78,7 @@
             <v-text-field
               v-else
               :model-value="currentParam"
-              :type="card.paramInput === 'date' ? 'date' : 'text'"
+              :type="paramInput === 'date' ? 'date' : paramInput === 'number' ? 'number' : 'text'"
               density="compact"
               variant="outlined"
               hide-details
@@ -106,6 +114,15 @@ const props = defineProps<{
 const emit = defineEmits<{ (e: 'update:param', value: string): void }>()
 
 const currentParam = computed(() => props.paramValue ?? props.card?.paramDefault ?? '')
+
+/// The evaluator resolves the control from the project parameter type; fall back to the card.
+const paramInput = computed(() => props.data?.paramInput || props.card?.paramInput || 'text')
+
+const paramSelectOptions = computed(() => {
+  const resolved = props.data?.paramOptions
+  if (Array.isArray(resolved) && resolved.length) return resolved
+  return props.card?.paramOptions || []
+})
 
 function emitParam(value: unknown) {
   emit('update:param', String(value ?? ''))

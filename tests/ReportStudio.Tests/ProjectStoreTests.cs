@@ -139,6 +139,26 @@ public sealed class ProjectStoreTests : IDisposable
     }
 
     [Fact]
+    public void Project_parameters_are_scoped_and_follow_a_rename()
+    {
+        _env.Store.Save(new ProjectDefinition { Name = "参数项目" });
+        var parameter = _env.Store.Save(new ParameterDefinition
+        {
+            Id = "p_min", Name = "min", Project = "参数项目", Type = "number", DefaultValue = "2"
+        });
+
+        Assert.Single(_env.Store.ProjectParameters("参数项目"));
+        Assert.Equal("number", _env.Store.ParameterTypes("参数项目")["min"]);
+        Assert.Empty(_env.Store.ProjectParameters("默认项目"));
+
+        _env.Store.Save(new ProjectDefinition { Id = "参数项目", Name = "参数项目2" });
+        Assert.Equal("参数项目2", _env.Store.Parameters.Single(p => p.Id == parameter.Id).Project);
+
+        Assert.True(_env.Store.DeleteParameter(parameter.Id));
+        Assert.Empty(_env.Store.Parameters);
+    }
+
+    [Fact]
     public void A_definition_with_the_same_project_name_keeps_one_project()
     {
         _env.Store.Save(Source("ds_same_name", "同名项目"));

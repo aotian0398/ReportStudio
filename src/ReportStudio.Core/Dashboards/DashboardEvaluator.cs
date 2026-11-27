@@ -16,6 +16,9 @@ public sealed class DashboardCardData
     public Dictionary<string, string> Placeholders { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     /// <summary>Current value of a parameter input card (export renders it as text).</summary>
     public string? ParamValue { get; set; }
+    /// <summary>Input control resolved from the project parameter type (number / bool / date / enum / text).</summary>
+    public string? ParamInput { get; set; }
+    public List<string> ParamOptions { get; set; } = new();
 }
 
 public sealed class DashboardPointData
@@ -84,13 +87,14 @@ public sealed class DashboardEvaluator
         }
         var parameters = merged.Count == 0 ? null : merged;
         var result = new Dictionary<string, DashboardCardData>(StringComparer.OrdinalIgnoreCase);
+        var project = dashboard.Project;
         foreach (var card in canvas.Cards ?? new List<DashboardCard>())
-            result[card.Id] = EvaluateCard(card, parameters, db);
+            result[card.Id] = EvaluateCard(card, parameters, db, project);
         return result;
     }
 
     private DashboardCardData EvaluateCard(DashboardCard card, IReadOnlyDictionary<string, string>? parameters,
-        DuckDbSession db)
+        DuckDbSession db, string dashboardProject)
     {
         var data = new DashboardCardData { CardId = card.Id };
         try
@@ -124,11 +128,18 @@ public sealed class DashboardEvaluator
                     break;
                 case "param":
                     var key = (card.ParamName ?? "").Trim();
+                    var definition = key.Length == 0
+                        ? null
+                        : _store.ProjectParameters(dashboardProject)
+                            .FirstOrDefault(parameter =>
+                                string.Equals(parameter.Name, key, StringComparison.OrdinalIgnoreCase));
+                    data.ParamInput = definition is null ? card.ParamInput : ParamInputFor(definition.Type);
+                    data.ParamOptions = definition?.Options ?? card.ParamOptions ?? new List<string>();
                     data.ParamValue = key.Length == 0
                         ? card.ParamDefault ?? ""
                         : (parameters is not null && parameters.TryGetValue(key, out var value)
                             ? value
-                            : card.ParamDefault ?? "");
+                            : card.ParamDefault ?? definition?.DefaultValue ?? "");
                     break;
             }
         }
@@ -178,6 +189,16 @@ public sealed class DashboardEvaluator
         }
         return data;
     }
+
+    /// <summary>Maps a project parameter type to the dashboard input control.</summary>
+    private static string ParamInputFor(string? type) => (type ?? "").Trim().ToLowerInvariant() switch
+    {
+        "number" => "number",
+        "bool" => "bool",
+        "date" => "date",
+        "enum" => "select",
+        _ => "text"
+    };
 
     private static bool IsPointChart(string? chartType) =>
         (chartType ?? "").Trim().ToLowerInvariant() is "scatter" or "bubble";

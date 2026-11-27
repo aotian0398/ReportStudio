@@ -277,7 +277,56 @@ public static class SqlText
         });
     }
 
-    public static string Substitute(string sql, IReadOnlyDictionary<string, string>? parameters)
+    /// <summary>Parameter names referenced as <c>{{p:name}}</c> in a SQL fragment.</summary>
+    public static IReadOnlyList<string> References(string? sql)
+    {
+        if (string.IsNullOrEmpty(sql)) return Array.Empty<string>();
+        return ParamRef.Matches(sql)
+            .Select(match => match.Groups[1].Value.Trim())
+            .Where(name => name.Length > 0)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+    }
+
+    /// <summary>
+    /// Renders a parameter value as a SQL literal. With parameter types (number / bool / date /
+    /// enum / text) the value is validated and quoted per type; without types it keeps the
+    /// historical behaviour (numeric raw, everything else quoted).
+    /// </summary>
+    public static string Literal(string name, string? value, string? type)
+    {
+        var text = (value ?? "").Trim();
+        switch ((type ?? "").Trim().ToLowerInvariant())
+        {
+            case "number":
+                if (!double.TryParse(text, NumberStyles.Any, CultureInfo.InvariantCulture, out _))
+                    throw new InvalidOperationException($"参数「{name}」需要数值，实际是：{value}");
+                return text;
+            case "bool":
+                switch (text.ToLowerInvariant())
+                {
+                    case "true" or "1" or "y" or "yes" or "是":
+                        return "TRUE";
+                    case "false" or "0" or "n" or "no" or "否" or "":
+                        return "FALSE";
+                }
+                throw new InvalidOperationException($"参数「{name}」需要布尔值（true/false），实际是：{value}");
+            case "date":
+                if (!DateTime.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.None, out var date))
+                    throw new InvalidOperationException($"参数「{name}」需要日期，实际是：{value}");
+                return "'" + date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + "'";
+            case "enum":
+            case "text":
+                return "'" + text.Replace("'", "''") + "'";
+            default:
+                return double.TryParse(text, NumberStyles.Any, CultureInfo.InvariantCulture, out _)
+                    ? text
+                    : "'" + text.Replace("'", "''") + "'";
+        }
+    }
+
+    public static string Substitute(string sql, IReadOnlyDictionary<string, string>? parameters,
+        IReadOnlyDictionary<string, string>? types = null)
     {
         if (string.IsNullOrEmpty(sql)) return sql;
         return ParamRef.Replace(sql, match =>
@@ -286,10 +335,9 @@ public static class SqlText
             if (parameters is null || !parameters.TryGetValue(key, out var value))
                 throw new InvalidOperationException($"SQL 中使用的模板参数未提供：{key}");
 
-            var text = (value ?? "").Trim();
-            return double.TryParse(text, NumberStyles.Any, CultureInfo.InvariantCulture, out _)
-                ? text
-                : "'" + text.Replace("'", "''") + "'";
+            string? type = null;
+            if (types is not null) types.TryGetValue(key, out type);
+            return Literal(key, value, type);
         });
     }
 }

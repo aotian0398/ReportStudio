@@ -22,6 +22,45 @@ public class SqlGuardTests
     public void Rejects_anything_else(string sql) =>
         Assert.Throws<InvalidOperationException>(() => SqlGuard.Validate(sql, "测试"));
 
+    [Theory]
+    [InlineData("number", "12.5", "12.5")]
+    [InlineData("bool", "true", "TRUE")]
+    [InlineData("bool", "否", "FALSE")]
+    [InlineData("date", "2026-10-05 13:00", "'2026-10-05'")]
+    [InlineData("text", "O'Brien", "'O''Brien'")]
+    [InlineData("enum", "甲", "'甲'")]
+    public void Typed_parameters_render_as_sql_literals(string type, string value, string expected) =>
+        Assert.Equal(expected, SqlText.Literal("p", value, type));
+
+    [Theory]
+    [InlineData("number", "abc")]
+    [InlineData("bool", "maybe")]
+    [InlineData("date", "not-a-date")]
+    public void Invalid_typed_values_are_rejected(string type, string value) =>
+        Assert.Throws<InvalidOperationException>(() => SqlText.Literal("p", value, type));
+
+    [Fact]
+    public void Substitute_uses_the_parameter_type_when_provided()
+    {
+        var values = new Dictionary<string, string> { ["min"] = "5", ["active"] = "true", ["name"] = "A" };
+        var types = new Dictionary<string, string>
+        {
+            ["min"] = "number", ["active"] = "bool", ["name"] = "text"
+        };
+
+        var sql = SqlText.Substitute("SELECT * FROM t WHERE qty >= {{p:min}} AND on = {{p:active}} AND name = {{p:name}}",
+            values, types);
+
+        Assert.Equal("SELECT * FROM t WHERE qty >= 5 AND on = TRUE AND name = 'A'", sql);
+    }
+
+    [Fact]
+    public void References_are_extracted_for_validation()
+    {
+        var names = SqlText.References("SELECT * FROM t WHERE a = {{p:月份}} AND b = {{ p:site }} AND c = {{p:月份}}");
+        Assert.Equal(new[] { "月份", "site" }, names);
+    }
+
     [Fact]
     public void Substitutes_numbers_raw_and_strings_quoted()
     {

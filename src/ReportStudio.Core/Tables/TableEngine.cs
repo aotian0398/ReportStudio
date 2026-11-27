@@ -317,7 +317,8 @@ public sealed class TableEngine
             throw new InvalidOperationException($"表格「{definition.Name}」的 SQL 需要选择至少一个数据源。");
         foreach (var id in ids) Load(RequireSource(id, definition.Name), db, parameters);
 
-        var sql = SqlText.Substitute(SqlGuard.Validate(definition.Sql, $"表格「{definition.Name}」"), parameters);
+        var sql = SqlText.Substitute(SqlGuard.Validate(definition.Sql, $"表格「{definition.Name}」"), parameters,
+            _store.ParameterTypes(definition.Project));
         var compareRequested = HasCompare(definition);
 
         var outer = $"SELECT * FROM ({sql}) AS q";

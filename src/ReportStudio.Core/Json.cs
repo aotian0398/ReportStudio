@@ -63,6 +63,7 @@ public sealed class ReportStore
     public List<TemplateDefinition> Templates { get; private set; } = new();
     public List<DashboardDefinition> Dashboards { get; private set; } = new();
     public List<ProjectDefinition> Projects { get; private set; } = new();
+    public List<ParameterDefinition> Parameters { get; private set; } = new();
 
     /// <summary>Reloads every definition from the repository, replacing the in-memory lists.</summary>
     public void Reload()
@@ -76,6 +77,7 @@ public sealed class ReportStore
             Templates = Materialize<TemplateDefinition>(documents, DefinitionKind.Template);
             Dashboards = Materialize<DashboardDefinition>(documents, DefinitionKind.Dashboard);
             Projects = Materialize<ProjectDefinition>(documents, DefinitionKind.Project);
+            Parameters = Materialize<ParameterDefinition>(documents, DefinitionKind.Parameter);
 
             // Existing data only carries a project *name*; register one project per name so the
             // sidebar can list them without rewriting any definition.
@@ -99,6 +101,11 @@ public sealed class ReportStore
 
     public DashboardDefinition Save(DashboardDefinition definition) =>
         SaveCore(DefinitionKind.Dashboard, definition, Dashboards);
+
+    public ParameterDefinition Save(ParameterDefinition definition) =>
+        SaveCore(DefinitionKind.Parameter, definition, Parameters);
+
+    public bool DeleteParameter(string id) => DeleteCore(DefinitionKind.Parameter, Parameters, id);
 
     public bool DeleteDataSource(string id) => DeleteCore(DefinitionKind.DataSource, DataSources, id);
 
@@ -130,10 +137,24 @@ public sealed class ReportStore
 
     public List<string> ProjectNames() => ProjectSummaries().Select(project => project.Name).ToList();
 
+    /// <summary>Parameters of one project, ordered by name.</summary>
+    public List<ParameterDefinition> ProjectParameters(string? project) =>
+        Parameters.Where(item => SameProject(item.Project, ProjectDefaults.Normalize(project)))
+            .OrderBy(item => item.Name, StringComparer.CurrentCulture)
+            .ToList();
+
+    /// <summary>Parameter name → type for one project (used to render values in SQL).</summary>
+    public Dictionary<string, string> ParameterTypes(string? project) =>
+        ProjectParameters(project)
+            .GroupBy(item => item.Name.Trim(), StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(group => group.Key, group => group.First().Type,
+                StringComparer.OrdinalIgnoreCase);
+
     /// <summary>One project plus how much content it holds (used by the sidebar tree and the projects page).</summary>
     public sealed record ProjectSummary(
         string Id, string Name, string? Description, bool IsDefault, int Total,
-        int Datasources, int Metrics, int Tables, int Templates, int Dashboards, DateTime UpdatedAt);
+        int Datasources, int Metrics, int Tables, int Templates, int Dashboards, int Parameters,
+        DateTime UpdatedAt);
 
     public List<ProjectSummary> ProjectSummaries()
     {
@@ -145,11 +166,12 @@ public sealed class ReportStore
             var tables = Tables.Count(item => SameProject(item.Project, project.Id));
             var templates = Templates.Count(item => SameProject(item.Project, project.Id));
             var dashboards = Dashboards.Count(item => SameProject(item.Project, project.Id));
+            var parameters = Parameters.Count(item => SameProject(item.Project, project.Id));
             summaries.Add(new ProjectSummary(
                 project.Id, project.Name, project.Description,
                 string.Equals(project.Id, ProjectDefaults.DefaultName, StringComparison.OrdinalIgnoreCase),
-                datasources + metrics + tables + templates + dashboards,
-                datasources, metrics, tables, templates, dashboards, project.UpdatedAt));
+                datasources + metrics + tables + templates + dashboards + parameters,
+                datasources, metrics, tables, templates, dashboards, parameters, project.UpdatedAt));
         }
         return summaries
             .OrderByDescending(project => string.Equals(project.Id, ProjectDefaults.DefaultName, StringComparison.Ordinal))
@@ -266,6 +288,8 @@ public sealed class ReportStore
             Reassign(DefinitionKind.Template, item, to);
         foreach (var item in Dashboards.Where(item => SameProject(item.Project, from)))
             Reassign(DefinitionKind.Dashboard, item, to);
+        foreach (var item in Parameters.Where(item => SameProject(item.Project, from)))
+            Reassign(DefinitionKind.Parameter, item, to);
     }
 
     private void Reassign<T>(DefinitionKind kind, T definition, string project) where T : class, IDefinition

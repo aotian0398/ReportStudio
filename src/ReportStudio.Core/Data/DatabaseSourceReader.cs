@@ -29,11 +29,12 @@ public sealed class DatabaseSourceReader
 
     public DatabaseSourceReader(IDataFileStore files) => _files = files;
 
-    public TableData Read(DataSourceDefinition source, IReadOnlyDictionary<string, string>? parameters = null)
+    public TableData Read(DataSourceDefinition source, IReadOnlyDictionary<string, string>? parameters = null,
+        IReadOnlyDictionary<string, string>? types = null)
     {
         using var connection = CreateConnection(source);
         connection.Open();
-        var sql = ResolveSql(source, parameters);
+        var sql = ResolveSql(source, parameters, types);
         using var command = connection.CreateCommand();
         command.CommandText = sql;
         command.CommandTimeout = 60;
@@ -134,12 +135,13 @@ public sealed class DatabaseSourceReader
         _leases.Clear();
     }
 
-    private string ResolveSql(DataSourceDefinition source, IReadOnlyDictionary<string, string>? parameters = null)
+    private string ResolveSql(DataSourceDefinition source, IReadOnlyDictionary<string, string>? parameters = null,
+        IReadOnlyDictionary<string, string>? types = null)
     {
         string sql;
         if (!string.IsNullOrWhiteSpace(source.DbSql))
         {
-            sql = SqlText.Substitute(SqlGuard.Validate(source.DbSql, $"数据源「{source.Name}」"), parameters);
+            sql = SqlText.Substitute(SqlGuard.Validate(source.DbSql, $"数据源「{source.Name}」"), parameters, types);
         }
         else
         {

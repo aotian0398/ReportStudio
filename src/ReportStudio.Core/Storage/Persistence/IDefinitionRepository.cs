@@ -11,7 +11,8 @@ public enum DefinitionKind
     Table,
     Template,
     Dashboard,
-    Project
+    Project,
+    Parameter
 }
 
 /// <summary>

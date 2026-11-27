@@ -33,6 +33,31 @@ public sealed class ProjectDefinition : IDefinition
     public DateTime UpdatedAt { get; set; } = DateTime.Now;
 }
 
+/// <summary>
+/// A named, typed parameter owned by a project. Datasource / metric / table SQL references it
+/// as <c>{{p:Name}}</c>; the type decides how the value is rendered in SQL and which input the
+/// dashboard shows.
+/// </summary>
+public sealed class ParameterDefinition : IDefinition
+{
+    public string Id { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string Project { get; set; } = ProjectDefaults.DefaultName;
+
+    /// <summary>number | text | bool | date | enum</summary>
+    public string Type { get; set; } = "text";
+
+    public string? DefaultValue { get; set; }
+
+    /// <summary>Allowed values when <see cref="Type"/> is enum.</summary>
+    public List<string> Options { get; set; } = new();
+
+    public string? Description { get; set; }
+
+    public int Version { get; set; }
+    public DateTime UpdatedAt { get; set; } = DateTime.Now;
+}
+
 public sealed class DataSourceDefinition : IDefinition
 {
     public string Id { get; set; } = "";

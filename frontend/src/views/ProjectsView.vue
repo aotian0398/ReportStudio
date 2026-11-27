@@ -51,6 +51,7 @@
               打开
             </v-btn>
             <v-spacer />
+            <v-btn size="small" variant="text" prepend-icon="mdi-tune-variant" @click="openParams(project)">参数</v-btn>
             <v-btn size="small" variant="text" prepend-icon="mdi-pencil" @click="openEdit(project)">编辑</v-btn>
             <v-btn
               size="small"
@@ -82,6 +83,54 @@
           <v-spacer />
           <v-btn variant="text" @click="dialogOpen = false">取消</v-btn>
           <v-btn color="primary" :loading="saving" @click="save">保存</v-btn>
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
+    <v-dialog v-model="paramDialog" max-width="820">
+      <v-card>
+        <v-card-title>项目参数 · {{ paramProject?.name }}</v-card-title>
+        <v-card-text>
+          <div class="text-caption rs-muted mb-3">
+            数据源 / 度量值 / 表格的 SQL 用 <code v-pre>{{p:参数名}}</code> 引用这里的参数；类型决定 SQL 里的写法与看板输入控件。
+          </div>
+          <v-table v-if="params.length" density="compact">
+            <thead>
+              <tr><th>参数名</th><th>类型</th><th>默认值</th><th>选项</th><th>说明</th><th /></tr>
+            </thead>
+            <tbody>
+              <tr v-for="parameter in params" :key="parameter.id">
+                <td>{{ parameter.name }}</td>
+                <td>{{ parameter.type }}</td>
+                <td>{{ parameter.defaultValue || '—' }}</td>
+                <td>{{ (parameter.options || []).join(' / ') || '—' }}</td>
+                <td>{{ parameter.description || '—' }}</td>
+                <td class="text-right">
+                  <v-btn size="x-small" variant="text" @click="editParam(parameter)">编辑</v-btn>
+                  <v-btn size="x-small" variant="text" color="error" @click="removeParam(parameter)">删除</v-btn>
+                </td>
+              </tr>
+            </tbody>
+          </v-table>
+          <div v-else class="text-body-2 rs-muted mb-3">还没有参数，先在下面新增一个。</div>
+
+          <v-divider class="my-4" />
+          <div class="text-subtitle-2 mb-2">{{ paramForm.id ? '编辑参数' : '新增参数' }}</div>
+          <div class="d-flex ga-2 flex-wrap mb-2">
+            <v-text-field v-model="paramForm.name" label="参数名" density="compact" variant="outlined" hide-details style="max-width: 190px" />
+            <v-select v-model="paramForm.type" :items="paramTypeOptions" item-title="title" item-value="value" label="类型" density="compact" variant="outlined" hide-details style="max-width: 150px" />
+            <v-text-field v-model="paramForm.defaultValue" label="默认值" density="compact" variant="outlined" hide-details style="max-width: 190px" />
+          </div>
+          <v-text-field v-model="paramForm.optionsText" label="枚举选项（逗号分隔，仅枚举类型用）" density="compact" variant="outlined" hide-details class="mb-2" />
+          <v-text-field v-model="paramForm.description" label="说明（可选）" density="compact" variant="outlined" hide-details class="mb-2" />
+          <v-alert v-if="paramError" type="error" variant="tonal" density="compact" class="mb-2">{{ paramError }}</v-alert>
+          <div class="d-flex ga-2">
+            <v-btn color="primary" :loading="paramSaving" @click="saveParam">{{ paramForm.id ? '保存修改' : '新增参数' }}</v-btn>
+            <v-btn v-if="paramForm.id" variant="text" @click="resetParamForm">取消编辑</v-btn>
+          </div>
+        </v-card-text>
+        <v-card-actions>
+          <v-spacer />
+          <v-btn variant="text" @click="paramDialog = false">关闭</v-btn>
         </v-card-actions>
       </v-card>
     </v-dialog>
@@ -179,6 +228,97 @@ async function remove(project: Project) {
   try {
     await apiFetch(`/api/projects/${encodeURIComponent(project.id)}`, { method: 'DELETE' })
     await load()
+  } catch (e: any) {
+    alert(e?.message || '删除失败')
+  }
+}
+
+// ---------------------------------------------------------------- parameters
+
+const paramDialog = ref(false)
+const paramProject = ref<Project | null>(null)
+const params = ref<any[]>([])
+const paramSaving = ref(false)
+const paramError = ref('')
+const paramForm = ref({ id: '', name: '', type: 'text', defaultValue: '', optionsText: '', description: '' })
+
+const paramTypeOptions = [
+  { title: '数值', value: 'number' },
+  { title: '文本', value: 'text' },
+  { title: '布尔', value: 'bool' },
+  { title: '日期', value: 'date' },
+  { title: '枚举', value: 'enum' },
+]
+
+function resetParamForm() {
+  paramForm.value = { id: '', name: '', type: 'text', defaultValue: '', optionsText: '', description: '' }
+  paramError.value = ''
+}
+
+async function openParams(project: Project) {
+  paramProject.value = project
+  paramDialog.value = true
+  resetParamForm()
+  await loadParams()
+}
+
+async function loadParams() {
+  const project = paramProject.value
+  if (!project) return
+  try {
+    const all = await apiFetch<any[]>('/api/parameters')
+    params.value = (all || []).filter((item) => (item.project || '默认项目') === project.name)
+  } catch (e: any) {
+    paramError.value = e?.message || '加载参数失败'
+  }
+}
+
+function editParam(parameter: any) {
+  paramForm.value = {
+    id: parameter.id,
+    name: parameter.name || '',
+    type: parameter.type || 'text',
+    defaultValue: parameter.defaultValue || '',
+    optionsText: (parameter.options || []).join(','),
+    description: parameter.description || '',
+  }
+  paramError.value = ''
+}
+
+async function saveParam() {
+  const project = paramProject.value
+  if (!project) return
+  paramError.value = ''
+  paramSaving.value = true
+  try {
+    await apiFetch('/api/parameters', {
+      method: 'POST',
+      body: JSON.stringify({
+        id: paramForm.value.id || '',
+        name: paramForm.value.name,
+        project: project.name,
+        type: paramForm.value.type,
+        defaultValue: paramForm.value.defaultValue,
+        options: paramForm.value.type === 'enum'
+          ? paramForm.value.optionsText.split(',').map((item) => item.trim()).filter(Boolean)
+          : [],
+        description: paramForm.value.description,
+      }),
+    })
+    resetParamForm()
+    await loadParams()
+  } catch (e: any) {
+    paramError.value = e?.message || '保存失败'
+  } finally {
+    paramSaving.value = false
+  }
+}
+
+async function removeParam(parameter: any) {
+  if (!confirm(`删除参数「${parameter.name}」？引用它的 SQL 会报「参数未定义」。`)) return
+  try {
+    await apiFetch(`/api/parameters/${encodeURIComponent(parameter.id)}`, { method: 'DELETE' })
+    await loadParams()
   } catch (e: any) {
     alert(e?.message || '删除失败')
   }
