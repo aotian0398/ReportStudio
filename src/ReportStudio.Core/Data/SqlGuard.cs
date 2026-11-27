@@ -265,6 +265,33 @@ public static class SqlText
     /// Replaces <c>{{p:name}}</c> with the raw value (no quoting) — used for in-memory
     /// comparisons such as a datasource row filter, where the value is compared directly.
     /// </summary>
+    private static bool TryArray(string text, out List<string> values)
+    {
+        values = new List<string>();
+        try
+        {
+            var parsed = System.Text.Json.JsonSerializer.Deserialize<List<string?>>(text,
+                new System.Text.Json.JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+            if (parsed is null) return false;
+            values = parsed.Select(item => (item ?? "").Trim()).Where(item => item.Length > 0).ToList();
+            return values.Count > 0;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    /// <summary>True when a parameter value is a JSON array (multi-select enum).</summary>
+    public static bool IsMultiValue(string? value) =>
+        !string.IsNullOrWhiteSpace(value) && value.Trim().StartsWith("[", StringComparison.Ordinal) &&
+        TryArray(value.Trim(), out _);
+
+    public static IReadOnlyList<string> MultiValues(string? value) =>
+        IsMultiValue(value) && TryArray(value!.Trim(), out var values)
+            ? values
+            : string.IsNullOrWhiteSpace(value) ? Array.Empty<string>() : new[] { value.Trim() };
+
     public static string Expand(string? text, IReadOnlyDictionary<string, string>? parameters)
     {
         if (string.IsNullOrEmpty(text)) return text ?? "";
@@ -273,7 +300,7 @@ public static class SqlText
             var key = match.Groups[1].Value.Trim();
             if (parameters is null || !parameters.TryGetValue(key, out var value))
                 throw new InvalidOperationException($"SQL 中使用的模板参数未提供：{key}");
-            return value ?? "";
+            return IsMultiValue(value) ? string.Join(",", MultiValues(value)) : value ?? "";
         });
     }
 
@@ -296,6 +323,11 @@ public static class SqlText
     public static string Literal(string name, string? value, string? type)
     {
         var text = (value ?? "").Trim();
+
+        // A multi-select enum stores its values as a JSON array: render "IN ('a','b')" fragments
+        // as comma-separated literals so the SQL can use IN ({{p:x}}).
+        if (text.StartsWith("[", StringComparison.Ordinal) && TryArray(text, out var many))
+            return string.Join(", ", many.Select(item => Literal(name, item, type)));
         switch ((type ?? "").Trim().ToLowerInvariant())
         {
             case "number":

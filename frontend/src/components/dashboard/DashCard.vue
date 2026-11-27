@@ -68,12 +68,15 @@
             />
             <v-select
               v-else-if="paramInput === 'select'"
-              :model-value="currentParam"
+              :model-value="paramMultiple ? multiParamValues : currentParam"
               :items="paramSelectOptions"
+              :multiple="paramMultiple"
+              chips
+              closable-chips
               density="compact"
               variant="outlined"
               hide-details
-              @update:model-value="emitParam"
+              @update:model-value="onSelectParam"
             />
             <v-text-field
               v-else
@@ -123,6 +126,23 @@ const paramSelectOptions = computed(() => {
   if (Array.isArray(resolved) && resolved.length) return resolved
   return props.card?.paramOptions || []
 })
+
+const paramMultiple = computed(() => !!(props.data?.paramMultiple ?? props.card?.paramMultiple))
+
+const multiParamValues = computed<string[]>(() => {
+  const values = props.data?.paramValues
+  if (Array.isArray(values)) return values
+  try {
+    const parsed = JSON.parse(currentParam.value || '[]')
+    return Array.isArray(parsed) ? parsed.map((item: any) => String(item)) : []
+  } catch {
+    return []
+  }
+})
+
+function onSelectParam(value: unknown) {
+  emit('update:param', Array.isArray(value) ? JSON.stringify(value) : String(value ?? ''))
+}
 
 function emitParam(value: unknown) {
   emit('update:param', String(value ?? ''))

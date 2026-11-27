@@ -535,4 +535,29 @@ public class DashboardTests
         Assert.Equal(5, dashboard.Canvases[0].Cards.Count);
         Assert.Equal("m_by_cat", dashboard.Canvases[0].Cards[1].MetricId);
     }
+
+    [Fact]
+    public void Multi_select_parameter_card_reports_its_values()
+    {
+        using var env = new TestEnv();
+        env.Store.Save(new ParameterDefinition
+        {
+            Id = "p_sites", Name = "站点", Project = "默认项目", Type = "enum", Multiple = true,
+            Options = { "A", "B" }
+        });
+        var canvas = new DashboardCanvas
+        {
+            Id = "canvas_multi",
+            Name = "多选",
+            Cards = { new DashboardCard { Id = "card_sites", Type = "param", ParamName = "站点" } }
+        };
+        var dashboard = new DashboardDefinition { Id = "dash_multi", Name = "多选看板", Canvases = { canvas } };
+        dashboard.Params["站点"] = "[\"A\",\"B\"]";
+
+        using var db = new DuckDbSession();
+        var data = Evaluator(env).Evaluate(dashboard, canvas, db);
+
+        Assert.True(data["card_sites"].ParamMultiple);
+        Assert.Equal(new[] { "A", "B" }, data["card_sites"].ParamValues);
+    }
 }

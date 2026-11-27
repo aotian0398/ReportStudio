@@ -20,6 +20,9 @@ public sealed class DashboardCardData
     /// <summary>Input control resolved from the project parameter type (number / bool / date / enum / text).</summary>
     public string? ParamInput { get; set; }
     public List<string> ParamOptions { get; set; } = new();
+    /// <summary>Enum parameter that allows several values (the stored value is a JSON array).</summary>
+    public bool ParamMultiple { get; set; }
+    public List<string> ParamValues { get; set; } = new();
 }
 
 public sealed class DashboardPointData
@@ -151,6 +154,8 @@ public sealed class DashboardEvaluator
                         : (parameters is not null && parameters.TryGetValue(key, out var value)
                             ? value
                             : card.ParamDefault ?? definition?.DefaultValue ?? "");
+                    data.ParamMultiple = definition?.Multiple ?? false;
+                    data.ParamValues = SqlText.MultiValues(data.ParamValue).ToList();
                     break;
             }
         }

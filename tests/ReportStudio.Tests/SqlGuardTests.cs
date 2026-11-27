@@ -207,4 +207,17 @@ public class SqlGuardTests
     [Fact]
     public void Script_rejects_an_empty_script() =>
         Assert.Throws<InvalidOperationException>(() => SqlGuard.ValidateScript("  ;  ", "测试"));
+
+    [Fact]
+    public void Multi_value_parameters_render_as_an_in_list()
+    {
+        var values = new Dictionary<string, string> { ["site"] = "[\"A\",\"B\"]" };
+        var types = new Dictionary<string, string> { ["site"] = "enum" };
+
+        Assert.Equal("SELECT * FROM t WHERE site IN ('A', 'B')",
+            SqlText.Substitute("SELECT * FROM t WHERE site IN ({{p:site}})", values, types));
+        Assert.Equal("A,B", SqlText.Expand("{{p:site}}", values));
+        Assert.True(SqlText.IsMultiValue("[\"A\"]"));
+        Assert.False(SqlText.IsMultiValue("A"));
+    }
 }

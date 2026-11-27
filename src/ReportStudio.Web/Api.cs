@@ -269,6 +269,7 @@ public static class ApiEndpoints
 
             input.Name = name;
             input.Type = type;
+            input.Multiple = type == "enum" && input.Multiple;
             input.Id = string.IsNullOrWhiteSpace(input.Id) ? "p_" + Guid.NewGuid().ToString("N")[..8] : input.Id.Trim();
             input.Project = ProjectDefaults.Normalize(input.Project);
             if (store.Parameters.Any(parameter =>
@@ -1039,6 +1040,7 @@ public static class ApiEndpoints
             parameter.Type,
             parameter.DefaultValue,
             parameter.Optional,
+            parameter.Multiple,
             parameter.Description,
             parameter.OptionsSource,
             parameter.OptionsSourceId,

@@ -120,6 +120,13 @@
                 <v-btn size="small" variant="outlined" :loading="loadingOptions" @click="readOptions">读取选项</v-btn>
               </template>
             </div>
+            <v-checkbox
+              v-model="form.multiple"
+              label="允许多选（下拉可多选，值按 JSON 数组传给 SQL）"
+              density="compact"
+              hide-details
+              class="mb-2"
+            />
             <v-text-field
               v-if="form.optionsSource === 'manual'"
               v-model="form.optionsText"
@@ -167,6 +174,7 @@ type Parameter = {
   optionsField?: string | null
   optionsLimit?: number
   optionsError?: string | null
+  multiple?: boolean
 }
 
 const { projectFilter, projectOptions, setProjectNames, onProjectChange } = useProjectFilter()
@@ -191,6 +199,7 @@ const form = ref({
   optionsSourceId: '' as string | null,
   optionsField: '' as string | null,
   optionsLimit: 200,
+  multiple: false,
 })
 
 const optionsSources = [
@@ -333,6 +342,7 @@ function openNew() {
     optionsSourceId: null,
     optionsField: null,
     optionsLimit: 200,
+    multiple: false,
   }
   previewOptions.value = []
   dialogOpen.value = true
@@ -353,6 +363,7 @@ function openEdit(parameter: Parameter) {
     optionsSourceId: parameter.optionsSourceId || null,
     optionsField: parameter.optionsField || null,
     optionsLimit: parameter.optionsLimit || 200,
+    multiple: !!parameter.multiple,
   }
   previewOptions.value = parameter.options || []
   if (form.value.optionsSource === 'datasource' && form.value.optionsSourceId) {
@@ -384,6 +395,7 @@ async function save() {
         optionsSourceId: form.value.optionsSource === 'datasource' ? form.value.optionsSourceId : null,
         optionsField: form.value.optionsSource === 'datasource' ? form.value.optionsField : null,
         optionsLimit: form.value.optionsLimit || 200,
+        multiple: form.value.type === 'enum' ? form.value.multiple : false,
         description: form.value.description,
         optional: form.value.optional,
       }),

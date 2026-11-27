@@ -67,6 +67,9 @@ public sealed class ParameterDefinition : IDefinition
     /// <summary>Cap for distinct values read from the datasource (default 200).</summary>
     public int OptionsLimit { get; set; } = 200;
 
+    /// <summary>Enum parameters can allow several values (stored as a JSON array string).</summary>
+    public bool Multiple { get; set; }
+
     public string? Description { get; set; }
 
     public int Version { get; set; }

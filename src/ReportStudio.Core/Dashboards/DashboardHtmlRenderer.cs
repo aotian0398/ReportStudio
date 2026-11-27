@@ -3,6 +3,7 @@ using System.Net;
 using System.Text;
 using System.Text.RegularExpressions;
 using ReportStudio.Metrics;
+using ReportStudio.Data;
 using ReportStudio.Models;
 
 namespace ReportStudio.Dashboards;
@@ -179,7 +180,8 @@ public static class DashboardHtmlRenderer
         var label = string.IsNullOrWhiteSpace(card.ParamLabel)
             ? (card.ParamName ?? "参数")
             : card.ParamLabel!.Trim();
-        var shown = string.IsNullOrWhiteSpace(value) ? "—" : value;
+        var values = SqlText.MultiValues(value);
+        var shown = values.Count == 0 ? "—" : string.Join("、", values);
         return "<div style=\"display:flex;flex-direction:column;justify-content:center;height:100%;gap:6px;\">" +
                "<div style=\"font-size:12px;opacity:0.65;\">" + E(label) + "</div>" +
                "<div style=\"font-size:20px;font-weight:600;\">" + E(shown) + "</div></div>";

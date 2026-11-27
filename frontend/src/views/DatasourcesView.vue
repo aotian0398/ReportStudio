@@ -722,15 +722,19 @@
               />
               <v-select
                 v-else-if="parameter.type === 'enum'"
-                v-model="previewParams[parameter.name]"
+                :model-value="previewEnumValue(parameter)"
                 :items="enumOptions(parameter)"
                 item-title="title"
                 item-value="value"
+                :multiple="!!parameter.multiple"
+                chips
+                closable-chips
                 :label="`${parameter.name}（枚举）`"
                 density="compact"
                 variant="outlined"
                 hide-details
-                style="max-width: 200px"
+                style="max-width: 260px"
+                @update:model-value="(value) => setPreviewEnum(parameter, value)"
               />
               <v-text-field
                 v-else
@@ -1035,8 +1039,25 @@ function preparePreviewParams(project: string) {
   for (const parameter of previewParamDefs.value) {
     previewParams.value[parameter.name] = parameter.type === 'bool'
       ? (parameter.defaultValue === 'true' ? 'true' : 'false')
-      : (parameter.defaultValue || '')
+      : parameter.multiple
+        ? JSON.stringify(parameter.defaultValue ? [parameter.defaultValue] : [])
+        : (parameter.defaultValue || '')
   }
+}
+
+function previewEnumValue(parameter: any) {
+  const raw = previewParams.value[parameter.name] || ''
+  if (!parameter.multiple) return raw
+  try {
+    const parsed = JSON.parse(raw || '[]')
+    return Array.isArray(parsed) ? parsed.map((item: any) => String(item)) : []
+  } catch {
+    return []
+  }
+}
+
+function setPreviewEnum(parameter: any, value: any) {
+  previewParams.value[parameter.name] = Array.isArray(value) ? JSON.stringify(value) : String(value ?? '')
 }
 
 /// Enum parameters that are optional also offer "全部" (empty value = no filter).
