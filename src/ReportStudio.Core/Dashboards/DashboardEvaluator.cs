@@ -1,4 +1,5 @@
 using ReportStudio.Data;
+using ReportStudio.Parameters;
 using ReportStudio.Metrics;
 using ReportStudio.Models;
 using ReportStudio.Storage;
@@ -60,14 +61,17 @@ public sealed class DashboardTableData
 public sealed class DashboardEvaluator
 {
     private readonly ReportStore _store;
+    private readonly ParameterOptionsResolver? _parameterOptions;
     private readonly MetricEngine _metrics;
     private readonly TableEngine _tables;
 
-    public DashboardEvaluator(ReportStore store, MetricEngine metrics, TableEngine tables)
+    public DashboardEvaluator(ReportStore store, MetricEngine metrics, TableEngine tables,
+        ParameterOptionsResolver? parameterOptions = null)
     {
         _store = store;
         _metrics = metrics;
         _tables = tables;
+        _parameterOptions = parameterOptions;
     }
 
     public Dictionary<string, DashboardCardData> Evaluate(DashboardDefinition dashboard, DashboardCanvas canvas,
@@ -134,7 +138,14 @@ public sealed class DashboardEvaluator
                             .FirstOrDefault(parameter =>
                                 string.Equals(parameter.Name, key, StringComparison.OrdinalIgnoreCase));
                     data.ParamInput = definition is null ? card.ParamInput : ParamInputFor(definition.Type);
-                    data.ParamOptions = definition?.Options ?? card.ParamOptions ?? new List<string>();
+                    var options = definition?.Options ?? card.ParamOptions ?? new List<string>();
+                    if (definition is not null && _parameterOptions is not null &&
+                        string.Equals(definition.OptionsSource, "datasource", StringComparison.OrdinalIgnoreCase))
+                    {
+                        try { options = _parameterOptions.Resolve(definition, parameters); }
+                        catch { /* keep the manual list when the datasource cannot be read */ }
+                    }
+                    data.ParamOptions = options;
                     data.ParamValue = key.Length == 0
                         ? card.ParamDefault ?? ""
                         : (parameters is not null && parameters.TryGetValue(key, out var value)

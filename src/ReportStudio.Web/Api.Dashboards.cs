@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.RegularExpressions;
 using ReportStudio.Data;
+using ReportStudio.Parameters;
 using ReportStudio.Dashboards;
 using ReportStudio.Metrics;
 using ReportStudio.Models;
@@ -100,17 +101,17 @@ public static class DashboardApi
         // ------------------------------------------------------------ data
 
         api.MapGet("/dashboards/{id}/data", (string id, string? canvasId, TenantContext context,
-            MetricEngine metrics, TableEngine tables) =>
+            MetricEngine metrics, TableEngine tables, ParameterOptionsResolver parameterOptions) =>
         {
             var dashboard = Find(context.Store, id);
             if (dashboard is null) return Results.NotFound(new { error = "看板不存在" });
-            return Evaluate(dashboard, canvasId, context.Store, metrics, tables);
+            return Evaluate(dashboard, canvasId, context.Store, metrics, tables, parameterOptions);
         });
 
         // Evaluates an unsaved dashboard (designer refresh without saving first).
         api.MapPost("/dashboards/data", (DashboardDataRequest request, TenantContext context,
-            MetricEngine metrics, TableEngine tables) =>
-            Evaluate(request.Dashboard, request.CanvasId, context.Store, metrics, tables));
+            MetricEngine metrics, TableEngine tables, ParameterOptionsResolver parameterOptions) =>
+            Evaluate(request.Dashboard, request.CanvasId, context.Store, metrics, tables, parameterOptions));
 
         // ------------------------------------------------------------ images
 
@@ -148,7 +149,8 @@ public static class DashboardApi
         // ------------------------------------------------------------ export
 
         api.MapGet("/dashboards/{id}/export", (string id, string? format, string? canvasId, string? all,
-            TenantContext context, MetricEngine metrics, TableEngine tables, IConfiguration configuration) =>
+            TenantContext context, MetricEngine metrics, TableEngine tables, IConfiguration configuration,
+            ParameterOptionsResolver parameterOptions) =>
         {
             var dashboard = Find(context.Store, id);
             if (dashboard is null) return Results.NotFound(new { error = "看板不存在" });
@@ -172,7 +174,7 @@ public static class DashboardApi
                 };
             if (canvases.Count == 0) canvases.Add(new DashboardCanvas { Id = "empty", Name = "空白画布" });
 
-            var evaluator = new DashboardEvaluator(context.Store, metrics, tables);
+            var evaluator = new DashboardEvaluator(context.Store, metrics, tables, parameterOptions);
             var data = new Dictionary<string, Dictionary<string, DashboardCardData>>(StringComparer.OrdinalIgnoreCase);
             using (var db = new DuckDbSession())
             {
@@ -218,7 +220,7 @@ public static class DashboardApi
         store.Dashboards.FirstOrDefault(d => string.Equals(d.Id, id, StringComparison.OrdinalIgnoreCase));
 
     private static IResult Evaluate(DashboardDefinition dashboard, string? canvasId, ReportStore store,
-        MetricEngine metrics, TableEngine tables)
+        MetricEngine metrics, TableEngine tables, ParameterOptionsResolver parameterOptions)
     {
         var canvases = dashboard.Canvases ?? new List<DashboardCanvas>();
         var canvas = canvases.FirstOrDefault(c =>
@@ -228,7 +230,7 @@ public static class DashboardApi
             return Results.Ok(new { canvasId = "", cards = new Dictionary<string, DashboardCardData>() });
 
         using var db = new DuckDbSession();
-        var evaluator = new DashboardEvaluator(store, metrics, tables);
+        var evaluator = new DashboardEvaluator(store, metrics, tables, parameterOptions);
         var cards = evaluator.Evaluate(dashboard, canvas, db);
         return Results.Ok(new { canvasId = canvas.Id, cards, evaluatedAt = DateTime.Now });
     }

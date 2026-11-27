@@ -82,6 +82,7 @@ builder.Services.AddScoped(sp => sp.GetRequiredService<TenantContext>().Store);
 builder.Services.AddScoped(sp => sp.GetRequiredService<TenantContext>().Blobs);
 builder.Services.AddScoped<IDataFileStore>(sp => new LocalDataFileStore(sp.GetRequiredService<AppPaths>()));
 builder.Services.AddScoped<XlsxService>();
+builder.Services.AddScoped<ReportStudio.Parameters.ParameterOptionsResolver>();
 builder.Services.AddScoped<DatabaseSourceReader>();
 builder.Services.AddScoped<MetricEngine>();
 builder.Services.AddScoped<TableEngine>();

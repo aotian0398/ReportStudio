@@ -43,7 +43,12 @@
           <td>{{ parameter.project }}</td>
           <td>{{ typeLabel(parameter.type) }}</td>
           <td>{{ parameter.defaultValue || '—' }}</td>
-          <td>{{ (parameter.options || []).join(' / ') || '—' }}</td>
+          <td>
+            <template v-if="parameter.optionsSource === 'datasource'">
+              <v-chip size="x-small" variant="tonal" color="primary">来自 {{ sourceLabel(parameter) }}</v-chip>
+            </template>
+            <template v-else>{{ (parameter.options || []).join(' / ') || '—' }}</template>
+          </td>
           <td>{{ parameter.description || '—' }}<v-chip v-if="parameter.optional" size="x-small" variant="tonal" class="ml-2">可选</v-chip></td>
           <td class="text-right">
             <v-btn size="x-small" variant="text" @click="openEdit(parameter)">编辑</v-btn>
@@ -75,13 +80,58 @@
             <v-select v-model="form.type" :items="typeOptions" item-title="title" item-value="value" label="类型" style="max-width: 170px" />
             <v-text-field v-model="form.defaultValue" label="默认值" class="flex-grow-1" />
           </div>
-          <v-text-field
-            v-if="form.type === 'enum'"
-            v-model="form.optionsText"
-            label="枚举选项（逗号分隔）"
-            placeholder="甲,乙,丙"
-            class="mb-2"
-          />
+          <template v-if="form.type === 'enum'">
+            <div class="d-flex ga-2 flex-wrap align-center mb-2">
+              <v-select
+                v-model="form.optionsSource"
+                :items="optionsSources"
+                item-title="title"
+                item-value="value"
+                label="选项来源"
+                density="compact"
+                variant="outlined"
+                hide-details
+                style="max-width: 170px"
+              />
+              <template v-if="form.optionsSource === 'datasource'">
+                <v-select
+                  v-model="form.optionsSourceId"
+                  :items="datasourceOptions"
+                  item-title="name"
+                  item-value="id"
+                  label="数据源"
+                  density="compact"
+                  variant="outlined"
+                  hide-details
+                  style="max-width: 220px"
+                  @update:model-value="form.optionsField = null"
+                />
+                <v-select
+                  v-model="form.optionsField"
+                  :items="fieldOptions"
+                  label="列（去重后的值）"
+                  density="compact"
+                  variant="outlined"
+                  hide-details
+                  style="max-width: 200px"
+                />
+                <v-btn size="small" variant="outlined" :loading="loadingOptions" @click="readOptions">读取选项</v-btn>
+              </template>
+            </div>
+            <v-text-field
+              v-if="form.optionsSource === 'manual'"
+              v-model="form.optionsText"
+              label="枚举选项（逗号分隔）"
+              placeholder="甲,乙,丙"
+              class="mb-2"
+            />
+            <div v-else class="text-caption rs-muted mb-2">
+              <template v-if="previewOptions.length">
+                共 {{ previewOptions.length }} 个选项：{{ previewOptions.slice(0, 10).join(' / ') }}{{ previewOptions.length > 10 ? ' …' : '' }}
+              </template>
+              <template v-else>点「读取选项」预览数据源里该列去重后的值。</template>
+            </div>
+          </template>
           <v-checkbox v-model="form.optional" label="可选参数（值为空时不过滤）" density="compact" hide-details class="mb-2" />
           <v-text-field v-model="form.description" label="说明（可选）" />
           <v-alert v-if="formError" type="error" variant="tonal" class="mt-3">{{ formError }}</v-alert>
@@ -110,6 +160,11 @@ type Parameter = {
   options?: string[]
   description?: string | null
   optional?: boolean
+  optionsSource?: string
+  optionsSourceId?: string | null
+  optionsField?: string | null
+  optionsLimit?: number
+  optionsError?: string | null
 }
 
 const { projectFilter, projectOptions, setProjectNames, onProjectChange } = useProjectFilter()
@@ -121,7 +176,69 @@ const error = ref('')
 const dialogOpen = ref(false)
 const saving = ref(false)
 const formError = ref('')
-const form = ref({ id: '', name: '', project: '默认项目', type: 'text', defaultValue: '', optionsText: '', description: '', optional: false })
+const form = ref({
+  id: '',
+  name: '',
+  project: '默认项目',
+  type: 'text',
+  defaultValue: '',
+  optionsText: '',
+  description: '',
+  optional: false,
+  optionsSource: 'manual',
+  optionsSourceId: '' as string | null,
+  optionsField: '' as string | null,
+  optionsLimit: 200,
+})
+
+const optionsSources = [
+  { title: '手动填写', value: 'manual' },
+  { title: '数据源列（去重）', value: 'datasource' },
+]
+
+const datasources = ref<any[]>([])
+const loadingOptions = ref(false)
+const previewOptions = ref<string[]>([])
+
+const datasourceOptions = computed(() =>
+  (datasources.value || []).map((source) => ({ id: source.id, name: source.name || source.id })),
+)
+
+const fieldOptions = computed(() => {
+  const source = (datasources.value || []).find((item) => item.id === form.value.optionsSourceId)
+  return (source?.columns || []).map((column: any) => column?.name).filter(Boolean)
+})
+
+function sourceLabel(parameter: Parameter) {
+  const source = (datasources.value || []).find((item) => item.id === (parameter as any).optionsSourceId)
+  const name = source?.name || (parameter as any).optionsSourceId || '数据源'
+  return `${name}.${(parameter as any).optionsField || '?'}`
+}
+
+async function readOptions() {
+  if (!form.value.optionsSourceId || !form.value.optionsField) {
+    formError.value = '请先选择数据源和列'
+    return
+  }
+  loadingOptions.value = true
+  formError.value = ''
+  try {
+    const res = await apiFetch<{ options: string[] }>('/api/parameters/options/preview', {
+      method: 'POST',
+      body: JSON.stringify({
+        dataSourceId: form.value.optionsSourceId,
+        field: form.value.optionsField,
+        project: form.value.project,
+        limit: form.value.optionsLimit,
+      }),
+    })
+    previewOptions.value = res.options || []
+  } catch (e: any) {
+    formError.value = e?.message || '读取选项失败'
+  } finally {
+    loadingOptions.value = false
+  }
+}
 
 const typeOptions = [
   { title: '数值', value: 'number' },
@@ -148,6 +265,12 @@ async function load() {
     all.value = await apiFetch<Parameter[]>('/api/parameters')
     setProjectNames(all.value.map((parameter) => parameter.project || '默认项目'))
     try {
+      const state = await apiFetch<any>('/api/state')
+      datasources.value = state.datasources || []
+    } catch {
+      datasources.value = []
+    }
+    try {
       const projects = await apiFetch<any[]>('/api/projects')
       projectNames.value = (projects || []).map((project) => project.name || '默认项目')
     } catch {
@@ -172,7 +295,12 @@ function openNew() {
     optionsText: '',
     description: '',
     optional: false,
+    optionsSource: 'manual',
+    optionsSourceId: null,
+    optionsField: null,
+    optionsLimit: 200,
   }
+  previewOptions.value = []
   dialogOpen.value = true
 }
 
@@ -184,10 +312,15 @@ function openEdit(parameter: Parameter) {
     project: parameter.project || '默认项目',
     type: parameter.type || 'text',
     defaultValue: parameter.defaultValue || '',
-    optionsText: (parameter.options || []).join(','),
+    optionsText: parameter.optionsSource === 'datasource' ? '' : (parameter.options || []).join(','),
     description: parameter.description || '',
     optional: !!parameter.optional,
+    optionsSource: parameter.optionsSource === 'datasource' ? 'datasource' : 'manual',
+    optionsSourceId: parameter.optionsSourceId || null,
+    optionsField: parameter.optionsField || null,
+    optionsLimit: parameter.optionsLimit || 200,
   }
+  previewOptions.value = parameter.options || []
   dialogOpen.value = true
 }
 
@@ -207,9 +340,13 @@ async function save() {
         project: form.value.project,
         type: form.value.type,
         defaultValue: form.value.defaultValue,
-        options: form.value.type === 'enum'
+        options: form.value.type === 'enum' && form.value.optionsSource === 'manual'
           ? form.value.optionsText.split(',').map((item) => item.trim()).filter(Boolean)
           : [],
+        optionsSource: form.value.optionsSource,
+        optionsSourceId: form.value.optionsSource === 'datasource' ? form.value.optionsSourceId : null,
+        optionsField: form.value.optionsSource === 'datasource' ? form.value.optionsField : null,
+        optionsLimit: form.value.optionsLimit || 200,
         description: form.value.description,
         optional: form.value.optional,
       }),

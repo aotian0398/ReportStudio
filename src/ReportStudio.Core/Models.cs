@@ -55,6 +55,18 @@ public sealed class ParameterDefinition : IDefinition
     /// <summary>Allowed values when <see cref="Type"/> is enum.</summary>
     public List<string> Options { get; set; } = new();
 
+    /// <summary>manual | datasource — where an enum's options come from.</summary>
+    public string? OptionsSource { get; set; } = "manual";
+
+    /// <summary>Datasource whose column supplies the enum options (OptionsSource = datasource).</summary>
+    public string? OptionsSourceId { get; set; }
+
+    /// <summary>Column of <see cref="OptionsSourceId"/> whose distinct values are the options.</summary>
+    public string? OptionsField { get; set; }
+
+    /// <summary>Cap for distinct values read from the datasource (default 200).</summary>
+    public int OptionsLimit { get; set; } = 200;
+
     public string? Description { get; set; }
 
     public int Version { get; set; }

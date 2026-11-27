@@ -1,0 +1,90 @@
+using System.Globalization;
+using ReportStudio.Data;
+using ReportStudio.Models;
+using ReportStudio.Storage;
+
+namespace ReportStudio.Parameters;
+
+/// <summary>
+/// Resolves enum parameter options: either the manually entered list, or the distinct values of a
+/// datasource column. Reads are cached for the lifetime of the request.
+/// </summary>
+public sealed class ParameterOptionsResolver
+{
+    private readonly ReportStore _store;
+    private readonly XlsxService _xlsx;
+    private readonly Dictionary<string, List<string>> _cache = new(StringComparer.OrdinalIgnoreCase);
+
+    public ParameterOptionsResolver(ReportStore store, XlsxService xlsx)
+    {
+        _store = store;
+        _xlsx = xlsx;
+    }
+
+    /// <summary>Resolved options for a parameter definition (manual or datasource-backed).</summary>
+    public List<string> Resolve(ParameterDefinition parameter,
+        IReadOnlyDictionary<string, string>? values = null)
+    {
+        if (!string.Equals(parameter.OptionsSource, "datasource", StringComparison.OrdinalIgnoreCase))
+            return parameter.Options ?? new List<string>();
+
+        return Resolve(parameter.OptionsSourceId, parameter.OptionsField, parameter.OptionsLimit,
+            parameter.Project, values);
+    }
+
+    /// <summary>Distinct, sorted values of one datasource column.</summary>
+    public List<string> Resolve(string? datasourceId, string? field, int limit, string? project,
+        IReadOnlyDictionary<string, string>? values = null)
+    {
+        var id = (datasourceId ?? "").Trim();
+        var name = (field ?? "").Trim();
+        if (id.Length == 0) throw new InvalidOperationException("请选择作为选项来源的数据源。");
+        if (name.Length == 0) throw new InvalidOperationException("请选择作为选项来源的列。");
+
+        var source = _store.DataSources.FirstOrDefault(d =>
+                         string.Equals(d.Id, id, StringComparison.OrdinalIgnoreCase) ||
+                         string.Equals(d.Name, id, StringComparison.OrdinalIgnoreCase))
+                     ?? throw new InvalidOperationException($"数据源不存在：{id}");
+
+        var effective = _store.EffectiveParameters(project ?? source.Project, values);
+        var cacheKey = $"{source.Id}|{name}|{limit}|{string.Join(";", effective
+            .OrderBy(pair => pair.Key, StringComparer.Ordinal)
+            .Select(pair => $"{pair.Key}={pair.Value}"))}";
+        if (_cache.TryGetValue(cacheKey, out var cached)) return cached;
+
+        var table = _xlsx.Read(source, effective);
+        var index = table.IndexOf(name);
+        if (index < 0) throw new InvalidOperationException($"数据源「{source.Name}」中不存在列「{name}」。");
+
+        var valuesOut = table.Rows
+            .Select(row => Stringify(index < row.Length ? row[index] : null))
+            .Where(value => !string.IsNullOrWhiteSpace(value))
+            .Select(value => value!)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        valuesOut.Sort(Comparer<string>.Create(Compare));
+        if (limit > 0) valuesOut = valuesOut.Take(limit).ToList();
+
+        _cache[cacheKey] = valuesOut;
+        return valuesOut;
+    }
+
+    private static int Compare(string left, string right)
+    {
+        var leftIsNumber = double.TryParse(left, NumberStyles.Any, CultureInfo.InvariantCulture, out var l);
+        var rightIsNumber = double.TryParse(right, NumberStyles.Any, CultureInfo.InvariantCulture, out var r);
+        if (leftIsNumber && rightIsNumber) return l.CompareTo(r);
+        return string.Compare(left, right, StringComparison.CurrentCulture);
+    }
+
+    private static string? Stringify(object? value) => value switch
+    {
+        null => null,
+        DateTime date => date.TimeOfDay == TimeSpan.Zero
+            ? date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
+            : date.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture),
+        TimeSpan time => time.ToString(@"hh\:mm\:ss", CultureInfo.InvariantCulture),
+        _ => Convert.ToString(value, CultureInfo.InvariantCulture)?.Trim()
+    };
+}

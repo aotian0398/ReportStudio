@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using DocumentFormat.OpenXml.Packaging;
 using ReportStudio.Data;
+using ReportStudio.Parameters;
 using ReportStudio.Docx;
 using ReportStudio.Metrics;
 using ReportStudio.Models;
@@ -12,6 +13,14 @@ using ReportStudio.Tables;
 using ReportStudio.Tenancy;
 
 namespace ReportStudio;
+
+public sealed class ParameterOptionsRequest
+{
+    public string? DataSourceId { get; set; }
+    public string? Field { get; set; }
+    public string? Project { get; set; }
+    public int Limit { get; set; } = 200;
+}
 
 public sealed class SavedPreviewRequest
 {
@@ -95,7 +104,8 @@ public static class ApiEndpoints
         var api = app.MapGroup("/api");
         api.WithDefinitionConflicts();
 
-        api.MapGet("/state", (TenantContext context, FileLinkService links, IConfiguration config) =>
+        api.MapGet("/state", (TenantContext context, FileLinkService links, IConfiguration config,
+            ParameterOptionsResolver options) =>
         {
             var paths = context.Paths;
             var minutes = Math.Clamp(config.GetValue("Files:UrlTtlMinutes", 60), 1, 24 * 60);
@@ -121,7 +131,7 @@ public static class ApiEndpoints
                 tables = context.Store.Tables,
                 templates = context.Store.Templates,
                 projects = context.Store.ProjectSummaries(),
-                parameters = context.Store.Parameters,
+                parameters = context.Store.Parameters.Select(parameter => ParameterResponse(parameter, options)),
                 projectNames = context.Store.ProjectNames(),
                 reports,
                 wordAvailable = PdfService.WordAvailable,
@@ -167,9 +177,35 @@ public static class ApiEndpoints
 
         // ------------------------------------------------------------ project parameters
 
-        api.MapGet("/parameters", (ReportStore store) => Results.Ok(store.Parameters
-            .OrderBy(parameter => parameter.Project, StringComparer.CurrentCulture)
-            .ThenBy(parameter => parameter.Name, StringComparer.CurrentCulture)));
+        api.MapGet("/parameters", (ReportStore store, ParameterOptionsResolver options) => Results.Ok(
+            store.Parameters
+                .OrderBy(parameter => parameter.Project, StringComparer.CurrentCulture)
+                .ThenBy(parameter => parameter.Name, StringComparer.CurrentCulture)
+                .Select(parameter => ParameterResponse(parameter, options))));
+
+        // Distinct values of a datasource column, for enum parameters whose options come from data.
+        api.MapGet("/parameters/{id}/options", (string id, ReportStore store, ParameterOptionsResolver options) =>
+        {
+            var parameter = store.Parameters.FirstOrDefault(item =>
+                string.Equals(item.Id, id, StringComparison.OrdinalIgnoreCase));
+            if (parameter is null) return Results.NotFound(new { error = "参数不存在" });
+            try { return Results.Ok(new { options = options.Resolve(parameter) }); }
+            catch (Exception ex) { return Results.BadRequest(new { error = ex.Message }); }
+        });
+
+        api.MapPost("/parameters/options/preview", (ParameterOptionsRequest request,
+            ParameterOptionsResolver options) =>
+        {
+            try
+            {
+                return Results.Ok(new
+                {
+                    options = options.Resolve(request.DataSourceId, request.Field,
+                        request.Limit is > 0 ? request.Limit : 200, request.Project)
+                });
+            }
+            catch (Exception ex) { return Results.BadRequest(new { error = ex.Message }); }
+        });
 
         api.MapPost("/parameters", (ParameterDefinition input, ReportStore store) =>
         {
@@ -189,13 +225,43 @@ public static class ApiEndpoints
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .Take(100)
                 .ToList();
-            if (type == "enum" && input.Options.Count == 0)
-                return Results.BadRequest(new { error = "枚举型参数至少需要一个选项" });
+
+            // Enum options either come from a manual list or from a datasource column's distinct values.
+            input.OptionsSource = (input.OptionsSource ?? "").Trim().ToLowerInvariant() is "datasource"
+                ? "datasource"
+                : "manual";
+            input.OptionsLimit = Math.Clamp(input.OptionsLimit is > 0 ? input.OptionsLimit : 200, 1, 500);
+            input.OptionsSourceId = string.IsNullOrWhiteSpace(input.OptionsSourceId)
+                ? null
+                : input.OptionsSourceId.Trim();
+            input.OptionsField = string.IsNullOrWhiteSpace(input.OptionsField)
+                ? null
+                : input.OptionsField.Trim();
+
+            if (type == "enum" && input.OptionsSource == "datasource")
+            {
+                if (input.OptionsSourceId is null)
+                    return Results.BadRequest(new { error = "选项来自数据源时，请选择数据源" });
+                if (input.OptionsField is null)
+                    return Results.BadRequest(new { error = "选项来自数据源时，请选择列" });
+                if (!store.DataSources.Any(d =>
+                        string.Equals(d.Id, input.OptionsSourceId, StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(d.Name, input.OptionsSourceId, StringComparison.OrdinalIgnoreCase)))
+                    return Results.BadRequest(new { error = $"数据源不存在：{input.OptionsSourceId}" });
+            }
+            else
+            {
+                input.OptionsSourceId = null;
+                input.OptionsField = null;
+                if (type == "enum" && input.Options.Count == 0)
+                    return Results.BadRequest(new { error = "枚举型参数至少需要一个选项" });
+            }
 
             input.DefaultValue = string.IsNullOrWhiteSpace(input.DefaultValue) ? null : input.DefaultValue.Trim();
             if (input.DefaultValue is not null)
             {
-                if (type == "enum" && !input.Options.Contains(input.DefaultValue, StringComparer.OrdinalIgnoreCase))
+                if (type == "enum" && input.OptionsSource == "manual" &&
+                    !input.Options.Contains(input.DefaultValue, StringComparer.OrdinalIgnoreCase))
                     return Results.BadRequest(new { error = $"默认值「{input.DefaultValue}」不在枚举选项里" });
                 try { SqlText.Literal(name, input.DefaultValue, type); }
                 catch (Exception ex) { return Results.BadRequest(new { error = ex.Message }); }
@@ -953,6 +1019,36 @@ public static class ApiEndpoints
         if (primaryPath.Length > 0)
             list.RemoveAll(file => string.Equals(file, primaryPath, StringComparison.OrdinalIgnoreCase));
         return list;
+    }
+
+    private static object ParameterResponse(ParameterDefinition parameter, ParameterOptionsResolver resolver)
+    {
+        var options = parameter.Options ?? new List<string>();
+        string? error = null;
+        if (string.Equals(parameter.OptionsSource, "datasource", StringComparison.OrdinalIgnoreCase))
+        {
+            try { options = resolver.Resolve(parameter); }
+            catch (Exception ex) { error = ex.Message; }
+        }
+
+        return new
+        {
+            parameter.Id,
+            parameter.Name,
+            parameter.Project,
+            parameter.Type,
+            parameter.DefaultValue,
+            parameter.Optional,
+            parameter.Description,
+            parameter.OptionsSource,
+            parameter.OptionsSourceId,
+            parameter.OptionsField,
+            parameter.OptionsLimit,
+            Options = options,
+            OptionsError = error,
+            parameter.Version,
+            parameter.UpdatedAt
+        };
     }
 
     /// <summary>Every {{p:name}} must be declared on the same project before it can be used.</summary>
