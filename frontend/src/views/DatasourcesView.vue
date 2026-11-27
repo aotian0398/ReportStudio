@@ -524,7 +524,7 @@
                 <v-text-field v-model="form.description" label="说明（可选）" class="span-2 mb-3" />
 
                 <div class="span-2">
-                  <div class="rs-form-section-title">列类型（可选）</div>
+                  <div class="rs-form-section-title">② 列类型（可选）</div>
                   <div class="text-caption rs-muted mb-2">
                     先点「读取列」或「预览」拿到列名，再给需要的列指定类型；保存后生效。数字 / 日期 / 布尔会按类型转换。
                   </div>
@@ -547,7 +547,7 @@
                   </div>
                   <div v-else class="text-caption rs-muted">还没有列信息，先点「读取列」或「预览」。</div>
 
-                  <div class="rs-form-section-title">计算列（可选）</div>
+                  <div class="rs-form-section-title">③ 计算列（可选）</div>
                   <div class="text-caption rs-muted mb-2">
                     读取后在内存里按表达式增加一列（DuckDB 语法），列选择、行筛选和 SQL 都能引用它。
                     例如列名 <code>登记日期</code>、表达式 <code>CAST(&quot;登记时间&quot; AS DATE)</code>。
@@ -565,24 +565,34 @@
 
                 <template v-if="!isDerived">
                 <div class="span-2 rs-form-section">
-                  <div class="rs-form-section-title">列选择（可选）</div>
+                  <div class="rs-form-section-title">④ 选择显示列</div>
                   <div class="d-flex ga-2 align-center flex-wrap mb-2">
                     <v-btn size="small" variant="outlined" prepend-icon="mdi-refresh" :loading="loadingColumns" @click="loadColumns">
-                      加载列
+                      ① 读取源数据 / 列
                     </v-btn>
-                    <span class="text-caption rs-muted">不选择则保留全部列</span>
+                    <v-btn size="small" variant="text" @click="showAllColumns">全部显示</v-btn>
+                    <span class="text-caption rs-muted">
+                      点列卡片切换显示/隐藏：右上角绿勾=显示，红叉=隐藏；全部显示时新列自动可见。
+                    </span>
                   </div>
-                  <v-select
-                    v-model="form.selectedColumns"
-                    :items="sourceColumns"
-                    label="保留的列（多选）"
-                    variant="outlined"
-                    density="compact"
-                    multiple
-                    chips
-                    clearable
-                    hide-details
-                  />
+                  <div v-if="availableColumns.length" class="column-grid">
+                    <button
+                      v-for="name in availableColumns"
+                      :key="name"
+                      type="button"
+                      class="column-toggle"
+                      :class="{ 'is-off': !isColumnVisible(name) }"
+                      @click="toggleColumn(name)"
+                    >
+                      <span class="column-mark" :class="isColumnVisible(name) ? 'on' : 'off'">
+                        {{ isColumnVisible(name) ? '✓' : '✕' }}
+                      </span>
+                      {{ name }}
+                    </button>
+                  </div>
+                  <div v-else class="text-caption rs-muted">
+                    还没有列信息，先点上面的「读取源数据 / 列」。
+                  </div>
                 </div>
 
                 <div class="span-2">
@@ -864,13 +874,52 @@ const typeOverrideOptions = [
   { title: '布尔', value: 'bool' },
 ]
 
+const computedColumnNames = computed(() =>
+  (form.value.computedColumns || [])
+    .map((column: any) => String(column?.name || '').trim())
+    .filter((name: string) => name.length > 0),
+)
+
+/// Source columns available for typing — computed columns get their type from the expression.
 const typeOverrideRows = computed(() => {
   const names = new Set<string>()
   for (const name of sourceColumns.value || []) if (name) names.add(name)
   for (const column of previewData.value?.columns || []) if (column?.name) names.add(column.name)
   for (const name of Object.keys(form.value.typeOverrides || {})) if (name) names.add(name)
-  return [...names].map((name) => ({ name }))
+  return [...names]
+    .filter((name) => !computedColumnNames.value.includes(name))
+    .map((name) => ({ name }))
 })
+
+/// Everything that can be shown/hidden: source columns plus computed columns.
+const availableColumns = computed(() => {
+  const names = new Set<string>()
+  for (const name of sourceColumns.value || []) if (name) names.add(name)
+  for (const column of previewData.value?.columns || []) if (column?.name) names.add(column.name)
+  for (const name of computedColumnNames.value) names.add(name)
+  for (const name of Object.keys(form.value.typeOverrides || {})) if (name) names.add(name)
+  return [...names]
+})
+
+function isColumnVisible(name: string) {
+  const selected = form.value.selectedColumns || []
+  return selected.length === 0 || selected.includes(name)
+}
+
+function toggleColumn(name: string) {
+  const all = availableColumns.value
+  const selected = (form.value.selectedColumns || []).length
+    ? [...form.value.selectedColumns]
+    : [...all]
+  const next = selected.includes(name)
+    ? selected.filter((item) => item !== name)
+    : [...selected, name]
+  form.value.selectedColumns = all.filter((item) => next.includes(item))
+}
+
+function showAllColumns() {
+  form.value.selectedColumns = []
+}
 
 function setTypeOverride(name: string, value: string) {
   const overrides: Record<string, string> = { ...(form.value.typeOverrides || {}) }
@@ -1392,7 +1441,7 @@ async function loadColumns() {
     const def: any = {
       ...baseDefinition(),
       selectedColumns: [],
-    typeOverrides: {},
+      typeOverrides: { ...(form.value.typeOverrides || {}) },
       filters: [],
       rowFilterSql: null,
       customSql: null,
@@ -1747,3 +1796,48 @@ onMounted(load)
   opacity: 0.7;
 }
 </style>
+.column-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.column-toggle {
+  position: relative;
+  border: 1px solid #d1d5db;
+  background: #fff;
+  border-radius: 10px;
+  padding: 8px 14px;
+  font-size: 13px;
+  line-height: 1.2;
+  cursor: pointer;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.column-toggle:hover {
+  border-color: #0d9488;
+  box-shadow: 0 2px 8px rgba(13, 148, 136, 0.12);
+}
+
+.column-toggle.is-off {
+  color: #9ca3af;
+  background: #f9fafb;
+  border-style: dashed;
+}
+
+.column-mark {
+  position: absolute;
+  top: -8px;
+  right: -8px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  color: #fff;
+}
+
+.column-mark.on { background: #16a34a; }
+.column-mark.off { background: #dc2626; }
