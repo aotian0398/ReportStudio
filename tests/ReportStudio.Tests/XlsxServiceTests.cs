@@ -927,4 +927,64 @@ public class XlsxServiceTests
             default: cell.Value = value.ToString(); break;
         }
     }
+
+    [Fact]
+    public void Date_filters_match_by_day_with_slash_or_iso_input()
+    {
+        using var env = new TestEnv();
+        DataSourceDefinition Source(Func<DataSourceDefinition, DataSourceDefinition> configure)
+        {
+            var source = new DataSourceDefinition
+            {
+                Id = "ds_date_filter",
+                Name = "日期筛选",
+                Type = "inline",
+                InlineColumns = { new InlineColumn { Name = "登记日期", Type = "timestamp" } },
+                InlineRows =
+                {
+                    new List<string?> { "2025-11-18 10:30:00" },
+                    new List<string?> { "2025-11-19 09:00:00" }
+                }
+            };
+            return configure(source);
+        }
+
+        var xlsx = new XlsxService(env.Files);
+
+        // 2025/11/18 -> 按天比较，能命中 10:30:00 那行
+        var slash = Source(s => { s.Filters.Add(new FilterDefinition { Field = "登记日期", Operator = "=", Value = "2025/11/18" }); return s; });
+        Assert.Single(xlsx.Read(slash).Rows);
+
+        // 完整时间戳精确匹配
+        var exact = Source(s => { s.Filters.Add(new FilterDefinition { Field = "登记日期", Operator = "=", Value = "2025-11-18 10:30:00" }); return s; });
+        Assert.Single(xlsx.Read(exact).Rows);
+
+        // 区间 / IN
+        var range = Source(s => { s.Filters.Add(new FilterDefinition { Field = "登记日期", Operator = ">=", Value = "2025-11-18" }); return s; });
+        Assert.Equal(2, xlsx.Read(range).Rows.Count);
+
+        var inList = Source(s => { s.Filters.Add(new FilterDefinition { Field = "登记日期", Operator = "in", Value = "2025/11/19" }); return s; });
+        Assert.Single(xlsx.Read(inList).Rows);
+    }
+
+    [Fact]
+    public void Text_date_filters_compare_parsed_dates()
+    {
+        using var env = new TestEnv();
+        var source = new DataSourceDefinition
+        {
+            Id = "ds_text_date_filter",
+            Name = "文本日期",
+            Type = "inline",
+            InlineColumns = { new InlineColumn { Name = "登记日期", Type = "text" } },
+            InlineRows =
+            {
+                new List<string?> { "2025/11/18" },
+                new List<string?> { "2025/11/19" }
+            },
+            Filters = { new FilterDefinition { Field = "登记日期", Operator = "=", Value = "2025-11-18" } }
+        };
+
+        Assert.Single(new XlsxService(env.Files).Read(source).Rows);
+    }
 }

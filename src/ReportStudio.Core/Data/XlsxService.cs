@@ -125,7 +125,9 @@ public sealed class XlsxService
         {
             using var db = new DuckDbSession();
             var scripted = RunScript(db, SqlText.Substitute(ds.CustomSql!, parameters, types), ds.Name, warnings: null);
-            return ApplyComputedColumns(scripted, ds, parameters, types);
+            var optionalForScript = _store?.OptionalParameterNames(ds.Project);
+            return ApplyPostProcessing(ApplyComputedColumns(scripted, ds, parameters, types), ds, parameters, types,
+                optionalForScript);
         }
 
         var table = new TableData { Name = ds.Name };
@@ -164,7 +166,8 @@ public sealed class XlsxService
         }
         table.Warnings.AddRange(warnings);
 
-        return ApplyComputedColumns(table, ds, parameters, types);
+        var optional = _store?.OptionalParameterNames(ds.Project);
+        return ApplyPostProcessing(ApplyComputedColumns(table, ds, parameters, types), ds, parameters, types, optional);
     }
 
 
@@ -874,19 +877,24 @@ public sealed class XlsxService
     {
         if (op == "isnull") return val is null;
         if (op == "notnull") return val is not null;
-        var s = val?.ToString() ?? "";
+        // Never compare DateTime values via the current culture ("2025/11/18 0:00:00") — the
+        // filter value is almost always an ISO date, so compare ISO text or real dates.
+        var s = val switch
+        {
+            DateTime d => d.TimeOfDay == TimeSpan.Zero
+                ? d.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
+                : d.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture),
+            TimeSpan t => t.ToString(@"hh\:mm\:ss", CultureInfo.InvariantCulture),
+            _ => val?.ToString() ?? ""
+        };
         if (op == "contains") return s.IndexOf(raw, StringComparison.OrdinalIgnoreCase) >= 0;
         if (op == "notcontains") return s.IndexOf(raw, StringComparison.OrdinalIgnoreCase) < 0;
         if (op == "startswith") return s.StartsWith(raw, StringComparison.OrdinalIgnoreCase);
-        if (op == "in")
+        if (op is "in" or "notin")
         {
             var parts = raw.Split(new[] { ',', '，', ';' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-            return parts.Any(p => string.Equals(s, p, StringComparison.OrdinalIgnoreCase) || (double.TryParse(p, out var pn) && val is double vn && Math.Abs(vn - pn) < 1e-9));
-        }
-        if (op == "notin")
-        {
-            var parts = raw.Split(new[] { ',', '，', ';' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-            return !parts.Any(p => string.Equals(s, p, StringComparison.OrdinalIgnoreCase) || (double.TryParse(p, out var pn) && val is double vn && Math.Abs(vn - pn) < 1e-9));
+            var hit = parts.Any(p => MatchesOne(p, val, s));
+            return op == "in" ? hit : !hit;
         }
         // comparisons
         if (type == "Number" && val is double vd && double.TryParse(raw, NumberStyles.Any, CultureInfo.InvariantCulture, out var nd))
@@ -902,6 +910,42 @@ public sealed class XlsxService
                 _ => false
             };
         }
+        // dates and timestamps: compare the date part when the filter value is a plain date
+        if (val is DateTime dateValue && ParseLooseDate(raw) is { } target)
+        {
+            var dateOnly = !raw.Contains(':');
+            var left = dateOnly ? dateValue.Date : dateValue;
+            var right = dateOnly ? target.Date : target;
+            var dateCmp = left.CompareTo(right);
+            return op switch
+            {
+                "=" => dateCmp == 0,
+                "!=" => dateCmp != 0,
+                ">" => dateCmp > 0,
+                ">=" => dateCmp >= 0,
+                "<" => dateCmp < 0,
+                "<=" => dateCmp <= 0,
+                _ => false
+            };
+        }
+
+        // Text columns holding dates: compare the parsed dates so "2025/11/18" matches "2025-11-18".
+        if (LooksLikeDate(s) && LooksLikeDate(raw) && ParseLooseDate(s) is { } leftText && ParseLooseDate(raw) is { } rightText)
+        {
+            var textDateCmp = (raw.Contains(':') ? leftText : leftText.Date)
+                .CompareTo(raw.Contains(':') ? rightText : rightText.Date);
+            return op switch
+            {
+                "=" => textDateCmp == 0,
+                "!=" => textDateCmp != 0,
+                ">" => textDateCmp > 0,
+                ">=" => textDateCmp >= 0,
+                "<" => textDateCmp < 0,
+                "<=" => textDateCmp <= 0,
+                _ => false
+            };
+        }
+
         // default string compare
         var cmp = string.Compare(s, raw, StringComparison.OrdinalIgnoreCase);
         return op switch
@@ -914,6 +958,45 @@ public sealed class XlsxService
             "<=" => cmp <= 0,
             _ => false
         };
+    }
+
+    /// <summary>One value of an IN list matches — text, number or (date-only) date.</summary>
+    private static bool MatchesOne(string part, object? value, string text)
+    {
+        if (string.Equals(text, part, StringComparison.OrdinalIgnoreCase)) return true;
+        if (double.TryParse(part, out var number) && value is double current && Math.Abs(current - number) < 1e-9)
+            return true;
+        if (value is DateTime date && ParseLooseDate(part) is { } target)
+            return (part.Contains(':') ? date : date.Date) == (part.Contains(':') ? target : target.Date);
+        return false;
+    }
+
+    private static readonly string[] DateFormats =
+    {
+        "yyyy-MM-dd", "yyyy-M-d", "yyyy/MM/dd", "yyyy/M/d",
+        "yyyy-MM-dd HH:mm:ss", "yyyy-M-d H:m:s", "yyyy-MM-dd HH:mm", "yyyy-M-d H:m",
+        "yyyy/MM/dd HH:mm:ss", "yyyy/M/d H:m:s", "yyyy/MM/dd HH:mm", "yyyy/M/d H:m",
+        "yyyyMMdd"
+    };
+
+    private static bool LooksLikeDate(string? text)
+    {
+        var value = (text ?? "").Trim();
+        if (value.Length < 8) return false;
+        if (!value.Contains('-') && !value.Contains('/')) return false;
+        return value.Count(char.IsDigit) >= 6;
+    }
+
+    /// <summary>Parses date / timestamp text in the formats users type into filters.</summary>
+    private static DateTime? ParseLooseDate(string? raw)
+    {
+        var text = (raw ?? "").Trim();
+        if (text.Length == 0) return null;
+        if (DateTime.TryParseExact(text, DateFormats, CultureInfo.InvariantCulture, DateTimeStyles.None, out var exact))
+            return exact;
+        return DateTime.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.None, out var loose)
+            ? loose
+            : null;
     }
 
     private static TableData ApplyRowFilterSql(TableData table, string sqlWhere)
