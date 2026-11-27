@@ -759,8 +759,8 @@
               </span>
               <v-chip size="x-small" variant="tonal" color="primary">{{ previewData?.columns?.length ?? 0 }} 列</v-chip>
             </div>
-            <div style="overflow: auto">
-              <v-table density="compact">
+            <div class="preview-scroll">
+              <v-table density="compact" class="preview-table">
                 <thead>
                   <tr>
                     <th v-for="c in previewData?.columns || []" :key="c.name">
@@ -1845,3 +1845,16 @@ onMounted(load)
 
 .column-mark.on { background: #16a34a; }
 .column-mark.off { background: #dc2626; }
+.preview-scroll {
+  overflow: auto;
+  max-height: 62vh;
+}
+
+.preview-table {
+  min-width: max-content;
+}
+
+.preview-table th,
+.preview-table td {
+  white-space: nowrap;
+}

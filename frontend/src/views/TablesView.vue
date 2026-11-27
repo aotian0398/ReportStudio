@@ -123,8 +123,8 @@
               </span>
               <v-chip size="x-small" variant="tonal" color="primary">{{ (previewData.columns || []).length }} 列</v-chip>
             </div>
-            <div style="overflow: auto">
-              <v-table density="compact">
+            <div class="preview-scroll">
+              <v-table density="compact" class="preview-table">
                 <thead>
                   <tr>
                     <th v-for="(c, i) in previewData.columns || []" :key="i">
@@ -1173,3 +1173,16 @@ async function remove(t: any) {
 
 onMounted(load)
 </script>
+.preview-scroll {
+  overflow: auto;
+  max-height: 62vh;
+}
+
+.preview-table {
+  min-width: max-content;
+}
+
+.preview-table th,
+.preview-table td {
+  white-space: nowrap;
+}

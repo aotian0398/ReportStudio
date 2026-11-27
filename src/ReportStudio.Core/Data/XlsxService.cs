@@ -395,7 +395,11 @@ public sealed class XlsxService
                 "Number" => Convert.ToDouble(value, CultureInfo.InvariantCulture),
                 "Date" => value is DateTime date ? date : Convert.ToDateTime(value, CultureInfo.InvariantCulture),
                 "Bool" => Convert.ToBoolean(value, CultureInfo.InvariantCulture),
-                _ => value is DateTime dt ? dt.ToString("yyyy-MM-dd") : Convert.ToString(value, CultureInfo.InvariantCulture)
+                _ => value is DateTime dt
+                    ? (dt.TimeOfDay == TimeSpan.Zero
+                        ? dt.ToString("yyyy-MM-dd")
+                        : dt.ToString("yyyy-MM-dd HH:mm:ss"))
+                    : Convert.ToString(value, CultureInfo.InvariantCulture)
             };
         }
         catch
@@ -594,7 +598,10 @@ public sealed class XlsxService
 
     public static object? ToJsonValue(object? v) => v switch
     {
-        DateTime d => d.ToString("yyyy-MM-dd"),
+        DateTime d => d.TimeOfDay == TimeSpan.Zero
+            ? d.ToString("yyyy-MM-dd")
+            : d.ToString("yyyy-MM-dd HH:mm:ss"),
+        TimeSpan t => t.ToString(@"hh\:mm\:ss"),
         double d => Math.Round(d, 6),
         _ => v
     };

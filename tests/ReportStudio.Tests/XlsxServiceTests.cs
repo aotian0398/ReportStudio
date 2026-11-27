@@ -542,6 +542,33 @@ public class XlsxServiceTests
         Assert.Equal(new DateTime(2026, 10, 5, 13, 20, 0), table.Rows[0][1]);
     }
 
+    [Fact]
+    public void Preview_keeps_the_time_part_of_a_timestamp()
+    {
+        using var env = new TestEnv();
+        var source = new DataSourceDefinition
+        {
+            Id = "ds_preview_stamp",
+            Name = "时间戳预览",
+            Type = "inline",
+            InlineColumns = { new InlineColumn { Name = "登记时间", Type = "timestamp" } },
+            InlineRows = { new List<string?> { "2026-10-05 13:20:00" } }
+        };
+
+        var info = new XlsxService(env.Files).Preview(source, 5);
+
+        Assert.Equal("Timestamp", info.Columns[0].Type);
+        Assert.Equal("2026-10-05 13:20:00", info.Rows[0][0]);
+    }
+
+    [Fact]
+    public void Preview_formats_time_values_without_a_date()
+    {
+        Assert.Equal("09:30:00", XlsxService.ToJsonValue(new TimeSpan(9, 30, 0)));
+        Assert.Equal("2026-10-05", XlsxService.ToJsonValue(new DateTime(2026, 10, 5)));
+        Assert.Equal("2026-10-05 13:20:00", XlsxService.ToJsonValue(new DateTime(2026, 10, 5, 13, 20, 0)));
+    }
+
     private static DataSourceDefinition Source(string sheet, params string[] files) => new()
     {
         Id = "ds_merge",
