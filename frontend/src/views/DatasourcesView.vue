@@ -527,13 +527,24 @@
                 <v-text-field v-model="form.description" label="说明（可选）" class="span-2 mb-3" />
 
                 <div class="span-2">
-                  <div class="rs-form-section-title">② 列类型（可选）</div>
-                  <div class="text-caption rs-muted mb-2">
-                    先点「读取列」或「预览」拿到列名，再给需要的列指定类型；保存后生效。数字 / 日期 / 布尔会按类型转换。
+                  <div class="rs-form-section-title">② 列类型与显示</div>
+                  <div class="d-flex ga-2 align-center flex-wrap mb-2">
+                    <v-btn size="small" variant="outlined" prepend-icon="mdi-refresh" :loading="loadingColumns" @click="loadColumns">
+                      读取列
+                    </v-btn>
+                    <v-btn size="small" variant="text" @click="showAllColumns">全部显示</v-btn>
+                    <span class="text-caption rs-muted">
+                      勾选 = 显示该列；类型按列修改，保存后生效。再次打开编辑沿用上次读取的列，不必重新读取。
+                    </span>
                   </div>
-                  <div v-if="typeOverrideRows.length">
-                    <div v-for="row in typeOverrideRows" :key="row.name" class="d-flex ga-2 align-center mb-2">
-                      <span style="min-width: 150px">{{ row.name }}</span>
+                  <div v-if="columnRows.length" class="column-type-list">
+                    <div class="column-type-head">
+                      <span>列名</span>
+                      <span>类型</span>
+                      <span>显示</span>
+                    </div>
+                    <div v-for="row in columnRows" :key="row.name" class="column-type-row">
+                      <span class="column-type-name" :title="row.name">{{ row.name }}</span>
                       <v-select
                         :model-value="form.typeOverrides?.[row.name] || ''"
                         :items="typeOverrideOptions"
@@ -545,23 +556,20 @@
                         style="max-width: 150px"
                         @update:model-value="(value) => setTypeOverride(row.name, value)"
                       />
-                      <v-chip size="x-small" variant="tonal">{{ columnTypeHint(row.name) }}</v-chip>
                       <v-checkbox
                         :model-value="isColumnVisible(row.name)"
                         density="compact"
                         hide-details
                         color="primary"
-                        title="显示该列"
                         @update:model-value="() => toggleColumn(row.name)"
                       />
                     </div>
                   </div>
-                  <div v-else class="text-caption rs-muted">还没有列信息，先点「读取列」或「预览」。</div>
+                  <div v-else class="text-caption rs-muted">还没有列信息，先点「读取列」。</div>
 
                   <div class="rs-form-section-title">③ 计算列（可选）</div>
                   <div class="text-caption rs-muted mb-2">
-                    读取后在内存里按表达式增加一列（DuckDB 语法），列选择、行筛选和 SQL 都能引用它。
-                    例如列名 <code>登记日期</code>、表达式 <code>CAST(&quot;登记时间&quot; AS DATE)</code>。
+                    在内存里按表达式增加一列（DuckDB 语法），用的是上面修改后的列类型；勾选表示显示该列。
                   </div>
                   <div v-for="(col, idx) in form.computedColumns" :key="idx" class="d-flex ga-2 mb-2 align-center flex-wrap">
                     <v-text-field v-model="col.name" label="列名" density="compact" variant="outlined" hide-details style="max-width: 170px" />
@@ -583,36 +591,6 @@
                 </div>
 
                 <template v-if="!isDerived">
-                <div class="span-2 rs-form-section">
-                  <div class="rs-form-section-title">④ 选择显示列</div>
-                  <div class="d-flex ga-2 align-center flex-wrap mb-2">
-                    <v-btn size="small" variant="outlined" prepend-icon="mdi-refresh" :loading="loadingColumns" @click="loadColumns">
-                      ① 读取源数据 / 列
-                    </v-btn>
-                    <v-btn size="small" variant="text" @click="showAllColumns">全部显示</v-btn>
-                    <span class="text-caption rs-muted">
-                      点列卡片切换显示/隐藏：右上角绿勾=显示，红叉=隐藏；全部显示时新列自动可见。
-                    </span>
-                  </div>
-                  <div v-if="availableColumns.length" class="column-grid">
-                    <button
-                      v-for="name in availableColumns"
-                      :key="name"
-                      type="button"
-                      class="column-toggle"
-                      :class="{ 'is-off': !isColumnVisible(name) }"
-                      @click="toggleColumn(name)"
-                    >
-                      <span class="column-mark" :class="isColumnVisible(name) ? 'on' : 'off'">
-                        {{ isColumnVisible(name) ? '✓' : '✕' }}
-                      </span>
-                      {{ name }}
-                    </button>
-                  </div>
-                  <div v-else class="text-caption rs-muted">
-                    还没有列信息，先点上面的「读取源数据 / 列」。
-                  </div>
-                </div>
 
                 <div class="span-2">
                   <div class="rs-form-section-title">行筛选条件（可选）</div>
@@ -902,11 +880,12 @@ const computedColumnNames = computed(() =>
 )
 
 /// Source columns available for typing — computed columns get their type from the expression.
-const typeOverrideRows = computed(() => {
+/// Source columns from the last read (persisted on the definition); computed columns are separate.
+const columnRows = computed(() => {
   const names = new Set<string>()
   for (const column of form.value.columns || []) if (column?.name) names.add(column.name)
-  for (const name of sourceColumns.value || []) if (name) names.add(name)
   for (const column of previewData.value?.columns || []) if (column?.name) names.add(column.name)
+  for (const name of sourceColumns.value || []) if (name) names.add(name)
   for (const name of Object.keys(form.value.typeOverrides || {})) if (name) names.add(name)
   return [...names]
     .filter((name) => !computedColumnNames.value.includes(name))
@@ -950,10 +929,6 @@ function setTypeOverride(name: string, value: string) {
   form.value.typeOverrides = overrides
 }
 
-function columnTypeHint(name: string) {
-  const column = (previewData.value?.columns || []).find((item: any) => item?.name === name)
-  return column?.type ? `当前 ${column.type}` : '未读取'
-}
 const loadingColumns = ref(false)
 const editTab = ref('basic')
 
@@ -1828,54 +1803,37 @@ onMounted(load)
   opacity: 0.7;
 }
 </style>
-.column-grid {
+.column-type-list {
   display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 8px;
 }
 
-.column-toggle {
-  position: relative;
-  border: 1px solid #d1d5db;
-  background: #fff;
-  border-radius: 10px;
-  padding: 8px 14px;
-  font-size: 13px;
-  line-height: 1.2;
-  cursor: pointer;
-  transition: border-color 0.15s ease, box-shadow 0.15s ease;
-}
-
-.column-toggle:hover {
-  border-color: #0d9488;
-  box-shadow: 0 2px 8px rgba(13, 148, 136, 0.12);
-}
-
-.column-toggle.is-off {
-  color: #9ca3af;
-  background: #f9fafb;
-  border-style: dashed;
-}
-
-.column-mark {
-  position: absolute;
-  top: -8px;
-  right: -8px;
-  width: 18px;
-  height: 18px;
-  border-radius: 50%;
-  display: flex;
+.column-type-head,
+.column-type-row {
+  display: grid;
+  grid-template-columns: minmax(120px, 1fr) 170px 64px;
   align-items: center;
-  justify-content: center;
-  font-size: 11px;
-  color: #fff;
+  gap: 12px;
 }
 
-.column-mark.on { background: #16a34a; }
-.column-mark.off { background: #dc2626; }
-.preview-scroll {
-  overflow: auto;
-  max-height: 62vh;
+.column-type-head {
+  font-size: 12px;
+  color: #6b7280;
+  border-bottom: 1px solid #e5e7eb;
+  padding-bottom: 4px;
+}
+
+.column-type-row {
+  padding: 2px 0;
+}
+
+.column-type-name {
+  font-size: 13px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .preview-table {
