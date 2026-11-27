@@ -143,6 +143,25 @@ public sealed class ReportStore
             .OrderBy(item => item.Name, StringComparer.CurrentCulture)
             .ToList();
 
+    /// <summary>
+    /// Values merged with each parameter's default, so a preview / report without explicit values
+    /// still resolves {{p:x}} when the definition declares a default.
+    /// </summary>
+    public Dictionary<string, string> EffectiveParameters(string? project,
+        IReadOnlyDictionary<string, string>? values = null)
+    {
+        var merged = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (values is not null)
+            foreach (var pair in values) merged[pair.Key] = pair.Value ?? "";
+        foreach (var parameter in ProjectParameters(project))
+        {
+            var name = parameter.Name.Trim();
+            if (name.Length == 0 || merged.ContainsKey(name)) continue;
+            if (!string.IsNullOrWhiteSpace(parameter.DefaultValue)) merged[name] = parameter.DefaultValue!;
+        }
+        return merged;
+    }
+
     /// <summary>Parameter name → type for one project (used to render values in SQL).</summary>
     public Dictionary<string, string> ParameterTypes(string? project) =>
         ProjectParameters(project)

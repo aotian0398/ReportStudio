@@ -43,8 +43,11 @@ public sealed class XlsxService
     /// Reads a datasource. A derived source (type = derived) reads its dependencies first —
     /// recursively, so a chain refreshes bottom-up — then runs its SQL over them.
     /// </summary>
-    public TableData Read(DataSourceDefinition ds, IReadOnlyDictionary<string, string>? parameters = null) =>
-        ReadInternal(ds, new HashSet<string>(StringComparer.OrdinalIgnoreCase), parameters);
+    public TableData Read(DataSourceDefinition ds, IReadOnlyDictionary<string, string>? parameters = null)
+    {
+        var effective = _store?.EffectiveParameters(ds.Project, parameters) ?? parameters;
+        return ReadInternal(ds, new HashSet<string>(StringComparer.OrdinalIgnoreCase), effective);
+    }
 
     private TableData ReadInternal(DataSourceDefinition ds, HashSet<string> path,
         IReadOnlyDictionary<string, string>? parameters)

@@ -325,10 +325,25 @@ public static class SqlText
         }
     }
 
+    private static readonly Regex QuotedParamRef = new(@"'\s*\{\{\s*p:([^}|]+?)\s*\}\}\s*'", RegexOptions.Compiled);
+
     public static string Substitute(string sql, IReadOnlyDictionary<string, string>? parameters,
         IReadOnlyDictionary<string, string>? types = null)
     {
         if (string.IsNullOrEmpty(sql)) return sql;
+
+        // People naturally write 公司='{{p:公司}}'; the placeholder already produces a quoted
+        // literal, so drop the extra quotes instead of emitting ''value''.
+        sql = QuotedParamRef.Replace(sql, match =>
+        {
+            var key = match.Groups[1].Value.Trim();
+            if (parameters is null || !parameters.TryGetValue(key, out var proposed))
+                throw new InvalidOperationException($"SQL 中使用的模板参数未提供：{key}");
+            string? declared = null;
+            if (types is not null) types.TryGetValue(key, out declared);
+            return Literal(key, proposed, declared);
+        });
+
         return ParamRef.Replace(sql, match =>
         {
             var key = match.Groups[1].Value.Trim();

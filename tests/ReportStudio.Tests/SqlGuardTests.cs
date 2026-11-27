@@ -55,6 +55,17 @@ public class SqlGuardTests
     }
 
     [Fact]
+    public void Quoted_placeholders_do_not_double_quote()
+    {
+        var values = new Dictionary<string, string> { ["公司"] = "上海" };
+        var types = new Dictionary<string, string> { ["公司"] = "text" };
+
+        var sql = SqlText.Substitute("SELECT * FROM t WHERE 公司='{{p:公司}}'", values, types);
+
+        Assert.Equal("SELECT * FROM t WHERE 公司='上海'", sql);
+    }
+
+    [Fact]
     public void References_are_extracted_for_validation()
     {
         var names = SqlText.References("SELECT * FROM t WHERE a = {{p:月份}} AND b = {{ p:site }} AND c = {{p:月份}}");

@@ -433,6 +433,29 @@ public class XlsxServiceTests
     }
 
     [Fact]
+    public void Parameter_defaults_are_used_when_no_value_is_supplied()
+    {
+        using var env = new TestEnv();
+        env.Store.Save(new ParameterDefinition
+        {
+            Id = "p_category", Name = "category", Project = "默认项目", Type = "text", DefaultValue = "甲"
+        });
+        var source = new DataSourceDefinition
+        {
+            Id = "ds_param_default",
+            Name = "参数默认值",
+            FilePath = "samples/测试明细.xlsx",
+            Sheet = "明细",
+            RowFilterSql = "\"类别\" = '{{p:category}}'"
+        };
+
+        var table = new XlsxService(env.Files, env.Store).Read(source);
+
+        Assert.Equal(2, table.Rows.Count);
+        Assert.All(table.Rows, row => Assert.Equal("甲", Convert.ToString(row[1])));
+    }
+
+    [Fact]
     public void Missing_parameter_is_reported()
     {
         using var env = new TestEnv();

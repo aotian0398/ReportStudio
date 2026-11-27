@@ -56,6 +56,7 @@ public sealed class TableEngine
     public TableData Build(TableDefinition definition, DuckDbSession db, IReadOnlyDictionary<string, string>? parameters,
         SnapshotContext? snapshots = null, HashSet<string>? tablePath = null)
     {
+        parameters = _store.EffectiveParameters(definition.Project, parameters);
         var path = tablePath ?? new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         if (!path.Add(definition.Id))
             throw new InvalidOperationException(

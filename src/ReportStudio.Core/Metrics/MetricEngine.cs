@@ -117,6 +117,7 @@ public sealed class MetricEngine
             throw new InvalidOperationException($"度量值「{metric.Name}」的 SQL 需要选择至少一个数据源。");
         foreach (var id in ids) EnsureSource(id, db, parameters);
 
+        parameters = _store.EffectiveParameters(metric.Project, parameters);
         var sql = SqlText.Substitute(SqlGuard.Validate(metric.Sql, $"度量值「{metric.Name}」"), parameters,
             _store.ParameterTypes(metric.Project));
         var (columns, rows) = db.Table(sql);
