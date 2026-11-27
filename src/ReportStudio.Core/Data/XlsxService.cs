@@ -188,6 +188,17 @@ public sealed class XlsxService
                 warnings.Add($"第 {row} 行「{column}」不是有效日期：{text}（已置空）");
                 return null;
 
+            case "Time":
+                if (TimeSpan.TryParse(text, CultureInfo.InvariantCulture, out var time)) return time;
+                warnings.Add($"第 {row} 行「{column}」不是有效时间：{text}（已置空）");
+                return null;
+
+            case "Timestamp":
+                if (DateTime.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.None, out var stamp))
+                    return stamp;
+                warnings.Add($"第 {row} 行「{column}」不是有效时间戳：{text}（已置空）");
+                return null;
+
             case "Bool":
                 switch (text.ToLowerInvariant())
                 {
@@ -552,7 +563,7 @@ public sealed class XlsxService
                 : null;
             var inferred = overrideType ?? InferType(table.Rows.Select(x => x[i]).ToList());
             table.Columns[i].Type = inferred;
-            if (inferred is "Number" or "Date" or "Bool")
+            if (inferred is "Number" or "Date" or "Bool" or "Time" or "Timestamp")
             {
                 foreach (var row in table.Rows)
                     row[i] = Coerce(row[i], inferred);
@@ -670,6 +681,28 @@ public sealed class XlsxService
                 return DateTime.FromOADate(serial);
             if (DateTime.TryParse(Convert.ToString(value, CultureInfo.InvariantCulture), out var parsed)) return parsed;
             return null;
+        }
+        if (type == "Time")
+        {
+            if (value is TimeSpan span) return span;
+            if (value is DateTime moment) return moment.TimeOfDay;
+            var text = Convert.ToString(value, CultureInfo.InvariantCulture)?.Trim() ?? "";
+            if (TimeSpan.TryParse(text, CultureInfo.InvariantCulture, out var parsedTime)) return parsedTime;
+            if (double.TryParse(text, NumberStyles.Any, CultureInfo.InvariantCulture, out var fraction) && fraction < 1)
+                return TimeSpan.FromDays(fraction);
+            return DateTime.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsedMoment)
+                ? parsedMoment.TimeOfDay
+                : null;
+        }
+        if (type == "Timestamp")
+        {
+            if (value is DateTime stamp) return stamp;
+            var text = Convert.ToString(value, CultureInfo.InvariantCulture)?.Trim() ?? "";
+            if (double.TryParse(text, NumberStyles.Any, CultureInfo.InvariantCulture, out var serial))
+                return DateTime.FromOADate(serial);
+            return DateTime.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsedStamp)
+                ? parsedStamp
+                : null;
         }
         if (type == "Bool")
         {

@@ -84,6 +84,23 @@ public sealed class DuckDbSession : IDisposable
                     _ => Convert.ToDateTime(value, CultureInfo.InvariantCulture)
                 });
                 break;
+            case "Time":
+                appender.AppendValue(value switch
+                {
+                    TimeSpan span => span,
+                    DateTime moment => moment.TimeOfDay,
+                    _ => TimeSpan.Parse(Convert.ToString(value, CultureInfo.InvariantCulture) ?? "0:0:0",
+                        CultureInfo.InvariantCulture)
+                });
+                break;
+            case "Timestamp":
+                appender.AppendValue(value switch
+                {
+                    DateTime stamp => stamp,
+                    DateOnly date => date.ToDateTime(TimeOnly.MinValue),
+                    _ => Convert.ToDateTime(value, CultureInfo.InvariantCulture)
+                });
+                break;
             case "Bool":
                 appender.AppendValue(Convert.ToBoolean(value, CultureInfo.InvariantCulture));
                 break;
@@ -189,6 +206,7 @@ public sealed class DuckDbSession : IDisposable
         "BOOLEAN" => "Bool",
         "TINYINT" or "SMALLINT" or "INTEGER" or "BIGINT" or "HUGEINT" or "UTINYINT" or "USMALLINT"
             or "UINTEGER" or "UBIGINT" or "FLOAT" or "REAL" or "DOUBLE" or "DECIMAL" => "Number",
+        "TIME" => "Time",
         "DATE" or "TIMESTAMP" or "TIMESTAMP WITH TIME ZONE" or "TIMESTAMP_MS" or "TIMESTAMP_NS" or "TIMESTAMP_S" => "Date",
         _ when databaseType.Contains("DECIMAL", StringComparison.OrdinalIgnoreCase) => "Number",
         _ when databaseType.Contains("TIMESTAMP", StringComparison.OrdinalIgnoreCase) => "Date",
@@ -208,6 +226,8 @@ public sealed class DuckDbSession : IDisposable
     {
         "Number" => "DOUBLE",
         "Date" => "TIMESTAMP",
+        "Time" => "TIME",
+        "Timestamp" => "TIMESTAMP",
         "Bool" => "BOOLEAN",
         _ => "VARCHAR"
     };

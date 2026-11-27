@@ -226,6 +226,8 @@ public sealed class InlineColumn
     {
         "number" or "numeric" or "数字" => "Number",
         "date" or "datetime" or "日期" => "Date",
+        "time" or "时间" => "Time",
+        "timestamp" or "datetime2" or "时间戳" => "Timestamp",
         "bool" or "boolean" or "布尔" => "Bool",
         _ => "Text"
     };

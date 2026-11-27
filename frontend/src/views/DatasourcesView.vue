@@ -871,6 +871,8 @@ const typeOverrideOptions = [
   { title: '文本', value: 'text' },
   { title: '数字', value: 'number' },
   { title: '日期', value: 'date' },
+  { title: '时间', value: 'time' },
+  { title: '时间戳', value: 'timestamp' },
   { title: '布尔', value: 'bool' },
 ]
 
@@ -954,6 +956,8 @@ const inlineTypeOptions = [
   { title: '文本', value: 'Text' },
   { title: '数字', value: 'Number' },
   { title: '日期', value: 'Date' },
+  { title: '时间', value: 'Time' },
+  { title: '时间戳', value: 'Timestamp' },
   { title: '布尔', value: 'Bool' },
 ]
 const isSqlite = computed(() => form.value.type === 'sqlite')

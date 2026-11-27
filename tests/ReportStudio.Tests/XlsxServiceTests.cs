@@ -494,6 +494,54 @@ public class XlsxServiceTests
         Assert.IsType<DateTime>(table.Rows[0][table.IndexOf("日期")]);
     }
 
+    [Fact]
+    public void Time_and_timestamp_overrides_convert_values()
+    {
+        using var env = new TestEnv();
+        var source = new DataSourceDefinition
+        {
+            Id = "ds_time_types",
+            Name = "时间类型",
+            FilePath = "samples/测试明细.xlsx",
+            Sheet = "明细",
+            TypeOverrides = new Dictionary<string, string> { ["日期"] = "timestamp", ["名称"] = "time" }
+        };
+
+        var table = new XlsxService(env.Files).Read(source);
+
+        Assert.Equal("Timestamp", table.Columns[table.IndexOf("日期")].Type);
+        Assert.IsType<DateTime>(table.Rows[0][table.IndexOf("日期")]);
+
+        // 名称 holds text, so forcing Time leaves the cell empty but sets the column type.
+        Assert.Equal("Time", table.Columns[table.IndexOf("名称")].Type);
+        Assert.Null(table.Rows[0][table.IndexOf("名称")]);
+    }
+
+    [Fact]
+    public void Inline_columns_support_time_and_timestamp()
+    {
+        using var env = new TestEnv();
+        var source = new DataSourceDefinition
+        {
+            Id = "ds_inline_time",
+            Name = "手填时间",
+            Type = "inline",
+            InlineColumns =
+            {
+                new InlineColumn { Name = "开始", Type = "time" },
+                new InlineColumn { Name = "发生时间", Type = "timestamp" }
+            },
+            InlineRows = { new List<string?> { "09:30:00", "2026-10-05 13:20:00" } }
+        };
+
+        var table = new XlsxService(env.Files).Read(source);
+
+        Assert.Equal("Time", table.Columns[0].Type);
+        Assert.Equal(TimeSpan.Parse("09:30:00"), table.Rows[0][0]);
+        Assert.Equal("Timestamp", table.Columns[1].Type);
+        Assert.Equal(new DateTime(2026, 10, 5, 13, 20, 0), table.Rows[0][1]);
+    }
+
     private static DataSourceDefinition Source(string sheet, params string[] files) => new()
     {
         Id = "ds_merge",
