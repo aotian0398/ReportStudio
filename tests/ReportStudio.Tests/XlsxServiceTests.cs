@@ -569,6 +569,29 @@ public class XlsxServiceTests
         Assert.Equal("2026-10-05 13:20:00", XlsxService.ToJsonValue(new DateTime(2026, 10, 5, 13, 20, 0)));
     }
 
+    [Fact]
+    public void Reading_columns_without_computed_columns_succeeds()
+    {
+        using var env = new TestEnv();
+        var broken = new DataSourceDefinition
+        {
+            Id = "ds_broken_computed",
+            Name = "坏计算列",
+            FilePath = "samples/测试明细.xlsx",
+            Sheet = "明细",
+            // References a column that does not exist, so a full read fails.
+            ComputedColumns = { new ComputedColumn { Name = "坏列", Expression = "\"不存在\" + 1" } }
+        };
+        var xlsx = new XlsxService(env.Files);
+
+        Assert.ThrowsAny<Exception>(() => xlsx.Preview(broken, 5));
+
+        // 读取列 sends the draft without computed columns — raw columns must still be readable.
+        broken.ComputedColumns.Clear();
+        var preview = xlsx.Preview(broken, 5);
+        Assert.Equal(new[] { "名称", "类别", "数量", "日期" }, preview.Columns.Select(c => c.Name));
+    }
+
     private static DataSourceDefinition Source(string sheet, params string[] files) => new()
     {
         Id = "ds_merge",

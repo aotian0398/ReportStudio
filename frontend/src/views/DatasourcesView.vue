@@ -534,7 +534,7 @@
                     </v-btn>
                     <v-btn size="small" variant="text" @click="showAllColumns">全部显示</v-btn>
                     <span class="text-caption rs-muted">
-                      勾选 = 显示该列；类型按列修改，保存后生效。再次打开编辑沿用上次读取的列，不必重新读取。（每行 3 个，窄屏自动减列）
+                      勾选 = 显示该列；类型按列修改，保存后生效。读取列只读原始列，计算列在类型确定后才计算。
                     </span>
                   </div>
                   <div v-if="columnRows.length" class="column-type-list">
@@ -1440,6 +1440,8 @@ async function loadColumns() {
   try {
     const def: any = {
       ...baseDefinition(),
+      // 读取列只读原始列：不带计算列（计算列依赖已设好的类型，读列阶段还没有列类型可依赖）
+      computedColumns: [],
       selectedColumns: [],
       typeOverrides: { ...(form.value.typeOverrides || {}) },
       filters: [],
