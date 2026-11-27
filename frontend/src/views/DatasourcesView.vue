@@ -539,13 +539,14 @@
                   </div>
                   <div v-if="columnRows.length" class="column-type-list">
                     <div class="column-type-head">
-                      <span>列名</span>
-                      <span>类型</span>
-                      <span>显示</span>
+                      <span class="column-type-name">列名</span>
+                      <span class="column-type-select">类型</span>
+                      <span class="column-type-check">显示</span>
                     </div>
                     <div v-for="row in columnRows" :key="row.name" class="column-type-row">
                       <span class="column-type-name" :title="row.name">{{ row.name }}</span>
                       <v-select
+                        class="column-type-select"
                         :model-value="form.typeOverrides?.[row.name] || ''"
                         :items="typeOverrideOptions"
                         item-title="title"
@@ -553,10 +554,10 @@
                         density="compact"
                         variant="outlined"
                         hide-details
-                        style="max-width: 150px"
                         @update:model-value="(value) => setTypeOverride(row.name, value)"
                       />
                       <v-checkbox
+                        class="column-type-check"
                         :model-value="isColumnVisible(row.name)"
                         density="compact"
                         hide-details
@@ -1812,10 +1813,9 @@ onMounted(load)
 
 .column-type-head,
 .column-type-row {
-  display: grid;
-  grid-template-columns: minmax(120px, 1fr) 170px 64px;
+  display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 8px;
 }
 
 .column-type-head {
@@ -1830,10 +1830,20 @@ onMounted(load)
 }
 
 .column-type-name {
+  flex: 1 1 auto;
+  min-width: 0;
   font-size: 13px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.column-type-select {
+  flex: 0 0 132px;
+}
+
+.column-type-check {
+  flex: 0 0 auto;
 }
 
 .preview-table {
