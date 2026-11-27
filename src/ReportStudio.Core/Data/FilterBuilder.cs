@@ -10,29 +10,31 @@ public delegate (string Sql, string Type, object? Sample) FieldResolver(string f
 public static class FilterBuilder
 {
     public static (string Where, List<object?> Args) Build(IEnumerable<FilterDefinition> filters, TableData table,
-        IReadOnlyDictionary<string, string>? parameters) =>
-        Build(filters, ForTable(table), parameters);
+        IReadOnlyDictionary<string, string>? parameters, IReadOnlySet<string>? optional = null) =>
+        Build(filters, ForTable(table), parameters, optional);
 
     public static (string Where, List<object?> Args) Build(IEnumerable<FilterDefinition> filters, FieldResolver resolve,
-        IReadOnlyDictionary<string, string>? parameters)
+        IReadOnlyDictionary<string, string>? parameters, IReadOnlySet<string>? optional = null)
     {
-        var (condition, args) = Condition(filters, resolve, parameters);
+        var (condition, args) = Condition(filters, resolve, parameters, optional);
         return (condition.Length == 0 ? "" : "WHERE " + condition, args);
     }
 
     public static (string Condition, List<object?> Args) Condition(IEnumerable<FilterDefinition> filters, TableData table,
-        IReadOnlyDictionary<string, string>? parameters) =>
-        Condition(filters, ForTable(table), parameters);
+        IReadOnlyDictionary<string, string>? parameters, IReadOnlySet<string>? optional = null) =>
+        Condition(filters, ForTable(table), parameters, optional);
 
     /// <summary>Builds only the boolean expression (no WHERE keyword), for aggregate FILTER clauses.</summary>
     public static (string Condition, List<object?> Args) Condition(IEnumerable<FilterDefinition> filters, FieldResolver resolve,
-        IReadOnlyDictionary<string, string>? parameters)
+        IReadOnlyDictionary<string, string>? parameters, IReadOnlySet<string>? optional = null)
     {
         var clauses = new List<string>();
         var args = new List<object?>();
         foreach (var filter in filters)
         {
             if (string.IsNullOrWhiteSpace(filter.Field)) continue;
+            // 可选参数为空时，「全部」= 不加这个条件
+            if (UsesEmptyOptional(filter.Value, parameters, optional)) continue;
             var (q, _, sample) = resolve(filter.Field);
             var op = (filter.Operator ?? "=").Trim();
             var rawValue = ValueFormatter.ApplyParams(filter.Value ?? "", parameters).Trim();
@@ -81,6 +83,21 @@ public static class FilterBuilder
             }
         }
         return (string.Join(" AND ", clauses), args);
+    }
+
+    /// <summary>True when the filter only references optional parameters that have no value.</summary>
+    private static bool UsesEmptyOptional(string? value, IReadOnlyDictionary<string, string>? parameters,
+        IReadOnlySet<string>? optional)
+    {
+        if (optional is null || optional.Count == 0 || string.IsNullOrWhiteSpace(value)) return false;
+        foreach (var name in SqlText.References(value))
+        {
+            if (!optional.Contains(name)) continue;
+            if (parameters is null || !parameters.TryGetValue(name, out var current) ||
+                string.IsNullOrWhiteSpace(current))
+                return true;
+        }
+        return false;
     }
 
     public static FieldResolver ForTable(TableData table) => field =>

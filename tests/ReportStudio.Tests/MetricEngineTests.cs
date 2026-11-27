@@ -239,4 +239,31 @@ public class MetricEngineTests
         var result = engine.EvaluateDefinition(draft, db, null);
         Assert.Equal(3, Number(result));
     }
+
+    [Fact]
+    public void Optional_parameter_filter_is_skipped_when_empty()
+    {
+        using var env = new TestEnv();
+        env.Store.Save(new ParameterDefinition
+        {
+            Id = "p_metric_category", Name = "category", Project = "默认项目", Type = "text", Optional = true
+        });
+        env.Store.Metrics.Add(new MetricDefinition
+        {
+            Id = "m_optional_filter",
+            Name = "可选筛选计数",
+            SourceId = TestEnv.SourceId,
+            Agg = "count",
+            Filters = { new FilterDefinition { Field = "类别", Operator = "=", Value = "{{p:category}}" } }
+        });
+
+        using var db = new DuckDbSession();
+        var engine = new MetricEngine(env.Store, new XlsxService(env.Files));
+
+        // 全部：可选条件被去掉
+        Assert.Equal(3, Number(engine.Evaluate("m_optional_filter", db, null)));
+        // 有值：正常过滤
+        Assert.Equal(2, Number(engine.Evaluate("m_optional_filter", db,
+            new Dictionary<string, string> { ["category"] = "甲" })));
+    }
 }

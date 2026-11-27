@@ -916,4 +916,29 @@ public class TableEngineTests
 
         Assert.Contains("重复", Assert.Throws<InvalidOperationException>(() => Build(env, definition)).Message);
     }
+
+    [Fact]
+    public void Optional_parameter_filter_is_skipped_when_empty()
+    {
+        using var env = new TestEnv();
+        env.Store.Save(new ParameterDefinition
+        {
+            Id = "p_table_category", Name = "category", Project = "默认项目", Type = "text", Optional = true
+        });
+        var definition = new TableDefinition
+        {
+            Id = "tbl_optional_filter",
+            Name = "可选筛选",
+            SourceId = TestEnv.SourceId,
+            Filters = { new FilterDefinition { Field = "类别", Operator = "=", Value = "{{p:category}}" } },
+            Columns = { new TableColumn { Name = "名称", Kind = "field", Field = "名称" } }
+        };
+
+        using var db = new DuckDbSession();
+        var engine = new TableEngine(env.Store, new XlsxService(env.Files));
+
+        Assert.Equal(3, engine.Build(definition, db, null).Rows.Count);
+        Assert.Equal(2, engine.Build(definition, db,
+            new Dictionary<string, string> { ["category"] = "甲" }).Rows.Count);
+    }
 }

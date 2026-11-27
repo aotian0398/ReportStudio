@@ -436,7 +436,8 @@ public sealed class TableEngine
         var compareSources = AppendCompareColumns(result, definition, snapshots, out var compareIndexes);
 
         var (where, whereArgs) = FilterBuilder.Build(definition.Filters ?? new List<FilterDefinition>(),
-            field => ResolveField(scope, field), parameters);
+            field => ResolveField(scope, field), parameters,
+            _store.OptionalParameterNames(definition.Project));
         args.AddRange(whereArgs);
 
         var orderIndex = ResolveOrder(definition, result);

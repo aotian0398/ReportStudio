@@ -178,7 +178,8 @@ public sealed class MetricEngine
         if (!string.IsNullOrWhiteSpace(field) && table.IndexOf(field) < 0)
             throw new InvalidOperationException($"数据源「{source.Name}」中不存在字段「{field}」。");
 
-        var (where, args) = FilterBuilder.Build(metric.Filters, table, parameters);
+        var (where, args) = FilterBuilder.Build(metric.Filters, table, parameters,
+            _store.OptionalParameterNames(metric.Project));
 
         if (metric.IsSeries)
         {
