@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Text.RegularExpressions;
 using Microsoft.Data.Sqlite;
 using MySqlConnector;
+using Npgsql;
 using ReportStudio.Models;
 using ReportStudio.Storage;
 
@@ -68,7 +69,7 @@ public sealed class DatabaseSourceReader
 
         var result = new DatabaseInspectResult
         {
-            Provider = source.IsSqlite ? "sqlite" : "mysql",
+            Provider = source.IsSqlite ? "sqlite" : source.IsPostgres ? "postgres" : "mysql",
             ServerVersion = SafeServerVersion(connection)
         };
 
@@ -116,6 +117,13 @@ public sealed class DatabaseSourceReader
             if (string.IsNullOrWhiteSpace(source.ConnectionString))
                 throw new InvalidOperationException("请填写 MySQL 连接字符串。");
             return new MySqlConnection(source.ConnectionString);
+        }
+
+        if (source.IsPostgres)
+        {
+            if (string.IsNullOrWhiteSpace(source.ConnectionString))
+                throw new InvalidOperationException("请填写 PostgreSQL 连接字符串。");
+            return new NpgsqlConnection(source.ConnectionString);
         }
 
         throw new InvalidOperationException($"不支持的数据源类型：{source.Type}");
@@ -183,7 +191,10 @@ public sealed class DatabaseSourceReader
     {
         var sql = source.IsSqlite
             ? "SELECT name FROM sqlite_master WHERE type IN ('table','view') AND name NOT LIKE 'sqlite_%' ORDER BY name"
-            : "SHOW TABLES";
+            : source.IsPostgres
+                ? "SELECT table_name FROM information_schema.tables " +
+                  "WHERE table_schema = 'public' AND table_type IN ('BASE TABLE','VIEW') ORDER BY table_name"
+                : "SHOW TABLES";
         using var command = connection.CreateCommand();
         command.CommandText = sql;
         command.CommandTimeout = 30;

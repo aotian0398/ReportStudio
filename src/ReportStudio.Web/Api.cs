@@ -1273,6 +1273,10 @@ public static class ApiEndpoints
         {
             if (string.IsNullOrWhiteSpace(input.ConnectionString)) return "请填写 MySQL 连接字符串";
         }
+        else if (type == "postgres")
+        {
+            if (string.IsNullOrWhiteSpace(input.ConnectionString)) return "请填写 PostgreSQL 连接字符串";
+        }
         else
         {
             var files = input.ExcelFiles;
@@ -1333,6 +1337,7 @@ public static class ApiEndpoints
         {
             "sqlite" or "sqlite3" => "sqlite",
             "mysql" or "mariadb" => "mysql",
+            "postgres" or "postgresql" or "pgsql" or "pg" => "postgres",
             "derived" or "source" or "datasource" => "derived",
             "inline" or "manual" or "handwritten" or "rows" or "手填" => "inline",
             "sqlscript" => "derived",

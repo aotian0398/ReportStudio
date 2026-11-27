@@ -459,12 +459,14 @@
                   </div>
 
                   <v-textarea
-                    v-if="form.type === 'mysql'"
+                    v-if="form.type === 'mysql' || form.type === 'postgres'"
                     v-model="form.connectionString"
-                    label="MySQL 连接字符串"
+                    :label="form.type === 'postgres' ? 'PostgreSQL 连接字符串' : 'MySQL 连接字符串'"
                     class="span-2 mb-2"
                     rows="2"
-                    placeholder="Server=127.0.0.1;Port=3306;Database=mydb;User ID=root;Password=***;SslMode=None;AllowPublicKeyRetrieval=True"
+                    :placeholder="form.type === 'postgres'
+                      ? 'Host=127.0.0.1;Port=5432;Database=mydb;Username=report;Password=***'
+                      : 'Server=127.0.0.1;Port=3306;Database=mydb;User ID=root;Password=***;SslMode=None;AllowPublicKeyRetrieval=True'"
                     hide-details
                   />
                   <v-text-field
@@ -828,6 +830,7 @@ type DataSource = {
 const typeOptions = [
   { title: 'Excel 文件', value: 'excel' },
   { title: 'MySQL / MariaDB', value: 'mysql' },
+  { title: 'PostgreSQL', value: 'postgres' },
   { title: 'SQLite', value: 'sqlite' },
   { title: '其他数据源（SQL 派生）', value: 'derived' },
   { title: '手填表格（无需上传）', value: 'inline' },
@@ -960,6 +963,7 @@ const inlineTypeOptions = [
 ]
 const isSqlite = computed(() => form.value.type === 'sqlite')
 const isMySql = computed(() => form.value.type === 'mysql')
+const isPostgres = computed(() => form.value.type === 'postgres')
 
 /// Inputs offered for a derived source: every other datasource (cycles are rejected server-side).
 const derivedSourceOptions = computed(() =>
@@ -1130,12 +1134,13 @@ const filteredDatasources = computed(() => {
 
 function sourceTypeOf(ds: DataSource): string {
   const type = (ds.type || 'excel').toLowerCase()
-  return type === 'mysql' || type === 'sqlite' || type === 'derived' || type === 'inline' ? type : 'excel'
+  return type === 'mysql' || type === 'postgres' || type === 'sqlite' || type === 'derived' || type === 'inline' ? type : 'excel'
 }
 
 function sourceTypeLabel(ds: DataSource): string {
   const type = sourceTypeOf(ds)
   if (type === 'mysql') return 'MySQL'
+  if (type === 'postgres') return 'PostgreSQL'
   if (type === 'sqlite') return 'SQLite'
   if (type === 'derived') return 'SQL 派生'
   return type === 'inline' ? '手填表' : 'Excel'
@@ -1144,6 +1149,7 @@ function sourceTypeLabel(ds: DataSource): string {
 function sourceTypeColor(ds: DataSource): string {
   const type = sourceTypeOf(ds)
   if (type === 'mysql') return 'orange'
+  if (type === 'postgres') return 'indigo'
   if (type === 'sqlite') return 'blue'
   if (type === 'derived') return 'deep-purple'
   return type === 'inline' ? 'cyan' : 'teal'
@@ -1160,13 +1166,14 @@ function sourceTypeIcon(ds: DataSource): string {
 function sourceTypeIconClass(ds: DataSource): string {
   const type = sourceTypeOf(ds)
   if (type === 'mysql') return 'orange'
+  if (type === 'postgres') return 'indigo'
   if (type === 'sqlite') return 'blue'
   return type === 'derived' ? 'purple' : type === 'inline' ? 'blue' : ''
 }
 
 function sourceLocation(ds: DataSource): string {
   const type = sourceTypeOf(ds)
-  if (type === 'mysql') return ds.dbSql ? '自定义查询 SQL' : ds.table || '未选择表'
+  if (type === 'mysql' || type === 'postgres') return ds.dbSql ? '自定义查询 SQL' : ds.table || '未选择表'
   if (type === 'sqlite') return fileNameOnly(ds.filePath) || 'SQLite 数据库'
   if (type === 'derived') {
     const count = (ds.sourceIds || []).length
@@ -1184,6 +1191,7 @@ function sourceLocation(ds: DataSource): string {
 function sourceDetail(ds: DataSource): string {
   const type = sourceTypeOf(ds)
   if (type === 'mysql') return ds.description || (ds.table ? `表：${ds.table}` : 'MySQL 数据库')
+  if (type === 'postgres') return ds.description || (ds.table ? `表：${ds.table}` : 'PostgreSQL 数据库')
   if (type === 'sqlite') {
     const target = ds.table ? `表：${ds.table}` : ds.dbSql ? '自定义查询 SQL' : ''
     return [target, ds.description].filter(Boolean).join(' · ') || ds.filePath
@@ -1550,6 +1558,10 @@ async function doInspect() {
       modalError.value = '请先填写 MySQL 连接字符串'
       return
     }
+    if (isPostgres.value && !form.value.connectionString?.trim()) {
+      modalError.value = '请先填写 PostgreSQL 连接字符串'
+      return
+    }
     if (isSqlite.value && !form.value.filePath?.trim() && !form.value.connectionString?.trim()) {
       modalError.value = '请先选择 SQLite 数据库文件或填写连接字符串'
       return
@@ -1606,6 +1618,10 @@ async function testConnection() {
   if (!isDb.value) return
   if (isMySql.value && !form.value.connectionString?.trim()) {
     modalError.value = '请先填写 MySQL 连接字符串'
+    return
+  }
+  if (isPostgres.value && !form.value.connectionString?.trim()) {
+    modalError.value = '请先填写 PostgreSQL 连接字符串'
     return
   }
   if (isSqlite.value && !form.value.filePath?.trim() && !form.value.connectionString?.trim()) {
@@ -1679,6 +1695,10 @@ async function save() {
   } else {
     if (isMySql.value && !form.value.connectionString?.trim()) {
       modalError.value = '请填写 MySQL 连接字符串'
+      return
+    }
+    if (isPostgres.value && !form.value.connectionString?.trim()) {
+      modalError.value = '请填写 PostgreSQL 连接字符串'
       return
     }
     if (isSqlite.value && !form.value.filePath?.trim() && !form.value.connectionString?.trim()) {

@@ -156,7 +156,11 @@ public sealed class DataSourceDefinition : IDefinition
                            string.Equals(Type, "mariadb", StringComparison.OrdinalIgnoreCase);
 
     [JsonIgnore]
-    public bool IsDatabase => IsSqlite || IsMySql;
+    public bool IsPostgres => string.Equals(Type, "postgres", StringComparison.OrdinalIgnoreCase) ||
+                              string.Equals(Type, "postgresql", StringComparison.OrdinalIgnoreCase);
+
+    [JsonIgnore]
+    public bool IsDatabase => IsSqlite || IsMySql || IsPostgres;
 
     /// <summary>A derived source takes several datasources as input and runs <see cref="CustomSql"/> over them.</summary>
     [JsonIgnore]
