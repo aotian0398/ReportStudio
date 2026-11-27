@@ -103,6 +103,13 @@ public sealed class DataSourceDefinition : IDefinition
     public bool SkipHiddenRows { get; set; } = true;
     public bool StopAtTotalRow { get; set; } = true;
     public Dictionary<string, string> TypeOverrides { get; set; } = new();
+
+    /// <summary>
+    /// The columns seen the last time the source was read (name + inferred type). Kept so the
+    /// editor can show 列类型 / 显示 checkboxes without re-reading the workbook.
+    /// </summary>
+    public List<DataSourceColumn> Columns { get; set; } = new();
+
     public string? Description { get; set; }
 
     /// <summary>Optional: only keep these columns (in order). Empty means keep all.</summary>
@@ -502,6 +509,13 @@ public sealed class PreviewInfo
     public List<object?[]> Rows { get; set; } = new();
     public int TotalRows { get; set; }
     public List<string> Warnings { get; set; } = new();
+}
+
+/// <summary>One column captured from the last read of a datasource.</summary>
+public sealed class DataSourceColumn
+{
+    public string Name { get; set; } = "";
+    public string Type { get; set; } = "Text";
 }
 
 public sealed class ColumnInfo

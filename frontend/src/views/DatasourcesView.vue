@@ -202,6 +202,9 @@
                         class="flex-grow-1"
                         placeholder="Sheet1"
                       />
+                      <v-btn variant="outlined" prepend-icon="mdi-format-list-bulleted" :loading="loadingColumns" :disabled="isDerived" @click="loadColumns">
+                        读取列
+                      </v-btn>
                       <v-btn variant="outlined" prepend-icon="mdi-table-search" :loading="inspecting" :disabled="!form.filePath" @click="doInspect">
                         {{ inspecting ? '读取中…' : '读取工作表' }}
                       </v-btn>
@@ -543,6 +546,14 @@
                         @update:model-value="(value) => setTypeOverride(row.name, value)"
                       />
                       <v-chip size="x-small" variant="tonal">{{ columnTypeHint(row.name) }}</v-chip>
+                      <v-checkbox
+                        :model-value="isColumnVisible(row.name)"
+                        density="compact"
+                        hide-details
+                        color="primary"
+                        title="显示该列"
+                        @update:model-value="() => toggleColumn(row.name)"
+                      />
                     </div>
                   </div>
                   <div v-else class="text-caption rs-muted">还没有列信息，先点「读取列」或「预览」。</div>
@@ -556,6 +567,14 @@
                     <v-text-field v-model="col.name" label="列名" density="compact" variant="outlined" hide-details style="max-width: 170px" />
                     <v-text-field v-model="col.expression" label="表达式（DuckDB）" density="compact" variant="outlined" hide-details class="flex-grow-1" placeholder='CAST("登记时间" AS DATE)' />
                     <v-text-field v-model="col.format" label="格式（可选）" density="compact" variant="outlined" hide-details style="max-width: 150px" placeholder="yyyy-MM-dd" />
+                    <v-checkbox
+                      :model-value="isColumnVisible(col.name)"
+                      density="compact"
+                      hide-details
+                      color="primary"
+                      title="显示该列"
+                      @update:model-value="() => toggleColumn(col.name)"
+                    />
                     <v-btn icon="mdi-delete-outline" size="small" variant="text" color="error" @click="form.computedColumns.splice(idx, 1)" />
                   </div>
                   <v-btn size="small" variant="outlined" prepend-icon="mdi-plus" @click="form.computedColumns.push({ name: '', expression: '', format: '' })">
@@ -885,6 +904,7 @@ const computedColumnNames = computed(() =>
 /// Source columns available for typing — computed columns get their type from the expression.
 const typeOverrideRows = computed(() => {
   const names = new Set<string>()
+  for (const column of form.value.columns || []) if (column?.name) names.add(column.name)
   for (const name of sourceColumns.value || []) if (name) names.add(name)
   for (const column of previewData.value?.columns || []) if (column?.name) names.add(column.name)
   for (const name of Object.keys(form.value.typeOverrides || {})) if (name) names.add(name)
@@ -1208,6 +1228,7 @@ function openNew() {
     stopAtTotalRow: true,
     description: '',
     selectedColumns: [],
+    columns: [],
     typeOverrides: {},
     filters: [],
     rowFilterSql: '',
@@ -1251,6 +1272,7 @@ function openEdit(ds: DataSource) {
     description: ds.description || '',
     selectedColumns: Array.isArray(ds.selectedColumns) ? [...ds.selectedColumns] : [],
     typeOverrides: (ds as any).typeOverrides && typeof (ds as any).typeOverrides === 'object' ? { ...(ds as any).typeOverrides } : {},
+    columns: Array.isArray((ds as any).columns) ? (ds as any).columns.map((c: any) => ({ name: c.name || '', type: c.type || 'Text' })) : [],
     filters: Array.isArray(ds.filters) ? JSON.parse(JSON.stringify(ds.filters)) : [],
     rowFilterSql: ds.rowFilterSql || '',
     customSql: ds.customSql || '',
@@ -1447,6 +1469,7 @@ async function loadColumns() {
       selectedColumns: [],
       typeOverrides: { ...(form.value.typeOverrides || {}) },
       filters: [],
+      columns: (form.value.columns || []).map((c: any) => ({ name: c.name, type: c.type })),
       rowFilterSql: null,
       customSql: null,
     }
@@ -1456,7 +1479,11 @@ async function loadColumns() {
     })
     const cols = Array.isArray(res?.columns) ? res.columns.map((c: any) => c.name) : []
     sourceColumns.value = cols
-    form.value.selectedColumns = cols
+    form.value.columns = Array.isArray(res?.columns)
+      ? res.columns.map((c: any) => ({ name: c.name || '', type: c.type || 'Text' }))
+      : []
+    const known = new Set([...cols, ...computedColumnNames.value])
+    form.value.selectedColumns = (form.value.selectedColumns || []).filter((name: string) => known.has(name))
   } catch (e: any) {
     modalError.value = e?.message || '加载列失败'
   } finally {
@@ -1679,6 +1706,7 @@ async function save() {
       skipHiddenRows: true,
       stopAtTotalRow: form.value.stopAtTotalRow !== false,
       typeOverrides: { ...(form.value.typeOverrides || {}) },
+      columns: (form.value.columns || []).map((c: any) => ({ name: c.name, type: c.type })),
       description: form.value.description?.trim() || '',
       filters: (form.value.filters || []).map((f: any) => ({
         field: f.field,

@@ -1084,6 +1084,16 @@ public static class ApiEndpoints
 
         var type = NormalizeSourceType(input.Type);
         input.Type = type;
+        input.Columns = (input.Columns ?? new List<DataSourceColumn>())
+            .Where(column => !string.IsNullOrWhiteSpace(column.Name))
+            .GroupBy(column => column.Name.Trim(), StringComparer.OrdinalIgnoreCase)
+            .Select(group => new DataSourceColumn
+            {
+                Name = group.Key,
+                Type = InlineColumn.NormalizeType(group.First().Type)
+            })
+            .Take(500)
+            .ToList();
 
         var referenceError = ValidateParameterReferences(input.Project,
             new[] { input.CustomSql, input.RowFilterSql, input.DbSql }
