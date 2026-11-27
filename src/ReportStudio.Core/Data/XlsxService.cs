@@ -780,7 +780,9 @@ public sealed class XlsxService
         // 3) RowFilterSql via temp DuckDB
         if (!string.IsNullOrWhiteSpace(ds.RowFilterSql))
         {
-            table = ApplyRowFilterSql(table, SqlText.WhereFragment(ds.RowFilterSql!, parameters, types, optional));
+            // An optional-only fragment can collapse to nothing → no filtering at all.
+            var where = SqlText.WhereFragment(ds.RowFilterSql!, parameters, types, optional);
+            if (!string.IsNullOrWhiteSpace(where)) table = ApplyRowFilterSql(table, where);
         }
 
         return table;
