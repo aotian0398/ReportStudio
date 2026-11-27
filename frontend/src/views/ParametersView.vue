@@ -61,6 +61,15 @@
       <v-card>
         <v-card-title>{{ form.id ? '编辑参数' : '新增参数' }}</v-card-title>
         <v-card-text>
+          <v-select
+            v-model="form.project"
+            :items="projectNames"
+            label="所属项目"
+            density="compact"
+            variant="outlined"
+            hide-details
+            class="mb-2"
+          />
           <v-text-field v-model="form.name" label="参数名（SQL 里的 {{p:名称}}）" class="mb-2" />
           <div class="d-flex ga-2 flex-wrap mb-2">
             <v-select v-model="form.type" :items="typeOptions" item-title="title" item-value="value" label="类型" style="max-width: 170px" />
@@ -105,6 +114,7 @@ type Parameter = {
 
 const { projectFilter, projectOptions, setProjectNames, onProjectChange } = useProjectFilter()
 const all = ref<Parameter[]>([])
+const projectNames = ref<string[]>(['默认项目'])
 const loading = ref(true)
 const error = ref('')
 
@@ -137,6 +147,13 @@ async function load() {
   try {
     all.value = await apiFetch<Parameter[]>('/api/parameters')
     setProjectNames(all.value.map((parameter) => parameter.project || '默认项目'))
+    try {
+      const projects = await apiFetch<any[]>('/api/projects')
+      projectNames.value = (projects || []).map((project) => project.name || '默认项目')
+    } catch {
+      projectNames.value = [...new Set(all.value.map((parameter) => parameter.project || '默认项目'))]
+    }
+    if (!projectNames.value.includes('默认项目')) projectNames.value.unshift('默认项目')
   } catch (e: any) {
     error.value = e?.message || '加载失败'
   } finally {
