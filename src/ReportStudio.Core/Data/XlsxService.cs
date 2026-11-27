@@ -546,10 +546,13 @@ public sealed class XlsxService
         // ---- type inference ----
         for (var i = 0; i < headers.Count; i++)
         {
-            var overrideType = ds.TypeOverrides.TryGetValue(headers[i], out var t) ? t : null;
+            var overrideType = ds.TypeOverrides.TryGetValue(headers[i], out var configured) &&
+                               !string.IsNullOrWhiteSpace(configured)
+                ? InlineColumn.NormalizeType(configured)
+                : null;
             var inferred = overrideType ?? InferType(table.Rows.Select(x => x[i]).ToList());
             table.Columns[i].Type = inferred;
-            if (inferred == "Number" || inferred == "Date")
+            if (inferred is "Number" or "Date" or "Bool")
             {
                 foreach (var row in table.Rows)
                     row[i] = Coerce(row[i], inferred);
@@ -667,6 +670,16 @@ public sealed class XlsxService
                 return DateTime.FromOADate(serial);
             if (DateTime.TryParse(Convert.ToString(value, CultureInfo.InvariantCulture), out var parsed)) return parsed;
             return null;
+        }
+        if (type == "Bool")
+        {
+            if (value is bool flag) return flag;
+            return Convert.ToString(value, CultureInfo.InvariantCulture)?.Trim().ToLowerInvariant() switch
+            {
+                "true" or "1" or "y" or "yes" or "是" => true,
+                "false" or "0" or "n" or "no" or "否" => false,
+                _ => null
+            };
         }
         return value;
     }

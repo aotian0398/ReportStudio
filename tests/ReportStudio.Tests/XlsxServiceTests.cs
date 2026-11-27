@@ -472,6 +472,28 @@ public class XlsxServiceTests
         Assert.Contains("模板参数未提供", error.Message);
     }
 
+    [Fact]
+    public void Type_overrides_accept_loose_casing_and_convert_values()
+    {
+        using var env = new TestEnv();
+        var source = new DataSourceDefinition
+        {
+            Id = "ds_type_overrides",
+            Name = "列类型",
+            FilePath = "samples/测试明细.xlsx",
+            Sheet = "明细",
+            // 数量 would be inferred as Number — override it to Text to prove overrides win.
+            TypeOverrides = new Dictionary<string, string> { ["数量"] = "text", ["日期"] = "date" }
+        };
+
+        var table = new XlsxService(env.Files).Read(source);
+
+        Assert.Equal("Text", table.Columns[table.IndexOf("数量")].Type);
+        Assert.IsType<string>(table.Rows[0][table.IndexOf("数量")]);
+        Assert.Equal("Date", table.Columns[table.IndexOf("日期")].Type);
+        Assert.IsType<DateTime>(table.Rows[0][table.IndexOf("日期")]);
+    }
+
     private static DataSourceDefinition Source(string sheet, params string[] files) => new()
     {
         Id = "ds_merge",

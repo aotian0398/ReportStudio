@@ -524,6 +524,29 @@
                 <v-text-field v-model="form.description" label="说明（可选）" class="span-2 mb-3" />
 
                 <div class="span-2">
+                  <div class="rs-form-section-title">列类型（可选）</div>
+                  <div class="text-caption rs-muted mb-2">
+                    先点「读取列」或「预览」拿到列名，再给需要的列指定类型；保存后生效。数字 / 日期 / 布尔会按类型转换。
+                  </div>
+                  <div v-if="typeOverrideRows.length">
+                    <div v-for="row in typeOverrideRows" :key="row.name" class="d-flex ga-2 align-center mb-2">
+                      <span style="min-width: 150px">{{ row.name }}</span>
+                      <v-select
+                        :model-value="form.typeOverrides?.[row.name] || ''"
+                        :items="typeOverrideOptions"
+                        item-title="title"
+                        item-value="value"
+                        density="compact"
+                        variant="outlined"
+                        hide-details
+                        style="max-width: 150px"
+                        @update:model-value="(value) => setTypeOverride(row.name, value)"
+                      />
+                      <v-chip size="x-small" variant="tonal">{{ columnTypeHint(row.name) }}</v-chip>
+                    </div>
+                  </div>
+                  <div v-else class="text-caption rs-muted">还没有列信息，先点「读取列」或「预览」。</div>
+
                   <div class="rs-form-section-title">计算列（可选）</div>
                   <div class="text-caption rs-muted mb-2">
                     读取后在内存里按表达式增加一列（DuckDB 语法），列选择、行筛选和 SQL 都能引用它。
@@ -833,6 +856,33 @@ const form = ref<any>({
   customSql: '',
 })
 const sourceColumns = ref<string[]>([])
+const typeOverrideOptions = [
+  { title: '自动', value: '' },
+  { title: '文本', value: 'text' },
+  { title: '数字', value: 'number' },
+  { title: '日期', value: 'date' },
+  { title: '布尔', value: 'bool' },
+]
+
+const typeOverrideRows = computed(() => {
+  const names = new Set<string>()
+  for (const name of sourceColumns.value || []) if (name) names.add(name)
+  for (const column of previewData.value?.columns || []) if (column?.name) names.add(column.name)
+  for (const name of Object.keys(form.value.typeOverrides || {})) if (name) names.add(name)
+  return [...names].map((name) => ({ name }))
+})
+
+function setTypeOverride(name: string, value: string) {
+  const overrides: Record<string, string> = { ...(form.value.typeOverrides || {}) }
+  if (!value) delete overrides[name]
+  else overrides[name] = value
+  form.value.typeOverrides = overrides
+}
+
+function columnTypeHint(name: string) {
+  const column = (previewData.value?.columns || []).find((item: any) => item?.name === name)
+  return column?.type ? `当前 ${column.type}` : '未读取'
+}
 const loadingColumns = ref(false)
 const editTab = ref('basic')
 
@@ -1105,6 +1155,7 @@ function openNew() {
     stopAtTotalRow: true,
     description: '',
     selectedColumns: [],
+    typeOverrides: {},
     filters: [],
     rowFilterSql: '',
     customSql: '',
@@ -1146,6 +1197,7 @@ function openEdit(ds: DataSource) {
     headerRow: ds.headerRow || 1,
     description: ds.description || '',
     selectedColumns: Array.isArray(ds.selectedColumns) ? [...ds.selectedColumns] : [],
+    typeOverrides: (ds as any).typeOverrides && typeof (ds as any).typeOverrides === 'object' ? { ...(ds as any).typeOverrides } : {},
     filters: Array.isArray(ds.filters) ? JSON.parse(JSON.stringify(ds.filters)) : [],
     rowFilterSql: ds.rowFilterSql || '',
     customSql: ds.customSql || '',
@@ -1340,6 +1392,7 @@ async function loadColumns() {
     const def: any = {
       ...baseDefinition(),
       selectedColumns: [],
+    typeOverrides: {},
       filters: [],
       rowFilterSql: null,
       customSql: null,
@@ -1572,7 +1625,7 @@ async function save() {
       forwardFillMerged: true,
       skipHiddenRows: true,
       stopAtTotalRow: form.value.stopAtTotalRow !== false,
-      typeOverrides: {},
+      typeOverrides: { ...(form.value.typeOverrides || {}) },
       description: form.value.description?.trim() || '',
       filters: (form.value.filters || []).map((f: any) => ({
         field: f.field,
