@@ -534,36 +534,34 @@
                     </v-btn>
                     <v-btn size="small" variant="text" @click="showAllColumns">全部显示</v-btn>
                     <span class="text-caption rs-muted">
-                      勾选 = 显示该列；类型按列修改，保存后生效。再次打开编辑沿用上次读取的列，不必重新读取。
+                      勾选 = 显示该列；类型按列修改，保存后生效。再次打开编辑沿用上次读取的列，不必重新读取。（每行 3 个，窄屏自动减列）
                     </span>
                   </div>
                   <div v-if="columnRows.length" class="column-type-list">
-                    <div class="column-type-head">
-                      <span class="column-type-name">列名</span>
-                      <span class="column-type-select">类型</span>
-                      <span class="column-type-check">显示</span>
-                    </div>
-                    <div v-for="row in columnRows" :key="row.name" class="column-type-row">
-                      <span class="column-type-name" :title="row.name">{{ row.name }}</span>
-                      <v-select
-                        class="column-type-select"
-                        :model-value="form.typeOverrides?.[row.name] || ''"
-                        :items="typeOverrideOptions"
-                        item-title="title"
-                        item-value="value"
-                        density="compact"
-                        variant="outlined"
-                        hide-details
-                        @update:model-value="(value) => setTypeOverride(row.name, value)"
-                      />
-                      <v-checkbox
-                        class="column-type-check"
-                        :model-value="isColumnVisible(row.name)"
-                        density="compact"
-                        hide-details
-                        color="primary"
-                        @update:model-value="() => toggleColumn(row.name)"
-                      />
+                    <div v-for="row in columnRows" :key="row.name" class="column-type-card">
+                      <div class="column-type-name" :title="row.name">{{ row.name }}</div>
+                      <div class="column-type-controls">
+                        <v-select
+                          class="column-type-select"
+                          :model-value="form.typeOverrides?.[row.name] || ''"
+                          :items="typeOverrideOptions"
+                          item-title="title"
+                          item-value="value"
+                          density="compact"
+                          variant="outlined"
+                          hide-details
+                          @update:model-value="(value) => setTypeOverride(row.name, value)"
+                        />
+                        <v-checkbox
+                          class="column-type-check"
+                          :model-value="isColumnVisible(row.name)"
+                          density="compact"
+                          hide-details
+                          color="primary"
+                          title="显示该列"
+                          @update:model-value="() => toggleColumn(row.name)"
+                        />
+                      </div>
                     </div>
                   </div>
                   <div v-else class="text-caption rs-muted">还没有列信息，先点「读取列」。</div>
@@ -1803,47 +1801,9 @@ onMounted(load)
   font-weight: 600;
   opacity: 0.7;
 }
-</style>
-.column-type-list {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  margin-bottom: 8px;
-}
-
-.column-type-head,
-.column-type-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.column-type-head {
-  font-size: 12px;
-  color: #6b7280;
-  border-bottom: 1px solid #e5e7eb;
-  padding-bottom: 4px;
-}
-
-.column-type-row {
-  padding: 2px 0;
-}
-
-.column-type-name {
-  flex: 1 1 auto;
-  min-width: 0;
-  font-size: 13px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.column-type-select {
-  flex: 0 0 132px;
-}
-
-.column-type-check {
-  flex: 0 0 auto;
+.preview-scroll {
+  overflow: auto;
+  max-height: 62vh;
 }
 
 .preview-table {
@@ -1854,3 +1814,43 @@ onMounted(load)
 .preview-table td {
   white-space: nowrap;
 }
+
+.column-type-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.column-type-card {
+  min-width: 0;
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+  background: #fafafa;
+  padding: 6px 8px;
+}
+
+.column-type-name {
+  font-size: 12px;
+  color: #374151;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  margin-bottom: 2px;
+}
+
+.column-type-controls {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.column-type-select {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.column-type-check {
+  flex: 0 0 auto;
+}
+</style>
