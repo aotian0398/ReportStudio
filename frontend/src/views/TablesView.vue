@@ -264,9 +264,26 @@
                   clearable
                   style="max-width: 190px"
                 />
+                <v-btn
+                  size="small"
+                  variant="text"
+                  icon="mdi-arrow-up"
+                  title="上移"
+                  :disabled="idx === 0"
+                  @click="moveColumn(idx, -1)"
+                />
+                <v-btn
+                  size="small"
+                  variant="text"
+                  icon="mdi-arrow-down"
+                  title="下移"
+                  :disabled="idx === form.columns.length - 1"
+                  @click="moveColumn(idx, 1)"
+                />
                 <v-btn size="small" variant="text" color="error" icon="mdi-delete-outline" @click="form.columns.splice(idx, 1)" />
               </div>
               <v-btn size="small" variant="outlined" prepend-icon="mdi-plus" @click="addColumn">添加列</v-btn>
+              <div class="text-caption rs-muted mt-1">列的先后顺序就是输出顺序，用每行的 ↑ / ↓ 调整（例如把「年网格」上移到「周被动」后面）。</div>
               <div class="text-caption rs-muted mt-2">
                 格式留空时数字列使用表级默认（未设置则是 <code>#,##0.##</code>）；填 <code>0.##</code> 或
                 <code>0</code> 可去掉千分位，日期可填 <code>yyyy-MM-dd</code>。
@@ -951,6 +968,15 @@ function addColumn() {
     format: null,
     filters: [],
   })
+}
+
+/// Moves a column definition up (-1) or down (+1); output order follows the list order.
+function moveColumn(index: number, delta: number) {
+  const columns = form.value.columns
+  const target = index + delta
+  if (index < 0 || index >= columns.length || target < 0 || target >= columns.length) return
+  const [column] = columns.splice(index, 1)
+  columns.splice(target, 0, column)
 }
 
 function formatText(value: any): string | null {
