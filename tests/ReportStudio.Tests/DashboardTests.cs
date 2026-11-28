@@ -587,4 +587,45 @@ public class DashboardTests
         Assert.False(data.ContainsKey("card_a"));
         Assert.Equal("3", data["card_b"].Metric!.Display);
     }
+
+    [Fact]
+    public void Dependencies_map_cards_to_the_parameters_they_read()
+    {
+        using var env = new TestEnv();
+        env.Store.Metrics.Add(new MetricDefinition
+        {
+            Id = "m_filtered", Name = "带参数", SourceId = TestEnv.SourceId, Agg = "count",
+            Filters = { new FilterDefinition { Field = "类别", Operator = "=", Value = "{{p:cat}}" } }
+        });
+        env.Store.Metrics.Add(new MetricDefinition
+        {
+            Id = "m_plain", Name = "无参数", SourceId = TestEnv.SourceId, Agg = "count"
+        });
+        env.Store.Tables.Add(new TableDefinition
+        {
+            Id = "tbl_param", Name = "参数表", SourceId = TestEnv.SourceId,
+            Sql = "SELECT * FROM \"ds_test\" WHERE \"类别\" = {{p:cat}}"
+        });
+
+        var canvas = new DashboardCanvas
+        {
+            Id = "canvas_deps",
+            Name = "依赖",
+            Cards =
+            {
+                new DashboardCard { Id = "card_input", Type = "param", ParamName = "cat" },
+                new DashboardCard { Id = "card_filtered", Type = "metric", MetricId = "m_filtered" },
+                new DashboardCard { Id = "card_plain", Type = "metric", MetricId = "m_plain" },
+                new DashboardCard { Id = "card_table", Type = "table", TableId = "tbl_param" }
+            }
+        };
+        var dashboard = new DashboardDefinition { Id = "dash_deps", Name = "依赖", Canvases = { canvas } };
+
+        var map = DashboardDependencies.Build(env.Store, dashboard);
+
+        Assert.Equal(new[] { "cat" }, map["card_input"]);
+        Assert.Equal(new[] { "cat" }, map["card_filtered"]);
+        Assert.Empty(map["card_plain"]);
+        Assert.Equal(new[] { "cat" }, map["card_table"]);
+    }
 }

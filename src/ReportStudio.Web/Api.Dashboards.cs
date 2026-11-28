@@ -3,6 +3,7 @@ using System.Text.RegularExpressions;
 using ReportStudio.Data;
 using ReportStudio.Parameters;
 using ReportStudio.Dashboards;
+using ReportStudio.Dashboards;
 using ReportStudio.Metrics;
 using ReportStudio.Models;
 using ReportStudio.Rendering;
@@ -244,7 +245,13 @@ public static class DashboardApi
         using var db = new DuckDbSession();
         var evaluator = new DashboardEvaluator(store, metrics, tables, parameterOptions);
         var cards = evaluator.Evaluate(dashboard, canvas, db, cardIds);
-        return Results.Ok(new { canvasId = canvas.Id, cards, evaluatedAt = DateTime.Now });
+        return Results.Ok(new
+        {
+            canvasId = canvas.Id,
+            cards,
+            dependencies = DashboardDependencies.Build(store, dashboard),
+            evaluatedAt = DateTime.Now
+        });
     }
 
     private static Dictionary<string, string> LoadImages(IBlobStore blobs, IEnumerable<DashboardCanvas> canvases)

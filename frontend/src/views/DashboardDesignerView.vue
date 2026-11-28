@@ -771,7 +771,19 @@ function setParam(card: any, value: string) {
   if (String(dashboard.value.params[key] ?? '') === value) return
   dashboard.value.params[key] = value
   if (!preview.value) markDirty()
-  scheduleData()
+
+  // Only refresh cards that actually read this parameter; fall back to the whole canvas when the
+  // dependency map is missing (e.g. right after adding a card) or the change affects many cards.
+  const affected = Object.entries(cardDependencies.value)
+    .filter(([, parameters]) => (parameters || []).some((name) => name.toLowerCase() === key.toLowerCase()))
+    .map(([id]) => id)
+
+  if (Object.keys(cardDependencies.value).length === 0) {
+    scheduleData()
+    return
+  }
+  if (affected.length === 0) return
+  scheduleData(affected.length <= 8 ? affected : undefined)
 }
 
 function touchCardData() {
@@ -884,6 +896,7 @@ async function loadData(cardIds?: string[]) {
       body: JSON.stringify(body),
     })
     const cards = res.cards || {}
+    if (res.dependencies && typeof res.dependencies === 'object') cardDependencies.value = res.dependencies
     cardData.value = cardIds?.length ? { ...cardData.value, ...cards } : cards
   } catch (e: any) {
     if (!cardIds?.length) cardData.value = {}
@@ -895,6 +908,10 @@ async function loadData(cardIds?: string[]) {
 
 let dataTimer: ReturnType<typeof setTimeout> | null = null
 let pendingCardIds: string[] | undefined
+
+/// card id → parameter names its data depends on (from the server), so a parameter change only
+/// refreshes the affected cards instead of the whole canvas.
+const cardDependencies = ref<Record<string, string[]>>({})
 
 function scheduleData(cardIds?: string[]) {
   if (cardIds?.length) {
