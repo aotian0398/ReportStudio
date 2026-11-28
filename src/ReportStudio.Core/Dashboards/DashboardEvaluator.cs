@@ -65,20 +65,22 @@ public sealed class DashboardEvaluator
 {
     private readonly ReportStore _store;
     private readonly ParameterOptionsResolver? _parameterOptions;
+    private readonly string? _cacheScope;
     private readonly MetricEngine _metrics;
     private readonly TableEngine _tables;
 
     public DashboardEvaluator(ReportStore store, MetricEngine metrics, TableEngine tables,
-        ParameterOptionsResolver? parameterOptions = null)
+        ParameterOptionsResolver? parameterOptions = null, string? cacheScope = null)
     {
         _store = store;
         _metrics = metrics;
         _tables = tables;
         _parameterOptions = parameterOptions;
+        _cacheScope = cacheScope;
     }
 
     public Dictionary<string, DashboardCardData> Evaluate(DashboardDefinition dashboard, DashboardCanvas canvas,
-        DuckDbSession db, IReadOnlyCollection<string>? onlyCardIds = null)
+        DuckDbSession db, IReadOnlyCollection<string>? onlyCardIds = null, bool bypassCache = false)
     {
         // Parameter input cards provide defaults for keys the dashboard does not set yet, so a
         // dashboard with {{p:x}} placeholders works before the user touches any input.
@@ -98,7 +100,17 @@ public sealed class DashboardEvaluator
         foreach (var card in canvas.Cards ?? new List<DashboardCard>())
         {
             if (onlyCardIds is { Count: > 0 } && !onlyCardIds.Contains(card.Id)) continue;
-            result[card.Id] = EvaluateCard(card, parameters, db, project);
+
+            var cacheKey = DashboardCardCache.Key(_cacheScope, card, parameters);
+            if (!bypassCache && DashboardCardCache.TryGet(cacheKey, out var cached))
+            {
+                result[card.Id] = cached;
+                continue;
+            }
+
+            var data = EvaluateCard(card, parameters, db, project);
+            result[card.Id] = data;
+            if (data.Error is null) DashboardCardCache.Set(cacheKey, data);
         }
         return result;
     }

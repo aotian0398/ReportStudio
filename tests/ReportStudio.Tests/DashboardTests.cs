@@ -628,4 +628,34 @@ public class DashboardTests
         Assert.Empty(map["card_plain"]);
         Assert.Equal(new[] { "cat" }, map["card_table"]);
     }
+
+    [Fact]
+    public void Card_results_are_reused_within_the_cache_ttl_and_can_be_bypassed()
+    {
+        using var env = new TestEnv();
+        env.Store.Metrics.Add(new MetricDefinition
+        {
+            Id = "m_cache", Name = "缓存", SourceId = TestEnv.SourceId, Agg = "count"
+        });
+        var canvas = new DashboardCanvas
+        {
+            Id = "canvas_cache",
+            Name = "缓存",
+            Cards = { new DashboardCard { Id = "card_cache", Type = "metric", MetricId = "m_cache" } }
+        };
+        var dashboard = new DashboardDefinition { Id = "dash_cache", Name = "缓存", Canvases = { canvas } };
+
+        var xlsx = new XlsxService(env.Files);
+        var evaluator = new DashboardEvaluator(env.Store, new MetricEngine(env.Store, xlsx),
+            new TableEngine(env.Store, xlsx), null, "test-" + Guid.NewGuid().ToString("N"));
+
+        using var db = new DuckDbSession();
+        var first = evaluator.Evaluate(dashboard, canvas, db);
+        var second = evaluator.Evaluate(dashboard, canvas, db);
+        var bypass = evaluator.Evaluate(dashboard, canvas, db, null, bypassCache: true);
+
+        Assert.Same(first["card_cache"], second["card_cache"]);          // 命中缓存
+        Assert.NotSame(first["card_cache"], bypass["card_cache"]);       // 显式刷新绕开缓存
+        Assert.Equal("3", first["card_cache"].Metric!.Display);
+    }
 }

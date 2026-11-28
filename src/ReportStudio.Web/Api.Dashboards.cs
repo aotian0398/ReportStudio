@@ -19,6 +19,9 @@ public sealed class DashboardDataRequest
 
     /// <summary>Evaluate only these cards (designer edits one card at a time).</summary>
     public List<string>? CardIds { get; set; }
+
+    /// <summary>Bypass the short-lived card result cache (explicit refresh).</summary>
+    public bool Refresh { get; set; }
 }
 
 public static class DashboardApi
@@ -104,19 +107,21 @@ public static class DashboardApi
 
         // ------------------------------------------------------------ data
 
-        api.MapGet("/dashboards/{id}/data", (string id, string? canvasId, string? cards, TenantContext context,
-            MetricEngine metrics, TableEngine tables, ParameterOptionsResolver parameterOptions) =>
+        api.MapGet("/dashboards/{id}/data", (string id, string? canvasId, string? cards, bool? refresh,
+            TenantContext context, MetricEngine metrics, TableEngine tables,
+            ParameterOptionsResolver parameterOptions) =>
         {
             var dashboard = Find(context.Store, id);
             if (dashboard is null) return Results.NotFound(new { error = "看板不存在" });
-            return Evaluate(dashboard, canvasId, context.Store, metrics, tables, parameterOptions, ParseCards(cards));
+            return Evaluate(dashboard, canvasId, context.Store, metrics, tables, parameterOptions, ParseCards(cards),
+                refresh == true, context.Tenant?.Id);
         });
 
         // Evaluates an unsaved dashboard (designer refresh without saving first).
         api.MapPost("/dashboards/data", (DashboardDataRequest request, TenantContext context,
             MetricEngine metrics, TableEngine tables, ParameterOptionsResolver parameterOptions) =>
             Evaluate(request.Dashboard, request.CanvasId, context.Store, metrics, tables, parameterOptions,
-                request.CardIds));
+                request.CardIds, request.Refresh, context.Tenant?.Id));
 
         // ------------------------------------------------------------ images
 
@@ -179,7 +184,8 @@ public static class DashboardApi
                 };
             if (canvases.Count == 0) canvases.Add(new DashboardCanvas { Id = "empty", Name = "空白画布" });
 
-            var evaluator = new DashboardEvaluator(context.Store, metrics, tables, parameterOptions);
+            var evaluator = new DashboardEvaluator(context.Store, metrics, tables, parameterOptions,
+                context.Tenant?.Id);
             var data = new Dictionary<string, Dictionary<string, DashboardCardData>>(StringComparer.OrdinalIgnoreCase);
             using (var db = new DuckDbSession())
             {
@@ -233,7 +239,7 @@ public static class DashboardApi
 
     private static IResult Evaluate(DashboardDefinition dashboard, string? canvasId, ReportStore store,
         MetricEngine metrics, TableEngine tables, ParameterOptionsResolver parameterOptions,
-        IReadOnlyCollection<string>? cardIds = null)
+        IReadOnlyCollection<string>? cardIds = null, bool refresh = false, string? cacheScope = null)
     {
         var canvases = dashboard.Canvases ?? new List<DashboardCanvas>();
         var canvas = canvases.FirstOrDefault(c =>
@@ -243,8 +249,8 @@ public static class DashboardApi
             return Results.Ok(new { canvasId = "", cards = new Dictionary<string, DashboardCardData>() });
 
         using var db = new DuckDbSession();
-        var evaluator = new DashboardEvaluator(store, metrics, tables, parameterOptions);
-        var cards = evaluator.Evaluate(dashboard, canvas, db, cardIds);
+        var evaluator = new DashboardEvaluator(store, metrics, tables, parameterOptions, cacheScope);
+        var cards = evaluator.Evaluate(dashboard, canvas, db, cardIds, refresh);
         return Results.Ok(new
         {
             canvasId = canvas.Id,

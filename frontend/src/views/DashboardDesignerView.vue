@@ -874,7 +874,7 @@ async function load() {
     selectedCanvasId.value = def.canvases?.find((c: any) => c.isStart)?.id || def.canvases?.[0]?.id || ''
     await nextTick()
     fitCanvas()
-    await loadData()
+    await loadData(undefined, true)
   } catch (e: any) {
     notify(e?.message || '加载看板失败')
   } finally {
@@ -885,7 +885,7 @@ async function load() {
 }
 
 /// Evaluates the whole canvas, or only the given cards when ids are passed.
-async function loadData(cardIds?: string[]) {
+async function loadData(cardIds?: string[], refresh = false) {
   if (!dashboard.value || !currentCanvas.value) return
   dataLoading.value = true
   const touched = cardIds?.length
@@ -895,6 +895,7 @@ async function loadData(cardIds?: string[]) {
   try {
     const body: any = { dashboard: dashboard.value, canvasId: currentCanvas.value.id }
     if (cardIds?.length) body.cardIds = cardIds
+    if (refresh) body.refresh = true
     const res = await apiFetch<any>('/api/dashboards/data', {
       method: 'POST',
       body: JSON.stringify(body),
@@ -963,7 +964,7 @@ watch(selectedCanvasId, async () => {
   selectedCardId.value = ''
   await nextTick()
   fitCanvas()
-  await loadData()
+  await loadData(undefined, true)
 })
 
 // ---------------------------------------------------------------- save / export
@@ -983,7 +984,7 @@ async function save(silent = false) {
     }
     dirty.value = false
     if (!silent) notify('已保存')
-    await loadData()
+    await loadData(undefined, true)
     return true
   } catch (e: any) {
     notify(e?.message || '保存失败')
@@ -1228,7 +1229,7 @@ function togglePreview() {
   selectedCardId.value = ''
   nextTick(() => {
     fitCanvas()
-    if (preview.value) loadData()
+    if (preview.value) loadData(undefined, true)
   })
 }
 
