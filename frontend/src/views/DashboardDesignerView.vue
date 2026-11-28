@@ -114,7 +114,7 @@
                   :card="card"
                   :data="cardData[card.id]"
                   :preview="preview"
-                  :loading="dataLoading"
+                  :loading="!!cardLoading[card.id]"
                   :param-value="paramValue(card)"
                   @update:param="(value) => setParam(card, value)"
                 />
@@ -888,6 +888,10 @@ async function load() {
 async function loadData(cardIds?: string[]) {
   if (!dashboard.value || !currentCanvas.value) return
   dataLoading.value = true
+  const touched = cardIds?.length
+    ? cardIds
+    : (currentCanvas.value.cards || []).map((card: any) => card.id)
+  for (const id of touched) cardLoading.value[id] = true
   try {
     const body: any = { dashboard: dashboard.value, canvasId: currentCanvas.value.id }
     if (cardIds?.length) body.cardIds = cardIds
@@ -903,6 +907,7 @@ async function loadData(cardIds?: string[]) {
     notify(e?.message || '数据加载失败')
   } finally {
     dataLoading.value = false
+    for (const id of touched) delete cardLoading.value[id]
   }
 }
 
@@ -912,6 +917,8 @@ let pendingCardIds: string[] | undefined
 /// card id → parameter names its data depends on (from the server), so a parameter change only
 /// refreshes the affected cards instead of the whole canvas.
 const cardDependencies = ref<Record<string, string[]>>({})
+/// Cards currently being (re)loaded — a local refresh only spins the affected cards.
+const cardLoading = ref<Record<string, boolean>>({})
 
 function scheduleData(cardIds?: string[]) {
   if (cardIds?.length) {

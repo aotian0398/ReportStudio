@@ -1,9 +1,10 @@
 <template>
   <div class="dash-card" :style="frameStyle">
     <div class="card-inner" :style="innerStyle">
+      <v-progress-linear v-if="loading && hasData" class="card-refresh-bar" indeterminate color="primary" height="2" />
       <div v-if="card.title" class="card-title">{{ card.title }}</div>
       <div class="card-body">
-        <div v-if="loading" class="card-empty">加载中…</div>
+        <div v-if="loading && !hasData" class="card-empty">加载中…</div>
         <div v-else-if="error" class="card-error">{{ error }}</div>
         <template v-else-if="card.type === 'metric'">
           <div class="metric" :style="{ alignItems: alignItems, textAlign: card.align }">
@@ -149,6 +150,12 @@ function emitParam(value: unknown) {
 }
 
 const metric = computed(() => props.data?.metric)
+
+/// True once this card has data — a refresh keeps the old content visible instead of flashing "加载中".
+const hasData = computed(() => {
+  const data = props.data
+  return !!(data && (data.metric || data.table || data.placeholders || data.paramValue !== undefined))
+})
 const table = computed(() => props.data?.table)
 const error = computed(() => props.data?.error || '')
 
@@ -206,6 +213,7 @@ const imageUrl = computed(() => {
 }
 
 .card-inner {
+  position: relative;
   height: 100%;
   padding: 16px;
   display: flex;
@@ -349,4 +357,11 @@ const imageUrl = computed(() => {
 .param-label {
   font-size: 12px;
   opacity: 0.65;
+}
+.card-refresh-bar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 3;
 }
