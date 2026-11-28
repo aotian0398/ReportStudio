@@ -64,11 +64,12 @@ public sealed class TableEngine
 
         try
         {
+            IReadOnlyDictionary<string, double>? hiddenTotals = null;
             var result = definition.IsSql
                 ? BuildSql(definition, db, parameters, snapshots)
-                : BuildStructured(definition, db, parameters, snapshots, path);
+                : BuildStructured(definition, db, parameters, snapshots, path, out hiddenTotals);
             ApplyDefaultNumberFormat(result, definition);
-            ApplySummaryRow(result, definition, db);
+            ApplySummaryRow(result, definition, db, hiddenTotals);
             return result;
         }
         finally
@@ -82,7 +83,8 @@ public sealed class TableEngine
     /// competes with a data row for a slot — and its cells are aggregated in DuckDB over the
     /// finished result (which is exactly what grouped tables need for a grand total).
     /// </summary>
-    private static void ApplySummaryRow(TableData result, TableDefinition definition, DuckDbSession db)
+    private static void ApplySummaryRow(TableData result, TableDefinition definition, DuckDbSession db,
+        IReadOnlyDictionary<string, double>? hiddenTotals = null)
     {
         var summary = definition.SummaryRow;
         if (summary is null || result.Columns.Count == 0 || result.Rows.Count == 0) return;
@@ -205,9 +207,11 @@ public sealed class TableEngine
                 {
                     var evaluated = ExpressionEvaluator.Evaluate(expression, name =>
                     {
+                        if (hiddenTotals is not null && hiddenTotals.TryGetValue(name, out var hiddenTotal))
+                            return hiddenTotal;
                         var target = result.IndexOf(name);
                         if (target < 0) target = result.IndexOf(Leaf(name));
-                        if (target < 0)
+                        if (target < 0 || target == index)
                             throw new InvalidOperationException($"列「{name}」不在表格结果中");
                         return ColumnTotal(target);
                     });
@@ -387,8 +391,9 @@ public sealed class TableEngine
     // ---------------------------------------------------------------- structured
 
     private TableData BuildStructured(TableDefinition definition, DuckDbSession db, IReadOnlyDictionary<string, string>? parameters,
-        SnapshotContext? snapshots, HashSet<string> tablePath)
+        SnapshotContext? snapshots, HashSet<string> tablePath, out IReadOnlyDictionary<string, double>? hiddenTotals)
     {
+        hiddenTotals = null;
         var (scope, joinWarnings) = LoadScope(definition, db, parameters, snapshots, tablePath);
         var columns = definition.Columns ?? new List<TableColumn>();
         if (columns.Count == 0)
@@ -433,6 +438,38 @@ public sealed class TableEngine
         if (select.Count == 0)
             throw new InvalidOperationException($"表格「{definition.Name}」至少需要一个明细列或聚合列。");
 
+        // Expression columns may read a joined source field as "alias.field" even when that field is
+        // not an output column (e.g. 年网格 = 周网格 + ds_lastweek.年网格). Add those fields to the
+        // query as hidden columns so the expressions can use them without polluting the output.
+        var hiddenRefs = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        var hiddenSelect = new List<string>();
+        foreach (var column in columns.Where(c => c.IsExpression && !string.IsNullOrWhiteSpace(c.Expression)))
+        {
+            var current = result.IndexOf((column.Name ?? "").Trim());
+            foreach (var reference in AliasReferences(column.Expression!))
+            {
+                if (hiddenRefs.ContainsKey(reference)) continue;
+                var dot = reference.IndexOf('.');
+                if (dot <= 0) continue;
+                var alias = reference[..dot].Trim();
+                var field = reference[(dot + 1)..].Trim();
+                var source = scope.FirstOrDefault(s => string.Equals(s.Alias, alias, StringComparison.OrdinalIgnoreCase));
+                if (source is null || source.Table.IndexOf(field) < 0) continue;
+
+                var visible = result.IndexOf(Leaf(field));
+                if (visible >= 0 && visible != current) continue;
+
+                var hiddenName = $"__expr_hidden_{hiddenRefs.Count}";
+                hiddenRefs[reference] = hiddenRefs.Count;
+                var fieldSql = $"{DuckDbSession.Q(source.Alias)}.{DuckDbSession.Q(field)}";
+                // Grouped tables need an aggregate around the joined field (the joined key is unique
+                // per group in practice, so ANY_VALUE matches the row the table shows).
+                if (definition.IsGrouped) fieldSql = $"ANY_VALUE({fieldSql})";
+                hiddenSelect.Add($"{fieldSql} AS {DuckDbSession.Q(hiddenName)}");
+            }
+        }
+        select.AddRange(hiddenSelect);
+
         // Snapshot columns are appended before ordering and expressions, so both can reference them.
         var compareSources = AppendCompareColumns(result, definition, snapshots, out var compareIndexes);
 
@@ -450,6 +487,7 @@ public sealed class TableEngine
                   $"{GroupClause(definition, scope)} {OrderClause(definition, result, orderIndex, orderInMemory, scope)}";
         if (limitInSql && definition.Limit is > 0) sql += $" LIMIT {definition.Limit.Value}";
 
+        var hiddenRows = new List<object?[]>();
         foreach (var raw in db.Query(sql.Trim(), args.ToArray()))
         {
             var row = new object?[result.Columns.Count];
@@ -459,6 +497,14 @@ public sealed class TableEngine
                 row[target] = ConvertValue(raw[i], result.Columns[target].Type);
             }
             result.Rows.Add(row);
+
+            var hidden = new object?[hiddenSelect.Count];
+            for (var h = 0; h < hidden.Length; h++)
+            {
+                var offset = sqlIndexes.Count + h;
+                hidden[h] = offset < raw.Length ? raw[offset] : null;
+            }
+            hiddenRows.Add(hidden);
         }
 
         if (compareSources.Count > 0)
@@ -467,8 +513,18 @@ public sealed class TableEngine
         foreach (var index in expressionIndexes)
         {
             var column = columns.First(c => string.Equals(c.Name?.Trim(), result.Columns[index].Name, StringComparison.OrdinalIgnoreCase));
-            FillExpression(result, index, column, expressionIndexes);
+            FillExpression(result, index, column, expressionIndexes, hiddenRefs, hiddenRows);
         }
+
+        var totals = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (reference, hiddenIndex) in hiddenRefs)
+        {
+            var total = 0d;
+            foreach (var hidden in hiddenRows)
+                total += ToNumberOrZero(hiddenIndex < hidden.Length ? hidden[hiddenIndex] : null);
+            totals[reference] = total;
+        }
+        hiddenTotals = totals;
 
         if (orderInMemory) SortInMemory(result, orderIndex, definition.Descending);
         if (!limitInSql) TrimToLimit(result, definition.Limit);
@@ -909,7 +965,8 @@ public sealed class TableEngine
 
     // ---------------------------------------------------------------- expressions
 
-    private static void FillExpression(TableData result, int index, TableColumn column, List<int> expressionIndexes)
+    private static void FillExpression(TableData result, int index, TableColumn column, List<int> expressionIndexes,
+        IReadOnlyDictionary<string, int>? hiddenRefs = null, IReadOnlyList<object?[]>? hiddenRows = null)
     {
         var expression = column.Expression!;
         var indexByName = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
@@ -923,28 +980,49 @@ public sealed class TableEngine
             indexByLeaf.TryAdd(Leaf(name), i);
         }
 
-        int Resolve(string reference) =>
-            indexByName.TryGetValue(reference, out var exact)
-                ? exact
-                : indexByLeaf.TryGetValue(Leaf(reference), out var leaf) ? leaf : -1;
+        int ResolveVisible(string reference)
+        {
+            if (indexByName.TryGetValue(reference, out var exact)) return exact;
+            if (indexByLeaf.TryGetValue(Leaf(reference), out var leaf) && leaf != index) return leaf;
+            return -1;
+        }
+
+        int Resolve(string reference)
+        {
+            if (hiddenRefs is not null && hiddenRefs.TryGetValue(reference, out var hidden)) return -2 - hidden;
+            return ResolveVisible(reference);
+        }
+
+        object? Cell(string reference, object?[] row, int rowIndex)
+        {
+            var resolved = Resolve(reference);
+            if (resolved < 0)
+            {
+                var hidden = -resolved - 2;
+                var hiddenRow = hiddenRows is not null && rowIndex < hiddenRows.Count ? hiddenRows[rowIndex] : null;
+                return hiddenRow is not null && hidden < hiddenRow.Length ? hiddenRow[hidden] : null;
+            }
+            return row[resolved];
+        }
 
         foreach (var reference in ExpressionEvaluator.References(expression))
         {
             var refIndex = Resolve(reference);
-            if (refIndex < 0)
+            var visible = refIndex >= 0 ? refIndex : -1;
+            if (visible < 0 && hiddenRefs is null)
                 throw new InvalidOperationException($"列「{column.Name}」的表达式引用了不存在的列：{reference}");
-            if (refIndex > index && expressionIndexes.Contains(refIndex))
+            if (visible >= 0 && visible > index && expressionIndexes.Contains(visible))
                 throw new InvalidOperationException($"列「{column.Name}」只能引用它前面的表达式列：{reference}");
+            if (visible < 0 && !(hiddenRefs?.ContainsKey(reference) ?? false))
+                throw new InvalidOperationException($"列「{column.Name}」的表达式引用了不存在的列：{reference}");
         }
 
-        foreach (var row in result.Rows)
+        for (var r = 0; r < result.Rows.Count; r++)
         {
+            var row = result.Rows[r];
             var evalResult = ExpressionEvaluator.Evaluate(expression, key =>
             {
-                var target = Resolve(key);
-                if (target < 0)
-                    throw new InvalidOperationException($"列「{column.Name}」的表达式引用了不存在的列：{key}");
-                var cell = row[target];
+                var cell = Cell(key, row, r);
                 if (cell is null) return 0d;
                 if (cell is double d) return d;
                 if (cell is long l) return l;
@@ -960,6 +1038,60 @@ public sealed class TableEngine
             else
                 row[index] = Convert.ToDouble(evalResult, CultureInfo.InvariantCulture);
         }
+    }
+
+    /// <summary>Identifiers that look like "alias.field" in an expression (bracketed or bare).</summary>
+    private static IEnumerable<string> AliasReferences(string expression)
+    {
+        var found = new List<string>();
+        var i = 0;
+        while (i < expression.Length)
+        {
+            var ch = expression[i];
+            if (ch == '"' || ch == '\'')
+            {
+                var quote = ch;
+                i++;
+                while (i < expression.Length)
+                {
+                    if (expression[i] == '\\' && i + 1 < expression.Length) { i += 2; continue; }
+                    if (expression[i] == quote) { i++; break; }
+                    i++;
+                }
+                continue;
+            }
+            if (ch == '[')
+            {
+                var end = expression.IndexOf(']', i + 1);
+                if (end < 0) break;
+                var inner = expression[(i + 1)..end].Trim();
+                if (inner.Contains('.')) found.Add(inner);
+                i = end + 1;
+                continue;
+            }
+            if (char.IsLetterOrDigit(ch) || ch == '_' || ch == '.' || ch > 127)
+            {
+                var start = i;
+                while (i < expression.Length &&
+                       (char.IsLetterOrDigit(expression[i]) || expression[i] == '_' || expression[i] == '.' || expression[i] > 127))
+                    i++;
+                var token = expression[start..i];
+                if (token.Contains('.') && !char.IsDigit(token[0])) found.Add(token);
+                continue;
+            }
+            i++;
+        }
+        return found;
+    }
+
+    private static double ToNumberOrZero(object? value)
+    {
+        if (value is null) return 0d;
+        if (value is double d) return d;
+        if (value is long l) return l;
+        if (value is bool b) return b ? 1d : 0d;
+        return double.TryParse(Convert.ToString(value, CultureInfo.InvariantCulture), NumberStyles.Any,
+            CultureInfo.InvariantCulture, out var parsed) ? parsed : 0d;
     }
 
     // ---------------------------------------------------------------- ordering

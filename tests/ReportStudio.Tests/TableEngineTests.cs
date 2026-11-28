@@ -995,4 +995,52 @@ public class TableEngineTests
         Assert.Equal("总计", Convert.ToString(summary[0]));
         Assert.Equal(Convert.ToDouble(summary[1]) / 2, Convert.ToDouble(summary[2]));
     }
+
+    [Fact]
+    public void Expression_columns_can_read_a_joined_field_with_the_same_name_as_the_column()
+    {
+        using var env = new TestEnv();
+        env.Store.Tables.Add(new TableDefinition
+        {
+            Id = "tbl_prev_count",
+            Name = "上期",
+            SourceId = TestEnv.SourceId,
+            GroupBy = "类别",
+            Columns = { new TableColumn { Name = "条数", Kind = "agg", Agg = "count" } }
+        });
+
+        var definition = new TableDefinition
+        {
+            Id = "tbl_self_leaf",
+            Name = "同名引用",
+            SourceId = TestEnv.SourceId,
+            GroupBy = "ds_test.类别",
+            Joins =
+            {
+                new TableJoin
+                {
+                    Kind = "table", SourceId = "tbl_prev_count", Alias = "prev", Type = "left",
+                    On = { new JoinField { Left = "ds_test.类别", Right = "prev.类别" } }
+                }
+            },
+            Columns =
+            {
+                new TableColumn { Name = "数量", Kind = "agg", Agg = "sum", Field = "数量" },
+                new TableColumn { Name = "条数", Kind = "expression", Expression = "prev.条数 + 1" }
+            },
+            SummaryRow = new TableSummaryRow { Label = "总计", Position = "top" }
+        };
+
+        var data = Build(env, definition);
+
+        // 顶部汇总行 + 分组：甲 2 行、乙 1 行
+        Assert.Equal(3, data.Rows.Count);
+        Assert.Equal("总计", Convert.ToString(data.Rows[0][0]));
+        Assert.Equal(4d, Convert.ToDouble(data.Rows[0][2]));   // (2 + 1) + 1
+
+        var byCategory = data.Rows.Skip(1)
+            .ToDictionary(row => Convert.ToString(row[0]) ?? "", row => row);
+        Assert.Equal(3d, Convert.ToDouble(byCategory["甲"][2]));
+        Assert.Equal(2d, Convert.ToDouble(byCategory["乙"][2]));
+    }
 }
