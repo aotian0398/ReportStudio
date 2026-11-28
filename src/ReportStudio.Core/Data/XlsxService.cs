@@ -864,7 +864,7 @@ public sealed class XlsxService
             var withoutValue = (optional ?? new HashSet<string>())
                 .Where(name => parameters is null ||
                                !parameters.TryGetValue(name, out var value) ||
-                               string.IsNullOrWhiteSpace(value))
+                               SqlText.IsEmptyValue(value))
                 .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
             var active = withoutValue.Count == 0

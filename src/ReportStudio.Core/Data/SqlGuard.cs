@@ -265,7 +265,7 @@ public static class SqlText
     /// Replaces <c>{{p:name}}</c> with the raw value (no quoting) — used for in-memory
     /// comparisons such as a datasource row filter, where the value is compared directly.
     /// </summary>
-    private static bool TryArray(string text, out List<string> values)
+    private static bool TryArray(string text, out List<string> values, bool allowEmpty = false)
     {
         values = new List<string>();
         try
@@ -274,7 +274,7 @@ public static class SqlText
                 new System.Text.Json.JsonSerializerOptions { PropertyNameCaseInsensitive = true });
             if (parsed is null) return false;
             values = parsed.Select(item => (item ?? "").Trim()).Where(item => item.Length > 0).ToList();
-            return values.Count > 0;
+            return values.Count > 0 || allowEmpty;
         }
         catch
         {
@@ -282,13 +282,21 @@ public static class SqlText
         }
     }
 
-    /// <summary>True when a parameter value is a JSON array (multi-select enum).</summary>
+    /// <summary>True when a parameter value is a JSON array (multi-select enum), including "[]".</summary>
     public static bool IsMultiValue(string? value) =>
         !string.IsNullOrWhiteSpace(value) && value.Trim().StartsWith("[", StringComparison.Ordinal) &&
-        TryArray(value.Trim(), out _);
+        TryArray(value.Trim(), out _, allowEmpty: true);
+
+    /// <summary>
+    /// A parameter value that carries no selection: blank, or a multi-select array with no
+    /// non-empty item. Used so "全部" drops optional conditions instead of comparing to ''.
+    /// </summary>
+    public static bool IsEmptyValue(string? value) =>
+        string.IsNullOrWhiteSpace(value) ||
+        (IsMultiValue(value) && MultiValues(value).Count == 0);
 
     public static IReadOnlyList<string> MultiValues(string? value) =>
-        IsMultiValue(value) && TryArray(value!.Trim(), out var values)
+        IsMultiValue(value) && TryArray(value!.Trim(), out var values, allowEmpty: true)
             ? values
             : string.IsNullOrWhiteSpace(value) ? Array.Empty<string>() : new[] { value.Trim() };
 
@@ -326,8 +334,8 @@ public static class SqlText
 
         // A multi-select enum stores its values as a JSON array: render "IN ('a','b')" fragments
         // as comma-separated literals so the SQL can use IN ({{p:x}}).
-        if (text.StartsWith("[", StringComparison.Ordinal) && TryArray(text, out var many))
-            return string.Join(", ", many.Select(item => Literal(name, item, type)));
+        if (text.StartsWith("[", StringComparison.Ordinal) && TryArray(text, out var many, allowEmpty: true))
+            return many.Count == 0 ? "NULL" : string.Join(", ", many.Select(item => Literal(name, item, type)));
         switch ((type ?? "").Trim().ToLowerInvariant())
         {
             case "number":
@@ -373,7 +381,7 @@ public static class SqlText
         var dropped = optional
             .Where(name => parameters is null ||
                            !parameters.TryGetValue(name, out var value) ||
-                           string.IsNullOrWhiteSpace(value))
+                           IsEmptyValue(value))
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
         if (dropped.Count == 0) return Substitute(where, parameters, types);
 

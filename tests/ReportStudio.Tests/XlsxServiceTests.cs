@@ -987,4 +987,29 @@ public class XlsxServiceTests
 
         Assert.Single(new XlsxService(env.Files).Read(source).Rows);
     }
+
+    [Fact]
+    public void Empty_multi_select_means_all_for_in_filters()
+    {
+        using var env = new TestEnv();
+        env.Store.Save(new ParameterDefinition
+        {
+            Id = "p_multi_filter", Name = "cat", Project = "默认项目", Type = "enum",
+            Multiple = true, Optional = true, Options = { "甲", "乙" }
+        });
+        var source = new DataSourceDefinition
+        {
+            Id = "ds_multi_filter",
+            Name = "多选筛选",
+            FilePath = "samples/测试明细.xlsx",
+            Sheet = "明细",
+            Filters = { new FilterDefinition { Field = "类别", Operator = "in", Value = "{{p:cat}}" } }
+        };
+        var xlsx = new XlsxService(env.Files, env.Store);
+
+        // 全部：空数组不参与过滤
+        Assert.Equal(3, xlsx.Read(source, new Dictionary<string, string> { ["cat"] = "[]" }).Rows.Count);
+        Assert.Equal(2, xlsx.Read(source, new Dictionary<string, string> { ["cat"] = "[\"甲\"]" }).Rows.Count);
+        Assert.Equal(3, xlsx.Read(source, new Dictionary<string, string> { ["cat"] = "[\"甲\",\"乙\"]" }).Rows.Count);
+    }
 }

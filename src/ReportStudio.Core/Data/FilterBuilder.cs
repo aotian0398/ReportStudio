@@ -94,7 +94,7 @@ public static class FilterBuilder
         {
             if (!optional.Contains(name)) continue;
             if (parameters is null || !parameters.TryGetValue(name, out var current) ||
-                string.IsNullOrWhiteSpace(current))
+                SqlText.IsEmptyValue(current))
                 return true;
         }
         return false;

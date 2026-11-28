@@ -220,4 +220,22 @@ public class SqlGuardTests
         Assert.True(SqlText.IsMultiValue("[\"A\"]"));
         Assert.False(SqlText.IsMultiValue("A"));
     }
+
+    [Fact]
+    public void Empty_multi_select_counts_as_no_value()
+    {
+        Assert.True(SqlText.IsEmptyValue("[]"));
+        Assert.True(SqlText.IsEmptyValue("[\"\"]"));
+        Assert.True(SqlText.IsEmptyValue(""));
+        Assert.False(SqlText.IsEmptyValue("[\"甲\"]"));
+        Assert.False(SqlText.IsEmptyValue("甲"));
+
+        var optional = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "cat" };
+        var parameters = new Dictionary<string, string> { ["cat"] = "[]" };
+
+        Assert.Equal("", SqlText.WhereFragment("\"类别\" = {{p:cat}}", parameters, null, optional));
+        Assert.Equal("\"类别\" IN ('甲')",
+            SqlText.WhereFragment("\"类别\" IN ({{p:cat}})",
+                new Dictionary<string, string> { ["cat"] = "[\"甲\"]" }, null, optional));
+    }
 }
