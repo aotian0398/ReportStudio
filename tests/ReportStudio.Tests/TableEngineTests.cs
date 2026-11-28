@@ -941,4 +941,58 @@ public class TableEngineTests
         Assert.Equal(2, engine.Build(definition, db,
             new Dictionary<string, string> { ["category"] = "甲" }).Rows.Count);
     }
+
+    [Fact]
+    public void Expression_columns_can_reference_joined_fields_by_alias()
+    {
+        using var env = new TestEnv();
+        var definition = new TableDefinition
+        {
+            Id = "tbl_expr_alias",
+            Name = "表达式别名",
+            SourceId = TestEnv.SourceId,
+            GroupBy = "类别",
+            Columns =
+            {
+                new TableColumn { Name = "数量", Kind = "agg", Agg = "sum", Field = "数量" },
+                new TableColumn { Name = "半量", Kind = "expression", Expression = "ds_test.数量 / 2" },
+                new TableColumn { Name = "半量2", Kind = "expression", Expression = "[ds_test.数量] / 2" }
+            }
+        };
+
+        var data = Build(env, definition);
+
+        Assert.Equal(2, data.Rows.Count);
+        foreach (var row in data.Rows)
+        {
+            var total = Convert.ToDouble(row[1]);
+            Assert.Equal(total / 2, Convert.ToDouble(row[2]));
+            Assert.Equal(total / 2, Convert.ToDouble(row[3]));
+        }
+    }
+
+    [Fact]
+    public void Summary_row_recomputes_expression_columns_with_alias_references()
+    {
+        using var env = new TestEnv();
+        var definition = new TableDefinition
+        {
+            Id = "tbl_expr_alias_sum",
+            Name = "别名汇总",
+            SourceId = TestEnv.SourceId,
+            GroupBy = "类别",
+            Columns =
+            {
+                new TableColumn { Name = "数量", Kind = "agg", Agg = "sum", Field = "数量" },
+                new TableColumn { Name = "半量", Kind = "expression", Expression = "ds_test.数量 / 2" }
+            },
+            SummaryRow = new TableSummaryRow { Label = "总计", Position = "top" }
+        };
+
+        var data = Build(env, definition);
+
+        var summary = data.Rows[0];
+        Assert.Equal("总计", Convert.ToString(summary[0]));
+        Assert.Equal(Convert.ToDouble(summary[1]) / 2, Convert.ToDouble(summary[2]));
+    }
 }

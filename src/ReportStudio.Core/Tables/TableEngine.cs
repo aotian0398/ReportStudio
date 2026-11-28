@@ -206,6 +206,7 @@ public sealed class TableEngine
                     var evaluated = ExpressionEvaluator.Evaluate(expression, name =>
                     {
                         var target = result.IndexOf(name);
+                        if (target < 0) target = result.IndexOf(Leaf(name));
                         if (target < 0)
                             throw new InvalidOperationException($"列「{name}」不在表格结果中");
                         return ColumnTotal(target);
@@ -912,11 +913,25 @@ public sealed class TableEngine
     {
         var expression = column.Expression!;
         var indexByName = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-        for (var i = 0; i < result.Columns.Count; i++) indexByName[result.Columns[i].Name] = i;
+        var indexByLeaf = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        for (var i = 0; i < result.Columns.Count; i++)
+        {
+            var name = result.Columns[i].Name;
+            indexByName[name] = i;
+            // Expressions may reference a joined source's field as "alias.field"; the alias is not
+            // part of the result, so fall back to the leaf column name.
+            indexByLeaf.TryAdd(Leaf(name), i);
+        }
+
+        int Resolve(string reference) =>
+            indexByName.TryGetValue(reference, out var exact)
+                ? exact
+                : indexByLeaf.TryGetValue(Leaf(reference), out var leaf) ? leaf : -1;
 
         foreach (var reference in ExpressionEvaluator.References(expression))
         {
-            if (!indexByName.TryGetValue(reference, out var refIndex))
+            var refIndex = Resolve(reference);
+            if (refIndex < 0)
                 throw new InvalidOperationException($"列「{column.Name}」的表达式引用了不存在的列：{reference}");
             if (refIndex > index && expressionIndexes.Contains(refIndex))
                 throw new InvalidOperationException($"列「{column.Name}」只能引用它前面的表达式列：{reference}");
@@ -926,7 +941,10 @@ public sealed class TableEngine
         {
             var evalResult = ExpressionEvaluator.Evaluate(expression, key =>
             {
-                var cell = row[indexByName[key]];
+                var target = Resolve(key);
+                if (target < 0)
+                    throw new InvalidOperationException($"列「{column.Name}」的表达式引用了不存在的列：{key}");
+                var cell = row[target];
                 if (cell is null) return 0d;
                 if (cell is double d) return d;
                 if (cell is long l) return l;
