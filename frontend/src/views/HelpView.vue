@@ -46,6 +46,10 @@
             <p class="help-tip">
               默认租户自带一套「设备巡检」样例（数据源、度量值、表格、模板），可以直接点「生成报告」体验完整流程。
             </p>
+            <p class="help-tip">
+              正式项目建议先建项目、再定义参数（见「项目与参数」一节），这样数据源 SQL 里的 <code v-pre>{{p:名称}}</code>
+              才有定义可引用。
+            </p>
           </v-card-text>
         </v-card>
 
@@ -71,7 +75,27 @@
             <ul class="help-list">
               <li>MySQL / MariaDB：填连接字符串，选择表或直接写查询 SQL；建议使用只读账号。</li>
               <li>SQLite：上传 <code>.db / .sqlite</code> 文件，或使用连接字符串。</li>
+              <li>PostgreSQL：填连接字符串（<code>Host=…;Port=5432;Database=…;Username=…;Password=…</code>），
+                  选择表或写查询 SQL；「读取表」会列出 public schema 下的表与视图。</li>
               <li>可设置读取行数上限，超大表建议先在 SQL 里过滤。</li>
+            </ul>
+
+            <h3>列类型、计算列与显示</h3>
+            <ul class="help-list">
+              <li>「读取列」读取源文件或数据库的列并保存成数据源快照，之后打开编辑不用重新读取。</li>
+              <li>每列可以指定类型：文本 / 数字 / 日期 / 时间 / 时间戳 / 布尔，覆盖自动推断。</li>
+              <li>每列右侧的勾选控制「是否显示」；不显示只影响输出，行筛选和计算列仍然可以使用这些列。</li>
+              <li>「计算列」按 DuckDB 表达式新增一列（如 <code>CAST("登记时间" AS DATE)</code>）；
+                  它在列类型转换<b>之后</b>执行，可以直接使用改好的类型。</li>
+            </ul>
+
+            <h3>行筛选与 WHERE 片段</h3>
+            <ul class="help-list">
+              <li>行筛选是可视化条件（字段 / 操作符 / 值），支持 <code>in</code>、<code>contains</code> 等。</li>
+              <li>「WHERE 片段」写更复杂的条件，例如 <code v-pre>"所属站点" IN ({{p:站点}})</code>。</li>
+              <li>日期列按<b>天</b>比较：筛 <code>2025-11-18</code> 能匹配当天任意时间，也接受 <code>2025/11/18</code>。</li>
+              <li>勾选「可选参数」的参数留空就是「全部」，相关条件会自动去掉（行筛选、WHERE 片段、度量值/表格筛选都生效）。</li>
+              <li>预览弹窗里可以给参数临时填值；不填则使用参数默认值。</li>
             </ul>
 
             <h3>每周/每月换数据</h3>
@@ -112,6 +136,13 @@
             <p>筛选值、表达式里可以引用生成时填写的参数：</p>
             <pre v-pre class="help-code">检测日期 &gt;= {{p:startDate}}
 管理单位 = {{p:org}}</pre>
+            <ul class="help-list">
+              <li>参数是<b>项目级</b>定义：在「项目管理」卡片或左侧项目树的「参数」节点维护。</li>
+              <li>类型：数值 / 文本 / 布尔 / 日期 / 枚举；可设默认值、说明，枚举可选「允许多选」。</li>
+              <li>枚举选项可以手填，也可以「来自数据源某列的去重值」，读取时实时取。</li>
+              <li>勾选「可选参数」后，留空即「全部」，筛选条件会自动跳过；多选留空同理。</li>
+              <li>保存数据源 / 度量值 / 表格时会校验：<code v-pre>{{p:名称}}</code> 必须是当前项目已定义的参数。</li>
+            </ul>
 
             <h3>显示格式</h3>
             <ul class="help-list">
@@ -146,6 +177,19 @@
               SQL 中用双引号按 ID 引用，例如 <code v-pre>SELECT * FROM "ds_devices"</code>。
             </p>
 
+            <h3>列顺序与表达式引用</h3>
+            <ul class="help-list">
+              <li>列定义每行的 ↑ / ↓ 调整输出顺序，顺序就是预览、报表和看板表格卡的列顺序。</li>
+              <li>表达式列可以引用关联来源的字段，写成 <code>别名.字段</code>；字段名与列名同名也不会误判循环引用。</li>
+              <li>表达式列只能引用它<b>前面</b>的表达式列，需要时把被引用的列上移。</li>
+            </ul>
+
+            <h3>汇总行</h3>
+            <ul class="help-list">
+              <li>汇总行可放在表首或表末，标签列可配置（例如「供电公司」列显示「总计」）。</li>
+              <li>数值列自动求和；表达式列按<b>同一表达式</b>用合计值重算，占比/合格率不会变成逐行累加。</li>
+            </ul>
+
             <h3>数字格式</h3>
             <ul class="help-list">
               <li>「数字列默认格式」作用于所有没单独设格式的数字列，SQL 模式也生效。</li>
@@ -168,6 +212,19 @@
             <ul class="help-list">
               <li><code>m:</code> 后接度量值 ID（也兼容名称）。</li>
               <li><code>|</code> 后是本次显示的格式，省略时使用度量值自身格式。</li>
+            </ul>
+
+            <h3>条件前缀 / 后缀</h3>
+            <pre v-pre class="help-code">{{m:m_change|&gt;0:增加|&lt;0:减少|0.00}}
+{{m:m_change|&gt;0:{}↑|&lt;0:{}↓|0}}
+{{m:m_total|post:个}}
+{{m:m_change|&gt;0:增加|0.00|post: 条}}</pre>
+            <ul class="help-list">
+              <li>条件片段：<code>&gt;0:增加</code>、<code>&gt;=0:正常</code>、<code>&lt;0:减少</code>、<code>=0:持平</code>、<code>else:其他</code>，按顺序匹配。</li>
+              <li>命中条件时数值取绝对值，由文字表达方向：-8 输出「减少8.00」。</li>
+              <li>文字里用 <code>{}</code> 指定数字位置即可做后缀：<code>&gt;0:{}↑</code> → 「12↑」；<code>&gt;0:增加{}个</code> → 「增加12个」。</li>
+              <li><code>pre:共</code> / <code>post:个</code> 是固定前后缀，可与格式、条件一起用，例如「共12个」。</li>
+              <li><code>prev</code> / <code>yoy</code> / <code>prevDiff</code> / <code>yoyDiff</code> / <code>prevPct</code> / <code>yoyPct</code> 同样支持条件片段。</li>
             </ul>
 
             <h3>参数与时间</h3>
@@ -287,9 +344,31 @@
           </v-card-text>
         </v-card>
 
+        <!-- 项目与参数 -->
+        <v-card id="parameters" class="help-section" variant="outlined">
+          <v-card-title>8. 项目与参数</v-card-title>
+          <v-card-text>
+            <p>
+              项目是内容的分类方式：数据源、度量值、表格、模板、看板和参数都归属于某个项目。
+              左侧「项目管理」树按项目列出各类数量，点击可以只看该项目的列表。
+            </p>
+            <ul class="help-list">
+              <li>新建内容时选择所属项目；项目改名会自动带走内部所有定义。</li>
+              <li>删除非空项目会把内容移动到「默认项目」，不会丢数据。</li>
+              <li><b>参数是项目级定义</b>：在项目卡片右下角的「参数」按钮，或左侧项目树的「参数」节点维护。</li>
+              <li>参数有类型（数值 / 文本 / 布尔 / 日期 / 枚举）、默认值、说明；枚举可允许多选、选项可来自数据源某列的去重值。</li>
+              <li>数据源、度量值、表格里写 <code v-pre>{{p:名称}}</code> 引用参数；保存时会校验参数是否在当前项目定义过。</li>
+              <li>同一个参数名在不同项目里互不影响；跨项目引用会报「参数未定义」。</li>
+            </ul>
+            <p class="help-tip">
+              建议顺序：先建项目 → 定义参数 → 配数据源（可用参数做筛选）→ 建度量值/表格 → 做看板或模板。
+            </p>
+          </v-card-text>
+        </v-card>
+
         <!-- 看板 -->
         <v-card id="dashboards" class="help-section" variant="outlined">
-          <v-card-title>8. 看板设计</v-card-title>
+          <v-card-title>9. 看板设计</v-card-title>
           <v-card-text>
             <p>入口：顶部导航「看板」→ 新建看板，或打开已有看板继续设计。</p>
 
@@ -304,8 +383,11 @@
             <h3>卡片类型</h3>
             <ul class="help-list">
               <li><b>数字卡片</b>：绑定标量度量值，可设置格式、前后缀、数值字号和颜色。</li>
-              <li><b>图表卡片</b>：绑定分组序列度量值，支持柱状图、折线图、面积图、饼图、环形图。</li>
+              <li><b>图表卡片</b>：数据来源可以选「度量值」（分组序列）或「表格」（分类列 + 数值列）；
+                  支持柱状图、横向柱状图、折线图、面积图、饼图、环形图、散点图、气泡图。</li>
               <li><b>表格卡片</b>：绑定表格，设置最大行数和字号。</li>
+              <li><b>参数输入卡片</b>：绑定项目参数，按参数类型显示数值框 / 文本框 / 开关 / 日期 / 下拉（枚举可多选），
+                  改值只刷新依赖该参数的卡片。</li>
               <li><b>文本卡片</b>：静态文本，支持字号、颜色、加粗、斜体、对齐。</li>
               <li><b>图像卡片</b>：上传 PNG / JPG / GIF / WEBP（≤ 12 MB），可选裁剪填满或完整显示。</li>
             </ul>
@@ -315,9 +397,17 @@
               在卡片属性的「点击跳转到画布」里选择目标画布。预览和导出的 HTML 中，点击该卡片就会切换到目标画布。
             </p>
 
+            <h3>刷新与缓存</h3>
+            <ul class="help-list">
+              <li>修改卡片属性只重算当前卡片；修改参数只重算引用该参数的卡片，其余卡片保留原数据。</li>
+              <li>同一张看板的结果会在服务端缓存 <b>10 秒</b>，多人同时打开或重复刷新会直接复用。</li>
+              <li>打开看板、切换画布、进入预览都会强制刷新，不必担心看到旧数据。</li>
+            </ul>
+
             <h3>预览与导出</h3>
             <ul class="help-list">
               <li>右上角「预览」会隐藏编辑面板，按实际效果浏览并测试画布跳转。</li>
+              <li>预览时工具栏可以收起（右上角 ⌃），鼠标移到窗口顶部边缘或按 Esc 重新显示。</li>
               <li><b>当前画布 · HTML</b>：单页离线文件，图片内嵌为 base64，可直接发给别人打开。</li>
               <li><b>全部画布 · HTML</b>：带画布导航的多页文件。</li>
               <li><b>当前画布 · PDF</b>：需要服务器安装 Chromium / Edge / Chrome（可配置 <code>Pdf:ChromiumPath</code>），按画布像素尺寸输出单页 PDF。</li>
@@ -332,7 +422,7 @@
 
         <!-- 租户与成员 -->
         <v-card id="tenants" class="help-section" variant="outlined">
-          <v-card-title>9. 租户与成员</v-card-title>
+          <v-card-title>10. 租户与成员</v-card-title>
           <v-card-text>
             <p>每个客户是一个独立租户，数据源、度量值、表格、模板、看板、任务和快照都互相隔离。</p>
 
@@ -365,7 +455,7 @@
 
         <!-- FAQ -->
         <v-card id="faq" class="help-section" variant="outlined">
-          <v-card-title>10. 常见问题</v-card-title>
+          <v-card-title>11. 常见问题</v-card-title>
           <v-card-text>
             <h3>新账号为什么会看到设备巡检样例？</h3>
             <p>
@@ -392,6 +482,23 @@
             <h3>上传的 Excel 超过 64 MB？</h3>
             <p>先在 Excel 里拆分或删除无用列/行；服务端上限由部署配置决定。</p>
 
+            <h3>改了参数，看板为什么只刷新几张卡片？</h3>
+            <p>
+              系统会分析每张卡片依赖哪些参数，参数变化时只重算相关卡片，其它卡片保留原数据（顶部只出现一条细进度条）。
+              打开看板、切换画布、进入预览都会强制整板刷新。
+            </p>
+
+            <h3>数据源预览提示「模板参数未提供」？</h3>
+            <p>
+              说明 SQL 或筛选里用了 <code v-pre>{{p:名称}}</code>，但没有给值也没有默认值。给参数设一个默认值，
+              或在预览弹窗里填值即可；勾选「可选参数」的参数留空会当作「全部」。
+            </p>
+
+            <h3>为什么某个参数在另一个项目里用不了？</h3>
+            <p>
+              参数是项目级定义。请在目标项目里新增同名参数，或到参数页把该参数改到目标项目（注意改项目后原项目里引用它的 SQL 会报未定义）。
+            </p>
+
             <h3>账号与权限</h3>
             <ul class="help-list">
               <li>第一个注册的账号是平台管理员，可以管理租户与用户（禁用/启用、重置密码）。</li>
@@ -403,7 +510,7 @@
 
         <!-- 联系 -->
         <v-card id="contact" class="help-section" variant="outlined">
-          <v-card-title>11. 联系支持</v-card-title>
+          <v-card-title>12. 联系支持</v-card-title>
           <v-card-text>
             <p>遇到问题请联系平台管理员：</p>
             <p class="help-contact">
@@ -429,6 +536,7 @@ const toc = [
   { id: 'templates', title: '模板标签' },
   { id: 'compare', title: '环比与同比' },
   { id: 'generate', title: '生成与下载' },
+  { id: 'parameters', title: '项目与参数' },
   { id: 'dashboards', title: '看板设计' },
   { id: 'tenants', title: '租户与成员' },
   { id: 'faq', title: '常见问题' },
