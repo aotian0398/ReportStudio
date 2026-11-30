@@ -313,9 +313,11 @@
                   variant="tonal"
                   color="primary"
                   class="cursor-pointer"
+                  :title="`插入 [${m.id}]`"
                   @click="insertRef(m.id)"
                 >
-                  [{{ m.id }}]
+                  {{ m.name }}
+                  <span class="text-caption ml-1" style="opacity: 0.65">（{{ m.id }}）</span>
                 </v-chip>
                 <span v-if="!refMetrics.length" class="text-caption rs-muted">（暂无可引用的基础/序列度量）</span>
               </div>

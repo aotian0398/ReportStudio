@@ -231,4 +231,34 @@ public class DocxRendererTests
 
     private static string[] Cells(TableRow row) =>
         row.Elements<TableCell>().Select(c => string.Concat(c.Descendants<Text>().Select(t => t.Text))).ToArray();
+
+    [Fact]
+    public void Conditional_metric_tags_render_a_sign_prefix()
+    {
+        using var env = new TestEnv();
+        env.Store.Metrics.Add(new MetricDefinition
+        {
+            Id = "m_negative", Name = "负数", Expression = "[m_count] * -1"
+        });
+
+        var template = env.PathOf("conditional.docx");
+        using (var document = WordprocessingDocument.Create(template, WordprocessingDocumentType.Document))
+        {
+            var main = document.AddMainDocumentPart();
+            main.Document = new Document(new Body(
+                new Paragraph(new Run(new Text("{{m:m_count|>0:增加|<0:减少|0.00}}"))),
+                new Paragraph(new Run(new Text("{{m:m_negative|>0:增加|<0:减少|0.00}}")))));
+            main.Document.Save();
+        }
+
+        var warnings = new List<string>();
+        var bytes = Renderer(env).Render(template, new Dictionary<string, string>(), warnings);
+
+        using var stream = new MemoryStream(bytes);
+        using var result = WordprocessingDocument.Open(stream, false);
+        var text = string.Concat(result.MainDocumentPart!.Document.Body!.Descendants<Text>().Select(t => t.Text));
+
+        Assert.Contains("增加3.00", text);
+        Assert.Contains("减少3.00", text);
+    }
 }

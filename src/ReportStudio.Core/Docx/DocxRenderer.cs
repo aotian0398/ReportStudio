@@ -258,7 +258,7 @@ public sealed class DocxRenderer
                             Warn(warned, warnings, $"度量值「{metric.Name}」是序列度量，不能用于行内标签。");
                             return "—";
                         }
-                        return result.Value is null ? "" : ValueFormatter.Format(result.Value, format ?? metric.Format);
+                        return RenderMetric(result.Value, format, metric.Format);
                     }
                     catch (Exception ex)
                     {
@@ -340,8 +340,6 @@ public sealed class DocxRenderer
             Warn(warned, warnings, $"{label}：度量值「{metric.Name}」本期计算失败：{ex.Message}");
         }
 
-        var baseFormat = format ?? metric.Format;
-
         if (mode is "prev" or "yoy")
         {
             if (stored.Series is not null)
@@ -349,7 +347,7 @@ public sealed class DocxRenderer
                 Warn(warned, warnings, $"{label}：度量值「{metric.Name}」是序列度量，不能用于行内标签。");
                 return "—";
             }
-            return stored.Value is null ? "" : ValueFormatter.Format(stored.Value, baseFormat);
+            return RenderMetric(stored.Value, format, metric.Format);
         }
 
         var isPct = mode.EndsWith("pct", StringComparison.OrdinalIgnoreCase);
@@ -376,11 +374,19 @@ public sealed class DocxRenderer
                 return "";
             }
             var pct = (currentValue.Value - previousValue.Value) / Math.Abs(previousValue.Value);
-            return ValueFormatter.Format(pct, format ?? "0.00%");
+            return MetricTagFormatter.Render(pct, format, "0.00%");
         }
 
-        return ValueFormatter.Format(currentValue.Value - previousValue.Value, baseFormat);
+        return MetricTagFormatter.Render(currentValue.Value - previousValue.Value, format, metric.Format);
     }
+
+    /// <summary>Numbers go through the conditional formatter; text values keep their formatting.</summary>
+    private static string RenderMetric(object? value, string? spec, string? fallbackFormat) =>
+        value is null
+            ? ""
+            : ToNumber(value) is { } number
+                ? MetricTagFormatter.Render(number, spec, fallbackFormat)
+                : ValueFormatter.Format(value, MetricTagFormatter.Parse(spec).Format ?? fallbackFormat);
 
     private static double? ToNumber(object? value) => value switch
     {
