@@ -41,4 +41,21 @@ public class MetricTagFormatterTests
     {
         Assert.Equal("", MetricTagFormatter.Render(null, ">0:增加"));
     }
+
+    [Fact]
+    public void Placeholder_inside_a_condition_label_puts_the_number_anywhere()
+    {
+        Assert.Equal("5↑", MetricTagFormatter.Render(5, ">0:{}↑|<0:{}↓|0"));
+        Assert.Equal("5↓", MetricTagFormatter.Render(-5, ">0:{}↑|<0:{}↓|0"));
+        Assert.Equal("增加12个", MetricTagFormatter.Render(12, ">0:增加{}个|0"));
+        Assert.Equal("0→", MetricTagFormatter.Render(0, ">0:{}↑|else:{}→|0"));
+    }
+
+    [Fact]
+    public void Unconditional_prefix_and_suffix_clauses_are_supported()
+    {
+        Assert.Equal("12.0个", MetricTagFormatter.Render(12, "0.0|post:个"));
+        Assert.Equal("共12个", MetricTagFormatter.Render(12, "pre:共|post:个"));
+        Assert.Equal("增加12.00 条", MetricTagFormatter.Render(12, ">0:增加|0.00|post: 条"));
+    }
 }

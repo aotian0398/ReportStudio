@@ -18,12 +18,15 @@ public static class MetricTagFormatter
 
     public sealed record Condition(string Operator, double Threshold, string Label);
 
-    public sealed record Spec(string? Format, List<Condition> Conditions, string? ElseLabel);
+    public sealed record Spec(string? Format, List<Condition> Conditions, string? ElseLabel,
+        string Prefix = "", string Suffix = "");
 
     public static Spec Parse(string? spec)
     {
         string? format = null;
         string? elseLabel = null;
+        var prefix = "";
+        var suffix = "";
         var conditions = new List<Condition>();
 
         foreach (var part in (spec ?? "").Split('|', StringSplitOptions.TrimEntries))
@@ -46,12 +49,29 @@ public static class MetricTagFormatter
                 continue;
             }
 
+            if (part.StartsWith("pre:", StringComparison.OrdinalIgnoreCase))
+            {
+                prefix = part[4..];
+                continue;
+            }
+
+            if (part.StartsWith("post:", StringComparison.OrdinalIgnoreCase))
+            {
+                suffix = part[5..];
+                continue;
+            }
+
             format = part;
         }
 
-        return new Spec(format, conditions, elseLabel);
+        return new Spec(format, conditions, elseLabel, prefix, suffix);
     }
 
+    /// <summary>
+    /// Renders the value. A condition/else label without <c>{}</c> is a prefix ("增加12"); a label
+    /// may place the number anywhere with <c>{}</c> ("{}↑" → "12↑", "增加{}个" → "增加12个").
+    /// Unconditional <c>pre:</c> / <c>post:</c> clauses wrap the result ("12个").
+    /// </summary>
     public static string Render(double? value, string? spec, string? defaultFormat = null)
     {
         if (value is null) return "";
@@ -60,16 +80,27 @@ public static class MetricTagFormatter
         var format = parsed.Format ?? defaultFormat;
         var number = value.Value;
 
+        string label = "";
+        var matched = false;
         foreach (var condition in parsed.Conditions)
         {
             if (!Matches(condition.Operator, number, condition.Threshold)) continue;
-            return condition.Label + ValueFormatter.Format(Math.Abs(number), format);
+            label = condition.Label;
+            matched = true;
+            break;
         }
 
-        if (parsed.ElseLabel is not null)
-            return parsed.ElseLabel + ValueFormatter.Format(number, format);
+        var rendered = ValueFormatter.Format(matched ? Math.Abs(number) : number, format);
+        if (matched && label.Contains("{}"))
+            rendered = label.Replace("{}", rendered);
+        else if (matched)
+            rendered = label + rendered;
+        else if (parsed.ElseLabel is not null)
+            rendered = parsed.ElseLabel.Contains("{}")
+                ? parsed.ElseLabel.Replace("{}", rendered)
+                : parsed.ElseLabel + rendered;
 
-        return ValueFormatter.Format(number, format);
+        return parsed.Prefix + rendered + parsed.Suffix;
     }
 
     private static bool Matches(string op, double value, double threshold) => op switch
