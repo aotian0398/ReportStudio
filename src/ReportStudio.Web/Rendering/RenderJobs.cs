@@ -125,11 +125,13 @@ public sealed class ReportRunner
     private readonly XlsxService _xlsx;
     private readonly IBlobStore _blobs;
     private readonly IConfiguration _config;
+    private readonly ReportStudio.Notifications.NotificationService _notify;
     private readonly ILogger<ReportRunner> _logger;
 
     public ReportRunner(TenantContext context, DocxRenderer docx, PdfService pdf,
         HtmlTemplateRenderer html, PptxRenderer pptx, MetricEngine metrics, XlsxService xlsx,
-        IBlobStore blobs, IConfiguration config, ILogger<ReportRunner> logger)
+        IBlobStore blobs, IConfiguration config, ReportStudio.Notifications.NotificationService notify,
+        ILogger<ReportRunner> logger)
     {
         _context = context;
         _docx = docx;
@@ -140,6 +142,7 @@ public sealed class ReportRunner
         _xlsx = xlsx;
         _blobs = blobs;
         _config = config;
+        _notify = notify;
         _logger = logger;
     }
 
@@ -259,6 +262,19 @@ public sealed class ReportRunner
                 j.YoyUsed = ToRef(lastYear);
             });
             _logger.LogInformation("Rendered outputs for job {JobId} in {Duration} ms", jobId, duration);
+
+            UpdateScheduleStatus(job.ScheduleId, RenderJob.Succeeded, null);
+
+            // Scheduled jobs push the finished files by email / WeCom; delivery never fails the job.
+            var finished = jobs.Get(jobId);
+            if (finished is not null && (finished.NotifyEmails.Count > 0 || finished.NotifyWeCom.Count > 0))
+            {
+                try { await _notify.SendAsync(finished); }
+                catch (Exception notifyError)
+                {
+                    _logger.LogWarning(notifyError, "Job {JobId}: notification failed", jobId);
+                }
+            }
         }
         catch (Exception ex)
         {
@@ -268,7 +284,26 @@ public sealed class ReportRunner
                 j.Error = ex.Message;
                 j.FinishedAt = DateTime.Now;
             });
+            UpdateScheduleStatus(job.ScheduleId, RenderJob.Failed, ex.Message);
             _logger.LogError(ex, "Render job {JobId} failed", jobId);
+        }
+    }
+
+    /// <summary>Reflects the job result on the schedule so the list shows 成功 / 失败.</summary>
+    private void UpdateScheduleStatus(string? scheduleId, string status, string? message)
+    {
+        if (string.IsNullOrWhiteSpace(scheduleId)) return;
+        try
+        {
+            var schedule = _context.Store.Schedules.FirstOrDefault(item => item.Id == scheduleId);
+            if (schedule is null) return;
+            schedule.LastStatus = status;
+            schedule.LastMessage = message;
+            _context.Store.Save(schedule);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Updating schedule {ScheduleId} status failed", scheduleId);
         }
     }
 

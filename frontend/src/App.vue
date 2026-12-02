@@ -320,6 +320,7 @@ type ProjectNode = {
   templates: number
   dashboards: number
   parameters: number
+  schedules: number
   isDefault: boolean
 }
 
@@ -357,6 +358,7 @@ const projectKinds: { key: keyof ProjectNode; title: string; path: string; icon:
   { key: 'templates', title: '模板', path: '/templates', icon: 'mdi-file-word-outline' },
   { key: 'dashboards', title: '看板', path: '/dashboards', icon: 'mdi-monitor-dashboard' },
   { key: 'parameters', title: '参数', path: '/parameters', icon: 'mdi-tune-variant' },
+  { key: 'schedules', title: '定时任务', path: '/schedules', icon: 'mdi-clock-outline' },
 ]
 
 async function loadProjectTree() {
@@ -379,6 +381,7 @@ const allSections: NavSection[] = [
       { title: '概览', to: '/', icon: 'mdi-view-dashboard-outline' },
       { title: '看板', to: '/dashboards', icon: 'mdi-monitor-dashboard' },
       { title: '生成报告', to: '/generate', icon: 'mdi-play-circle-outline' },
+      { title: '定时任务', to: '/schedules', icon: 'mdi-clock-outline' },
     ],
   },
   {

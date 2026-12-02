@@ -39,6 +39,11 @@ public sealed class RenderJob
     public string? Error { get; set; }
     public List<string> Warnings { get; set; } = new();
 
+    /// <summary>Set when the job was created by a schedule.</summary>
+    public string? ScheduleId { get; set; }
+    public List<string> NotifyEmails { get; set; } = new();
+    public List<string> NotifyWeCom { get; set; } = new();
+
     public string? DocxFile { get; set; }
     public string? PdfFile { get; set; }
     public string? HtmlFile { get; set; }

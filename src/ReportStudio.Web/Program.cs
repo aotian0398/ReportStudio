@@ -75,6 +75,7 @@ builder.Services.AddSingleton<RenderWorker>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<RenderWorker>());
 builder.Services.AddHostedService<CleanupService>();
 builder.Services.AddHostedService<QueueMonitorService>();
+builder.Services.AddHostedService<ReportStudio.Scheduling.ScheduleWorker>();
 
 builder.Services.AddScoped<TenantContext>();
 builder.Services.AddScoped(sp => sp.GetRequiredService<TenantContext>().Paths);
@@ -82,6 +83,7 @@ builder.Services.AddScoped(sp => sp.GetRequiredService<TenantContext>().Store);
 builder.Services.AddScoped(sp => sp.GetRequiredService<TenantContext>().Blobs);
 builder.Services.AddScoped<IDataFileStore>(sp => new LocalDataFileStore(sp.GetRequiredService<AppPaths>()));
 builder.Services.AddScoped<XlsxService>();
+builder.Services.AddScoped<ReportStudio.Notifications.NotificationService>();
 builder.Services.AddScoped<ReportStudio.Parameters.ParameterOptionsResolver>();
 builder.Services.AddScoped<DatabaseSourceReader>();
 builder.Services.AddScoped<MetricEngine>();
@@ -179,6 +181,7 @@ app.MapAdminApi();
 app.MapAuthApi();
 app.MapTenantApi();
 app.MapDashboardApi();
+app.MapScheduleApi();
 app.MapGet("/api/health", (IJobQueue queue, RenderWorker worker) =>
 {
     IReadOnlyDictionary<string, long>? counts = null;

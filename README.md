@@ -272,6 +272,39 @@ LEFT JOIN "ds_stations" AS s ON t."所属站点" = s."站点"
 - 上传文件保护照旧：文件只要被某个上游数据源引用，就不会被保留策略删除。
 
 
+## 定时任务与推送
+
+「定时任务」页按天 / 周 / 月自动生成报告，并通过邮件或企业微信群机器人推送。
+
+| 配置 | 说明 |
+| --- | --- |
+| 频率 | 每天 / 每周（选星期）/ 每月（选几号），时区取服务器本地时间 |
+| 报告期 | 不指定 / 当天 / 前一天 / 本周 / 上一周 / 本月 / 上个月，自动写入渲染任务的 `period` 参数 |
+| 输出格式 | docx / pdf / html / pptx，可多选；服务器没有 PDF 转换器时自动跳过 PDF |
+| 参数 | 额外的参数 JSON，与报告期一起传给模板 |
+| 邮件收件人 | 逗号或换行分隔；附件为生成的报告文件（单封邮件附件合计上限 20 MB） |
+| 企业微信 | 群机器人 Webhook（`https://qyapi.weixin.qq.com/...`），发送 Markdown 摘要 |
+| 启用 | 关闭后不再自动触发，仍可「立即运行」 |
+
+配置（`appsettings.json`）：
+
+```json
+{
+  "Schedules": { "WorkerEnabled": true, "PollSeconds": 30 },
+  "Notify": {
+    "Enabled": true,
+    "PublicBaseUrl": "https://reports.example.com",
+    "Smtp": { "Host": "smtp.example.com", "Port": 587, "EnableSsl": true,
+              "User": "report", "Password": "***", "From": "report@example.com" }
+  }
+}
+```
+
+- 调度器每 30 秒扫描一次；任务的「上次运行时间」会持久化，重启不会重复触发同一时刻。
+- 多实例部署时建议只在一台实例上开启调度器（其余实例设 `Schedules:WorkerEnabled=false`），避免重复生成。
+- 邮件未配置时任务仍会生成报告，只是不发送；页面顶部会提示。
+- 手动「立即运行」与自动触发走同一套渲染管线，完成后在「概览 / 生成报告」里可下载。
+
 ## 项目参数
 
 参数是**项目级定义**，在「项目管理 → 参数」里维护：

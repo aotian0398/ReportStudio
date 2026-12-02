@@ -420,9 +420,29 @@
           </v-card-text>
         </v-card>
 
+        <!-- 定时任务 -->
+        <v-card id="schedules" class="help-section" variant="outlined">
+          <v-card-title>10. 定时任务与推送</v-card-title>
+          <v-card-text>
+            <p>入口：左侧「定时任务」。按天 / 周 / 月自动生成报告，并推送给收件人。</p>
+            <ul class="help-list">
+              <li>频率：每天 / 每周（选星期）/ 每月（选几号），执行时间写 <code>HH:mm</code>，使用服务器本地时间。</li>
+              <li>报告期：可自动取当天 / 前一天 / 本周 / 上一周 / 本月 / 上个月，写入渲染任务的 <code>period</code> 参数。</li>
+              <li>输出格式可多选；服务器没有 PDF 转换器时会自动跳过 PDF，只生成其它格式。</li>
+              <li>邮件收件人用逗号或换行分隔，附件是生成的报告文件（单封邮件附件合计上限 20 MB）。</li>
+              <li>企业微信：填群机器人 Webhook（<code>https://qyapi.weixin.qq.com/...</code>），发送 Markdown 摘要。</li>
+              <li>关闭「启用」后不再自动触发，仍可点「立即运行」手动生成一次。</li>
+            </ul>
+            <p class="help-tip">
+              邮件服务器在 <code>appsettings.json</code> 的 <code>Notify:Smtp</code> 配置；未配置时任务照常生成报告但不发送邮件。
+              多实例部署时只在一台实例开启调度器（其余设 <code>Schedules:WorkerEnabled=false</code>），避免重复生成。
+            </p>
+          </v-card-text>
+        </v-card>
+
         <!-- 租户与成员 -->
         <v-card id="tenants" class="help-section" variant="outlined">
-          <v-card-title>10. 租户与成员</v-card-title>
+          <v-card-title>11. 租户与成员</v-card-title>
           <v-card-text>
             <p>每个客户是一个独立租户，数据源、度量值、表格、模板、看板、任务和快照都互相隔离。</p>
 
@@ -455,7 +475,7 @@
 
         <!-- FAQ -->
         <v-card id="faq" class="help-section" variant="outlined">
-          <v-card-title>11. 常见问题</v-card-title>
+          <v-card-title>12. 常见问题</v-card-title>
           <v-card-text>
             <h3>新账号为什么会看到设备巡检样例？</h3>
             <p>
@@ -510,7 +530,7 @@
 
         <!-- 联系 -->
         <v-card id="contact" class="help-section" variant="outlined">
-          <v-card-title>12. 联系支持</v-card-title>
+          <v-card-title>13. 联系支持</v-card-title>
           <v-card-text>
             <p>遇到问题请联系平台管理员：</p>
             <p class="help-contact">
@@ -538,6 +558,7 @@ const toc = [
   { id: 'generate', title: '生成与下载' },
   { id: 'parameters', title: '项目与参数' },
   { id: 'dashboards', title: '看板设计' },
+  { id: 'schedules', title: '定时任务与推送' },
   { id: 'tenants', title: '租户与成员' },
   { id: 'faq', title: '常见问题' },
   { id: 'contact', title: '联系支持' },

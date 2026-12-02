@@ -12,7 +12,8 @@ public enum DefinitionKind
     Template,
     Dashboard,
     Project,
-    Parameter
+    Parameter,
+    Schedule
 }
 
 /// <summary>

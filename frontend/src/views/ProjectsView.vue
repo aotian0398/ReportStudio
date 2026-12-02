@@ -44,6 +44,7 @@
               <v-chip size="x-small" variant="tonal">模板 {{ project.templates }}</v-chip>
               <v-chip size="x-small" variant="tonal">看板 {{ project.dashboards }}</v-chip>
             <v-chip size="x-small" variant="tonal">参数 {{ project.parameters }}</v-chip>
+            <v-chip size="x-small" variant="tonal">定时 {{ project.schedules }}</v-chip>
             </div>
           </v-card-text>
 
@@ -154,6 +155,7 @@ type Project = {
   templates: number
   dashboards: number
   parameters: number
+  schedules: number
   isDefault: boolean
   updatedAt?: string
 }

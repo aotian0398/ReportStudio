@@ -442,6 +442,48 @@ public sealed class MetricDefinition : IDefinition
     public bool IsDerived => !IsSql && !string.IsNullOrWhiteSpace(Expression);
 }
 
+/// <summary>A scheduled report: generate a template on a daily/weekly/monthly rhythm and push it out.</summary>
+public sealed class ScheduleDefinition : IDefinition
+{
+    public string Id { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string Project { get; set; } = ProjectDefaults.DefaultName;
+
+    public string TemplateId { get; set; } = "";
+    public List<string> Formats { get; set; } = new() { "docx" };
+    public Dictionary<string, string> Params { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    public string? FileName { get; set; }
+
+    /// <summary>daily | weekly | monthly</summary>
+    public string Frequency { get; set; } = "weekly";
+
+    /// <summary>1 = Monday … 7 = Sunday (weekly only).</summary>
+    public int DayOfWeek { get; set; } = 1;
+
+    /// <summary>1–31, clamped to the month length (monthly only).</summary>
+    public int DayOfMonth { get; set; } = 1;
+
+    /// <summary>Local time of day, HH:mm.</summary>
+    public string Time { get; set; } = "08:30";
+
+    /// <summary>none | current-day | previous-day | current-week | previous-week | current-month | previous-month</summary>
+    public string PeriodMode { get; set; } = "none";
+
+    public List<string> Emails { get; set; } = new();
+    /// <summary>WeCom group-robot webhook URLs.</summary>
+    public List<string> WeComWebhooks { get; set; } = new();
+
+    public bool Enabled { get; set; } = true;
+
+    public DateTime? LastRunAt { get; set; }
+    public string? LastStatus { get; set; }
+    public string? LastMessage { get; set; }
+    public string? LastJobId { get; set; }
+
+    public int Version { get; set; }
+    public DateTime UpdatedAt { get; set; } = DateTime.Now;
+}
+
 public sealed class TemplateDefinition : IDefinition
 {
     public string Id { get; set; } = "";
