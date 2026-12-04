@@ -1043,4 +1043,41 @@ public class TableEngineTests
         Assert.Equal(3d, Convert.ToDouble(byCategory["甲"][2]));
         Assert.Equal(2d, Convert.ToDouble(byCategory["乙"][2]));
     }
+
+    [Fact]
+    public void Summary_expression_failure_reports_the_expression_and_error_chain()
+    {
+        using var env = new TestEnv();
+        var definition = new TableDefinition
+        {
+            Id = "tbl_summary_error",
+            Name = "汇总错误",
+            SourceId = TestEnv.SourceId,
+            GroupBy = "类别",
+            Columns =
+            {
+                new TableColumn { Name = "数量", Kind = "agg", Agg = "sum", Field = "数量" },
+                new TableColumn { Name = "循环", Kind = "expression", Expression = "[循环] + 1" }
+            },
+            SummaryRow = new TableSummaryRow { Label = "总计", Position = "top" }
+        };
+
+        var data = Build(env, definition);
+
+        var warning = Assert.Single(data.Warnings.Where(item => item.Contains("汇总行")));
+        Assert.Contains("列「循环」", warning);
+        Assert.Contains("表达式：[循环] + 1", warning);
+        Assert.Contains("循环引用", warning);
+        Assert.Contains("循环 → 循环", warning);
+        Assert.Contains("InvalidOperationException", warning);
+    }
+
+    [Fact]
+    public void DescribeError_keeps_the_inner_exception_chain()
+    {
+        var error = new InvalidOperationException("outer", new FormatException("inner"));
+
+        Assert.Equal("InvalidOperationException: outer ← FormatException: inner",
+            TableEngine.DescribeError(error));
+    }
 }

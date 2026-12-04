@@ -743,7 +743,7 @@ public static class ApiEndpoints
             }
             catch (Exception ex)
             {
-                return Results.BadRequest(new { error = ex.Message });
+                return Results.BadRequest(new { error = ReportStudio.Tables.TableEngine.DescribeError(ex) });
             }
         });
 
@@ -768,7 +768,7 @@ public static class ApiEndpoints
             }
             catch (Exception ex)
             {
-                return Results.BadRequest(new { error = ex.Message });
+                return Results.BadRequest(new { error = ReportStudio.Tables.TableEngine.DescribeError(ex) });
             }
         });
 

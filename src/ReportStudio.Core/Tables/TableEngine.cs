@@ -185,20 +185,25 @@ public sealed class TableEngine
             catch (Exception ex)
             {
                 throw new InvalidOperationException(
-                    $"表格「{definition.Name}」的汇总行计算失败（列：{string.Join("、", configuredSql.Values.Select(cell => cell.Column))}）：{ex.Message}",
+                    $"表格「{definition.Name}」的汇总行计算失败（列：{string.Join("、", configuredSql.Values.Select(cell => cell.Column))}）：{DescribeError(ex)}",
                     ex);
             }
         }
 
         var memo = new Dictionary<int, double>();
-        var visiting = new HashSet<int>();
+        var visiting = new List<int>();
 
         // The value a column contributes to an expression: its configured total, else its SUM.
         double ColumnTotal(int index)
         {
             if (memo.TryGetValue(index, out var cached)) return cached;
-            if (!visiting.Add(index))
-                throw new InvalidOperationException($"列「{result.Columns[index].Name}」的表达式存在循环引用");
+            if (visiting.Contains(index))
+            {
+                var chain = string.Join(" → ", visiting.Select(item => result.Columns[item].Name)
+                    .Append(result.Columns[index].Name));
+                throw new InvalidOperationException($"列「{result.Columns[index].Name}」的表达式存在循环引用：{chain}");
+            }
+            visiting.Add(index);
 
             try
             {
@@ -211,7 +216,7 @@ public sealed class TableEngine
                             return hiddenTotal;
                         var target = result.IndexOf(name);
                         if (target < 0) target = result.IndexOf(Leaf(name));
-                        if (target < 0 || target == index)
+                        if (target < 0)
                             throw new InvalidOperationException($"列「{name}」不在表格结果中");
                         return ColumnTotal(target);
                     });
@@ -252,7 +257,7 @@ public sealed class TableEngine
             }
             if (blank.Contains(c) || configuredSql.ContainsKey(c)) continue;
 
-            if (expressionColumns.ContainsKey(result.Columns[c].Name))
+            if (expressionColumns.TryGetValue(result.Columns[c].Name, out var expression))
             {
                 try
                 {
@@ -261,7 +266,8 @@ public sealed class TableEngine
                 catch (Exception ex)
                 {
                     result.Warnings.Add(
-                        $"汇总行：列「{result.Columns[c].Name}」的表达式无法重算（{ex.Message}），已留空。");
+                        $"汇总行：列「{result.Columns[c].Name}」的表达式无法重算，已留空。" +
+                        $"表达式：{expression}。错误：{DescribeError(ex)}");
                 }
                 continue;
             }
@@ -278,6 +284,15 @@ public sealed class TableEngine
         result.SummaryRowIndex = rowIndex;
         result.SummaryRowBold =
             !string.Equals((summary.Style ?? "").Trim(), "normal", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>Full error chain (outer + inner exceptions) for previews and warnings.</summary>
+    public static string DescribeError(Exception ex)
+    {
+        var parts = new List<string>();
+        for (Exception? current = ex; current is not null; current = current.InnerException)
+            parts.Add($"{current.GetType().Name}: {current.Message}");
+        return string.Join(" ← ", parts);
     }
 
     private static string SummaryAggregateSql(string agg, ColumnInfo column, string tableName)

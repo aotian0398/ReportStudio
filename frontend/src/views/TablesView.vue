@@ -114,7 +114,9 @@
         </v-card-title>
         <v-card-text>
           <v-progress-linear v-if="previewLoading" indeterminate color="primary" class="mb-4" />
-          <v-alert v-else-if="previewError" type="error" variant="tonal">{{ previewError }}</v-alert>
+          <v-alert v-else-if="previewError" type="error" variant="tonal">
+            <div style="white-space: pre-wrap; word-break: break-word">{{ previewError }}</div>
+          </v-alert>
           <div v-else-if="previewData">
             <div class="d-flex align-center justify-between flex-wrap ga-2 mb-3">
               <span class="rs-count">
@@ -144,7 +146,7 @@
               </v-table>
             </div>
             <v-alert v-if="previewData.warnings && previewData.warnings.length" type="warning" variant="tonal" class="mt-3">
-              <div v-for="(w, i) in previewData.warnings" :key="i">{{ w }}</div>
+              <div v-for="(w, i) in previewData.warnings" :key="i" style="white-space: pre-wrap; word-break: break-word">{{ w }}</div>
             </v-alert>
           </div>
         </v-card-text>
@@ -571,7 +573,9 @@
             </v-btn>
             <span class="text-caption rs-muted">预览仅显示前 50 行，不会保存。</span>
           </div>
-          <v-alert v-if="draftPreviewError" type="error" variant="tonal" class="mt-3">{{ draftPreviewError }}</v-alert>
+          <v-alert v-if="draftPreviewError" type="error" variant="tonal" class="mt-3">
+            <div style="white-space: pre-wrap; word-break: break-word">{{ draftPreviewError }}</div>
+          </v-alert>
           <div v-if="draftPreviewData" class="mt-3">
             <div class="rs-count mb-2">
               草稿预览：前 <b>{{ (draftPreviewData.rows || []).length }}</b> 行，共
@@ -599,11 +603,13 @@
               variant="tonal"
               class="mt-2"
             >
-              <div v-for="(w, i) in draftPreviewData.warnings" :key="i">{{ w }}</div>
+              <div v-for="(w, i) in draftPreviewData.warnings" :key="i" style="white-space: pre-wrap; word-break: break-word">{{ w }}</div>
             </v-alert>
           </div>
 
-          <v-alert v-if="modalError" type="error" variant="tonal" class="mt-3">{{ modalError }}</v-alert>
+          <v-alert v-if="modalError" type="error" variant="tonal" class="mt-3">
+            <div style="white-space: pre-wrap; word-break: break-word">{{ modalError }}</div>
+          </v-alert>
         </v-card-text>
         <v-card-actions>
           <v-spacer />
