@@ -1056,4 +1056,44 @@ public class XlsxServiceTests
         Assert.Single(table.Rows);
         Assert.Contains(table.Warnings, warning => warning.Contains("合计行"));
     }
+
+    [Fact]
+    public void Mid_data_totals_row_can_be_skipped_instead_of_stopping()
+    {
+        using var env = new TestEnv();
+        var path = env.PathOf("mid-total.xlsx");
+        WriteBook(path, new[] { "名称", "数量" },
+            new object?[] { "A", 1 },
+            new object?[] { "合计", 9 },
+            new object?[] { "B", 2 });
+
+        var stop = Source("明细", path);
+        var stopped = new XlsxService(env.Files).Read(stop);
+        Assert.Single(stopped.Rows);
+        Assert.Contains(stopped.Warnings, warning => warning.Contains("停止读取"));
+
+        var skip = Source("明细", path);
+        skip.TotalRowAction = "skip";
+        var skipped = new XlsxService(env.Files).Read(skip);
+        Assert.Equal(2, skipped.Rows.Count);
+        Assert.Contains(skipped.Warnings, warning => warning.Contains("已跳过并继续读取"));
+    }
+
+    [Fact]
+    public void Leading_totals_row_is_still_skipped_in_skip_mode()
+    {
+        using var env = new TestEnv();
+        var path = env.PathOf("leading-total-skip.xlsx");
+        WriteBook(path, new[] { "名称", "数量" },
+            new object?[] { "合计", 9 },
+            new object?[] { "A", 1 },
+            new object?[] { "B", 2 });
+
+        var source = Source("明细", path);
+        source.TotalRowAction = "skip";
+
+        var table = new XlsxService(env.Files).Read(source);
+
+        Assert.Equal(2, table.Rows.Count);
+    }
 }

@@ -1187,6 +1187,11 @@ public static class ApiEndpoints
 
         var type = NormalizeSourceType(input.Type);
         input.Type = type;
+        input.TotalRowAction = string.Equals((input.TotalRowAction ?? "").Trim(), "skip",
+            StringComparison.OrdinalIgnoreCase)
+            ? "skip"
+            : "stop";
+
         input.TotalRowKeywords = (input.TotalRowKeywords ?? new List<string>())
             .Select(keyword => (keyword ?? "").Trim())
             .Where(keyword => keyword.Length > 0 && keyword.Length <= 20)

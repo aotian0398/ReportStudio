@@ -123,6 +123,9 @@ public sealed class DataSourceDefinition : IDefinition
     /// Empty means the built-in keywords 合计 / 总计 / 小计.
     /// </summary>
     public List<string> TotalRowKeywords { get; set; } = new();
+
+    /// <summary>What to do with a totals row found between data rows: stop (default) | skip.</summary>
+    public string TotalRowAction { get; set; } = "stop";
     public Dictionary<string, string> TypeOverrides { get; set; } = new();
 
     /// <summary>

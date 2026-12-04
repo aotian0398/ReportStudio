@@ -247,6 +247,19 @@
                       hint="匹配数据区每行的前 4 个单元格：等于或以此开头即视为合计行；全角/半角空格会被忽略。"
                       persistent-hint
                     />
+                    <v-select
+                      v-if="form.stopAtTotalRow"
+                      v-model="form.totalRowAction"
+                      :items="totalRowActionOptions"
+                      item-title="title"
+                      item-value="value"
+                      label="数据中间出现合计行时"
+                      density="compact"
+                      variant="outlined"
+                      hide-details
+                      style="max-width: 320px"
+                      class="mt-2"
+                    />
                   </div>
 
                   <div class="span-2">
@@ -965,6 +978,11 @@ const isInline = computed(() => form.value.type === 'inline')
 const isDb = computed(() => !isDerived.value && !isInline.value && form.value.type !== 'excel')
 
 /// Hand-written tables: Text / Number / Date / Bool per column.
+const totalRowActionOptions = [
+  { title: '停止读取（默认）', value: 'stop' },
+  { title: '跳过该行，继续读取后面的数据', value: 'skip' },
+]
+
 const inlineTypeOptions = [
   { title: '文本', value: 'Text' },
   { title: '数字', value: 'Number' },
@@ -1263,6 +1281,7 @@ function openNew() {
     dataStartRow: null,
     stopAtTotalRow: true,
     totalRowKeywordsText: '',
+    totalRowAction: 'stop',
     description: '',
     selectedColumns: [],
     columns: [],
@@ -1306,6 +1325,7 @@ function openEdit(ds: DataSource) {
     dataStartRow: ds.dataStartRow ?? null,
     stopAtTotalRow: ds.stopAtTotalRow !== false,
     totalRowKeywordsText: ((ds as any).totalRowKeywords || []).join(','),
+    totalRowAction: (ds as any).totalRowAction === 'skip' ? 'skip' : 'stop',
     headerRow: ds.headerRow || 1,
     description: ds.description || '',
     selectedColumns: Array.isArray(ds.selectedColumns) ? [...ds.selectedColumns] : [],
@@ -1758,6 +1778,7 @@ async function save() {
       forwardFillMerged: true,
       skipHiddenRows: true,
       stopAtTotalRow: form.value.stopAtTotalRow !== false,
+      totalRowAction: form.value.totalRowAction === 'skip' ? 'skip' : 'stop',
       totalRowKeywords: String(form.value.totalRowKeywordsText || '')
         .split(/[,，;；\n]/)
         .map((item: string) => item.trim())

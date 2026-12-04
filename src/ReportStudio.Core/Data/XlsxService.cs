@@ -110,7 +110,7 @@ public sealed class XlsxService
         var computedKey = string.Join(";", (ds.ComputedColumns ?? new List<ComputedColumn>())
             .Where(c => !string.IsNullOrWhiteSpace(c.Name))
             .Select(c => $"{c.Name}={c.Expression}|{c.Format}"));
-        var key = $"{string.Join(";", references)}|{ds.Sheet}|{ds.HeaderRow}|{ds.HeaderRowCount}|{ds.Range}|{ds.DataStartRow}|{ds.ForwardFillMerged}|{ds.SkipHiddenRows}|{ds.StopAtTotalRow}|{string.Join(",", ds.TypeOverrides.OrderBy(x => x.Key).Select(x => $"{x.Key}={x.Value}"))}|SRC:{ds.SourceFileNameColumn}|SEL:{selKey}|F:{filtKey}|SQL:{sqlKey2}|CSQL:{customKey}|CC:{computedKey}|TRK:{string.Join(",", (ds.TotalRowKeywords ?? new List<string>()).OrderBy(x => x, StringComparer.Ordinal))}|P:{ParameterKey(parameters)}";
+        var key = $"{string.Join(";", references)}|{ds.Sheet}|{ds.HeaderRow}|{ds.HeaderRowCount}|{ds.Range}|{ds.DataStartRow}|{ds.ForwardFillMerged}|{ds.SkipHiddenRows}|{ds.StopAtTotalRow}|{string.Join(",", ds.TypeOverrides.OrderBy(x => x.Key).Select(x => $"{x.Key}={x.Value}"))}|SRC:{ds.SourceFileNameColumn}|SEL:{selKey}|F:{filtKey}|SQL:{sqlKey2}|CSQL:{customKey}|CC:{computedKey}|TRK:{string.Join(",", (ds.TotalRowKeywords ?? new List<string>()).OrderBy(x => x, StringComparer.Ordinal))}|TRA:{ds.TotalRowAction}|P:{ParameterKey(parameters)}";
 
         if (_cache.TryGetValue(key, out var cached) && cached.Signature == signature)
             return cached.Table;
@@ -538,6 +538,7 @@ public sealed class XlsxService
         // ---- rows ----
         var stoppedAtTotal = false;
         var skippedTopTotals = new List<(int Row, object?[] Raw)>();
+        var skippedMiddleTotals = new List<int>();
         for (var r = dataStart; r <= lastRow; r++)
         {
             if (ds.SkipHiddenRows && ws.Row(r).IsHidden) continue;
@@ -570,6 +571,13 @@ public sealed class XlsxService
                     continue;
                 }
 
+                // A totals row between data rows: stop (historical default) or skip it and keep going.
+                if (string.Equals(ds.TotalRowAction, "skip", StringComparison.OrdinalIgnoreCase))
+                {
+                    skippedMiddleTotals.Add(r);
+                    continue;
+                }
+
                 stoppedAtTotal = true;
                 break;
             }
@@ -590,6 +598,9 @@ public sealed class XlsxService
             }
         }
         if (stoppedAtTotal) table.Warnings.Add($"第 {dataStart} 行起的数据中检测到合计行，已在其之前停止读取。");
+        if (skippedMiddleTotals.Count > 0)
+            table.Warnings.Add(
+                $"第 {string.Join("、", skippedMiddleTotals)} 行看起来是合计行，已跳过并继续读取后面的数据行。");
 
         // ---- type inference ----
         for (var i = 0; i < headers.Count; i++)
