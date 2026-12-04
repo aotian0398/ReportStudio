@@ -160,7 +160,10 @@ public sealed class TableEngine
         var configuredValues = new Dictionary<int, object?>();
         if (numeric.Count > 0 || configuredSql.Count > 0)
         {
-            db.EnsureTable("__summary_src", result);
+            // A DuckDB session is shared by every table on a dashboard; a fixed name would make the
+            // second table reuse the first table's columns and fail with a Binder Error.
+            var summarySource = "__summary_src_" + Guid.NewGuid().ToString("N")[..8];
+            db.EnsureTable(summarySource, result);
             var parts = new List<string>();
             foreach (var index in numeric)
                 parts.Add($"SUM({DuckDbSession.Q(result.Columns[index].Name)}) AS s{index}");
@@ -169,7 +172,7 @@ public sealed class TableEngine
 
             try
             {
-                var (_, rows) = db.Table($"SELECT {string.Join(", ", parts)} FROM \"__summary_src\"");
+                var (_, rows) = db.Table($"SELECT {string.Join(", ", parts)} FROM \"{summarySource}\"");
                 if (rows.Count > 0)
                 {
                     var row = rows[0];
@@ -184,8 +187,14 @@ public sealed class TableEngine
             }
             catch (Exception ex)
             {
+                var targets = configuredSql.Values.Select(cell => cell.Column)
+                    .Concat(expressionColumns.Keys)
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .ToList();
+                if (targets.Count == 0)
+                    targets = numeric.Select(index => result.Columns[index].Name).ToList();
                 throw new InvalidOperationException(
-                    $"表格「{definition.Name}」的汇总行计算失败（列：{string.Join("、", configuredSql.Values.Select(cell => cell.Column))}）：{DescribeError(ex)}",
+                    $"表格「{definition.Name}」的汇总行计算失败（列：{string.Join("、", targets)}）：{DescribeError(ex)}",
                     ex);
             }
         }

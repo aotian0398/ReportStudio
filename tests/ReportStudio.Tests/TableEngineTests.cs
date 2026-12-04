@@ -1080,4 +1080,32 @@ public class TableEngineTests
         Assert.Equal("InvalidOperationException: outer ← FormatException: inner",
             TableEngine.DescribeError(error));
     }
+
+    [Fact]
+    public void Two_summary_tables_can_share_one_duckdb_session()
+    {
+        using var env = new TestEnv();
+        var engine = new TableEngine(env.Store, new XlsxService(env.Files));
+
+        var byQuantity = new TableDefinition
+        {
+            Id = "tbl_sum_a", Name = "汇总A", SourceId = TestEnv.SourceId, GroupBy = "类别",
+            Columns = { new TableColumn { Name = "数量", Kind = "agg", Agg = "sum", Field = "数量" } },
+            SummaryRow = new TableSummaryRow { Label = "总计", Position = "top" }
+        };
+        var byCount = new TableDefinition
+        {
+            Id = "tbl_sum_b", Name = "汇总B", SourceId = TestEnv.SourceId, GroupBy = "类别",
+            Columns = { new TableColumn { Name = "条数", Kind = "agg", Agg = "count" } },
+            SummaryRow = new TableSummaryRow { Label = "总计", Position = "top" }
+        };
+
+        using var db = new DuckDbSession();
+        var first = engine.Build(byQuantity, db, null);
+        var second = engine.Build(byCount, db, null);
+
+        // 数量：1 + 3 + 2（甲 1/3，乙 2）；条数：3 行
+        Assert.Equal(6d, Convert.ToDouble(first.Rows[0][1]));
+        Assert.Equal(3d, Convert.ToDouble(second.Rows[0][1]));
+    }
 }
