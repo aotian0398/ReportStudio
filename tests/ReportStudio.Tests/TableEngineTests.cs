@@ -1108,4 +1108,59 @@ public class TableEngineTests
         Assert.Equal(6d, Convert.ToDouble(first.Rows[0][1]));
         Assert.Equal(3d, Convert.ToDouble(second.Rows[0][1]));
     }
+
+    [Fact]
+    public void Detail_table_with_joined_summary_and_expression_total_works()
+    {
+        using var env = new TestEnv();
+
+        // 基础（按类别分组）与另两张来源，模拟「周被动2」的三表结构。
+        env.Store.Tables.Add(new TableDefinition
+        {
+            Id = "tbl_bd", Name = "被动", SourceId = TestEnv.SourceId, GroupBy = "类别",
+            Columns = { new TableColumn { Name = "周被动", Kind = "agg", Agg = "count" } }
+        });
+        env.Store.Tables.Add(new TableDefinition
+        {
+            Id = "tbl_p", Name = "剔除前", SourceIds = { TestEnv.SourceId },
+            Sql = "select \"类别\" as 公司, count(*) as 原周网格 from \"ds_test\" group by \"类别\""
+        });
+        env.Store.Tables.Add(new TableDefinition
+        {
+            Id = "tbl_wg", Name = "网格", SourceId = TestEnv.SourceId, GroupBy = "类别",
+            Columns = { new TableColumn { Name = "周网格", Kind = "agg", Agg = "count" } }
+        });
+
+        var detail = new TableDefinition
+        {
+            Id = "tbl_zbd_like", Name = "周被动2", SourceId = "tbl_bd", SourceKind = "table",
+            Joins =
+            {
+                new TableJoin { Kind = "table", SourceId = "tbl_p", Alias = "tbl_p", Type = "left",
+                    On = { new JoinField { Left = "tbl_bd.类别", Right = "tbl_p.公司" } } },
+                new TableJoin { Kind = "table", SourceId = "tbl_wg", Alias = "tbl_wg", Type = "left",
+                    On = { new JoinField { Left = "tbl_bd.类别", Right = "tbl_wg.类别" } } }
+            },
+            Columns =
+            {
+                new TableColumn { Name = "公司", Kind = "field", Field = "tbl_bd.类别" },
+                new TableColumn { Name = "原周被动", Kind = "field", Field = "周被动" },
+                new TableColumn { Name = "原周网格", Kind = "field", Field = "原周网格" },
+                new TableColumn { Name = "周网格", Kind = "field", Field = "周网格" },
+                new TableColumn { Name = "周被动新", Kind = "expression", Expression = "原周被动-原周网格+周网格" }
+            },
+            SummaryRow = new TableSummaryRow { Label = "合计", Position = "bottom", LabelColumn = "公司" }
+        };
+
+        using var db = new DuckDbSession();
+        var engine = new TableEngine(env.Store, new XlsxService(env.Files));
+
+        var first = engine.Build(detail, db, null);
+        Assert.NotNull(first.SummaryRowIndex);
+        Assert.Empty(first.Warnings.Where(warning => warning.Contains("汇总行")));
+
+        // 同一会话再构建一次（看板里多张卡片）：临时表不能互相污染。
+        var second = engine.Build(detail, db, null);
+        Assert.True(second.SummaryRowIndex >= 0);
+    }
 }
