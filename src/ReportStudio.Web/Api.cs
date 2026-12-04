@@ -1187,6 +1187,13 @@ public static class ApiEndpoints
 
         var type = NormalizeSourceType(input.Type);
         input.Type = type;
+        input.TotalRowKeywords = (input.TotalRowKeywords ?? new List<string>())
+            .Select(keyword => (keyword ?? "").Trim())
+            .Where(keyword => keyword.Length > 0 && keyword.Length <= 20)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Take(20)
+            .ToList();
+
         input.Columns = (input.Columns ?? new List<DataSourceColumn>())
             .Where(column => !string.IsNullOrWhiteSpace(column.Name))
             .GroupBy(column => column.Name.Trim(), StringComparer.OrdinalIgnoreCase)

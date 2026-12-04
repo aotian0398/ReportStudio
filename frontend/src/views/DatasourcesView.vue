@@ -235,6 +235,18 @@
                     <div class="text-caption rs-muted mt-1">
                       合计行在数据<strong>上方</strong>时会自动跳过并继续读取；取消勾选则把合计行也当成数据行。
                     </div>
+                    <v-text-field
+                      v-if="form.stopAtTotalRow"
+                      v-model="form.totalRowKeywordsText"
+                      label="合计行关键词（逗号分隔，留空=合计/总计/小计）"
+                      placeholder="全公司合计,全区汇总"
+                      density="compact"
+                      variant="outlined"
+                      hide-details
+                      class="mt-2"
+                      hint="匹配数据区每行的前 4 个单元格：等于或以此开头即视为合计行；全角/半角空格会被忽略。"
+                      persistent-hint
+                    />
                   </div>
 
                   <div class="span-2">
@@ -1250,6 +1262,7 @@ function openNew() {
     headerRow: 1,
     dataStartRow: null,
     stopAtTotalRow: true,
+    totalRowKeywordsText: '',
     description: '',
     selectedColumns: [],
     columns: [],
@@ -1292,6 +1305,7 @@ function openEdit(ds: DataSource) {
     sheet: ds.sheet || '',
     dataStartRow: ds.dataStartRow ?? null,
     stopAtTotalRow: ds.stopAtTotalRow !== false,
+    totalRowKeywordsText: ((ds as any).totalRowKeywords || []).join(','),
     headerRow: ds.headerRow || 1,
     description: ds.description || '',
     selectedColumns: Array.isArray(ds.selectedColumns) ? [...ds.selectedColumns] : [],
@@ -1744,6 +1758,10 @@ async function save() {
       forwardFillMerged: true,
       skipHiddenRows: true,
       stopAtTotalRow: form.value.stopAtTotalRow !== false,
+      totalRowKeywords: String(form.value.totalRowKeywordsText || '')
+        .split(/[,，;；\n]/)
+        .map((item: string) => item.trim())
+        .filter((item: string) => item.length > 0),
       typeOverrides: { ...(form.value.typeOverrides || {}) },
       columns: (form.value.columns || []).map((c: any) => ({ name: c.name, type: c.type })),
       description: form.value.description?.trim() || '',

@@ -117,6 +117,12 @@ public sealed class DataSourceDefinition : IDefinition
     public bool ForwardFillMerged { get; set; } = true;
     public bool SkipHiddenRows { get; set; } = true;
     public bool StopAtTotalRow { get; set; } = true;
+
+    /// <summary>
+    /// Text that marks a totals row (matched against the first four cells, equals or starts-with).
+    /// Empty means the built-in keywords 合计 / 总计 / 小计.
+    /// </summary>
+    public List<string> TotalRowKeywords { get; set; } = new();
     public Dictionary<string, string> TypeOverrides { get; set; } = new();
 
     /// <summary>

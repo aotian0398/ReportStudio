@@ -110,7 +110,7 @@ public sealed class XlsxService
         var computedKey = string.Join(";", (ds.ComputedColumns ?? new List<ComputedColumn>())
             .Where(c => !string.IsNullOrWhiteSpace(c.Name))
             .Select(c => $"{c.Name}={c.Expression}|{c.Format}"));
-        var key = $"{string.Join(";", references)}|{ds.Sheet}|{ds.HeaderRow}|{ds.HeaderRowCount}|{ds.Range}|{ds.DataStartRow}|{ds.ForwardFillMerged}|{ds.SkipHiddenRows}|{ds.StopAtTotalRow}|{string.Join(",", ds.TypeOverrides.OrderBy(x => x.Key).Select(x => $"{x.Key}={x.Value}"))}|SRC:{ds.SourceFileNameColumn}|SEL:{selKey}|F:{filtKey}|SQL:{sqlKey2}|CSQL:{customKey}|CC:{computedKey}|P:{ParameterKey(parameters)}";
+        var key = $"{string.Join(";", references)}|{ds.Sheet}|{ds.HeaderRow}|{ds.HeaderRowCount}|{ds.Range}|{ds.DataStartRow}|{ds.ForwardFillMerged}|{ds.SkipHiddenRows}|{ds.StopAtTotalRow}|{string.Join(",", ds.TypeOverrides.OrderBy(x => x.Key).Select(x => $"{x.Key}={x.Value}"))}|SRC:{ds.SourceFileNameColumn}|SEL:{selKey}|F:{filtKey}|SQL:{sqlKey2}|CSQL:{customKey}|CC:{computedKey}|TRK:{string.Join(",", (ds.TotalRowKeywords ?? new List<string>()).OrderBy(x => x, StringComparer.Ordinal))}|P:{ParameterKey(parameters)}";
 
         if (_cache.TryGetValue(key, out var cached) && cached.Signature == signature)
             return cached.Table;
@@ -560,7 +560,7 @@ public sealed class XlsxService
             }
             if (isEmpty) continue;
 
-            if (ds.StopAtTotalRow && LooksLikeTotal(raw))
+            if (ds.StopAtTotalRow && LooksLikeTotal(raw, ds.TotalRowKeywords))
             {
                 // Some exported sheets put the totals row *above* the detail rows. Stopping here
                 // would silently produce an empty dataset, so skip it and keep reading.
@@ -680,18 +680,36 @@ public sealed class XlsxService
         return result;
     }
 
-    private static bool LooksLikeTotal(object?[] row)
+    private static readonly string[] DefaultTotalKeywords = { "合计", "总计", "小计" };
+
+    /// <summary>
+    /// A row is a totals row when one of its first four cells equals (or starts with) one of the
+    /// configured keywords. Datasources can replace the built-in 合计 / 总计 / 小计 list.
+    /// </summary>
+    private static bool LooksLikeTotal(object?[] row, List<string>? configured)
     {
+        var keywords = (configured ?? new List<string>())
+            .Select(RemoveSpaces)
+            .Where(keyword => keyword.Length > 0)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Take(20)
+            .ToList();
+        if (keywords.Count == 0) keywords = DefaultTotalKeywords.ToList();
+
         foreach (var v in row.Take(4))
         {
-            if (v is string s)
-            {
-                var t = s.Replace(" ", "");
-                if (t is "合计" or "总计" or "小计" || t.StartsWith("合计") || t.StartsWith("总计")) return true;
-            }
+            if (v is not string s) continue;
+            var text = RemoveSpaces(s);
+            if (text.Length == 0) continue;
+            if (keywords.Any(keyword => text.Equals(keyword, StringComparison.OrdinalIgnoreCase) ||
+                                        text.StartsWith(keyword, StringComparison.OrdinalIgnoreCase)))
+                return true;
         }
         return false;
     }
+
+    private static string RemoveSpaces(string? value) =>
+        (value ?? "").Replace(" ", "").Replace("\u3000", "").Trim();
 
     private static string InferType(List<object?> values)
     {

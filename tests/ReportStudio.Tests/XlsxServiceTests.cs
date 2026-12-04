@@ -1012,4 +1012,48 @@ public class XlsxServiceTests
         Assert.Equal(2, xlsx.Read(source, new Dictionary<string, string> { ["cat"] = "[\"甲\"]" }).Rows.Count);
         Assert.Equal(3, xlsx.Read(source, new Dictionary<string, string> { ["cat"] = "[\"甲\",\"乙\"]" }).Rows.Count);
     }
+
+    [Fact]
+    public void Custom_total_row_keywords_replace_the_defaults()
+    {
+        using var env = new TestEnv();
+        var path = env.PathOf("custom-total.xlsx");
+        WriteBook(path, new[] { "名称", "数量" },
+            new object?[] { "全公司合计", 9 },
+            new object?[] { "A", 1 },
+            new object?[] { "B", 2 });
+
+        var custom = Source("明细", path);
+        custom.TotalRowKeywords = new List<string> { "全公司合计" };
+
+        var table = new XlsxService(env.Files).Read(custom);
+
+        Assert.Equal(2, table.Rows.Count);
+        Assert.Contains(table.Warnings, warning => warning.Contains("合计行"));
+
+        // 自定义词表替换默认值：只写「公司合计」时，行首的「合计」不再被判为合计行。
+        var replaced = Source("明细", path);
+        replaced.TotalRowKeywords = new List<string> { "公司合计" };
+
+        var kept = new XlsxService(env.Files).Read(replaced);
+        Assert.Equal(3, kept.Rows.Count);
+    }
+
+    [Fact]
+    public void Default_total_row_keywords_apply_when_the_list_is_empty()
+    {
+        using var env = new TestEnv();
+        var path = env.PathOf("default-total.xlsx");
+        WriteBook(path, new[] { "名称", "数量" },
+            new object?[] { "合　计", 9 },
+            new object?[] { "A", 1 });
+
+        var source = Source("明细", path);
+
+        var table = new XlsxService(env.Files).Read(source);
+
+        // 全角空格的「合　计」也会被识别，行首合计被跳过。
+        Assert.Single(table.Rows);
+        Assert.Contains(table.Warnings, warning => warning.Contains("合计行"));
+    }
 }
