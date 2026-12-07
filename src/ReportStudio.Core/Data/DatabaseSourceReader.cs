@@ -31,11 +31,11 @@ public sealed class DatabaseSourceReader
     public DatabaseSourceReader(IDataFileStore files) => _files = files;
 
     public TableData Read(DataSourceDefinition source, IReadOnlyDictionary<string, string>? parameters = null,
-        IReadOnlyDictionary<string, string>? types = null)
+        IReadOnlyDictionary<string, string>? types = null, IReadOnlySet<string>? optional = null)
     {
         using var connection = CreateConnection(source);
         connection.Open();
-        var sql = ResolveSql(source, parameters, types);
+        var sql = ResolveSql(source, parameters, types, optional, pushdown: true);
         using var command = connection.CreateCommand();
         command.CommandText = sql;
         command.CommandTimeout = 60;
@@ -144,7 +144,8 @@ public sealed class DatabaseSourceReader
     }
 
     private string ResolveSql(DataSourceDefinition source, IReadOnlyDictionary<string, string>? parameters = null,
-        IReadOnlyDictionary<string, string>? types = null)
+        IReadOnlyDictionary<string, string>? types = null, IReadOnlySet<string>? optional = null,
+        bool pushdown = false)
     {
         string sql;
         if (!string.IsNullOrWhiteSpace(source.DbSql))
@@ -160,12 +161,202 @@ public sealed class DatabaseSourceReader
 
         GuardDatabaseSql(sql);
 
+        // Filters and pre-aggregation are only pushed down on a real read (parameters known);
+        // schema inspection must not depend on them.
+        if (pushdown) sql = PushDown(source, sql, parameters, types, optional);
+
         var limit = source.MaxRows is > 0 ? source.MaxRows : null;
         if (limit is null) return sql;
 
         // Wrap instead of appending, so user SQL that already has ORDER BY / LIMIT still works.
         return $"SELECT * FROM ({sql}) AS __rs_limited LIMIT {limit.Value}";
     }
+
+    /// <summary>
+    /// Rewrites <c>SELECT * FROM t</c> (or the user's query) into a filtered / grouped query so the
+    /// database does the work: <c>SELECT … FROM (base) WHERE … GROUP BY …</c>. The in-memory filter
+    /// still runs afterwards as a safety net for conditions that cannot be translated.
+    /// </summary>
+    private static string PushDown(DataSourceDefinition source, string baseSql,
+        IReadOnlyDictionary<string, string>? parameters, IReadOnlyDictionary<string, string>? types,
+        IReadOnlySet<string>? optional)
+    {
+        var conditions = BuildFilterConditions(source, parameters, types, optional);
+        var grouped = BuildPreAggregate(source, out var groupBy);
+
+        if (conditions.Count == 0 && grouped is null) return baseSql;
+
+        var body = baseSql.Trim().TrimEnd(';');
+        var sql = $"SELECT {grouped ?? "*"} FROM ({body}) AS __rs_src";
+        if (conditions.Count > 0) sql += " WHERE " + string.Join(" AND ", conditions);
+        if (groupBy.Count > 0) sql += " GROUP BY " + string.Join(", ", groupBy);
+        return sql;
+    }
+
+    /// <summary>
+    /// Translates the visual row filters into a SQL WHERE. Conditions that cannot be expressed
+    /// safely across MySQL / PostgreSQL / SQLite are skipped and stay in the in-memory pass.
+    /// </summary>
+    private static List<string> BuildFilterConditions(DataSourceDefinition source,
+        IReadOnlyDictionary<string, string>? parameters, IReadOnlyDictionary<string, string>? types,
+        IReadOnlySet<string>? optional)
+    {
+        var conditions = new List<string>();
+        var filters = source.Filters ?? new List<FilterDefinition>();
+        if (filters.Count == 0) return conditions;
+
+        // Without a column snapshot the field names cannot be verified; stay on the safe path.
+        var known = (source.Columns ?? new List<DataSourceColumn>())
+            .Where(column => !string.IsNullOrWhiteSpace(column.Name))
+            .GroupBy(column => column.Name.Trim(), StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(group => group.Key, group => group.First().Type, StringComparer.OrdinalIgnoreCase);
+        if (known.Count == 0) return conditions;
+
+        var dropped = (optional ?? new HashSet<string>(StringComparer.OrdinalIgnoreCase))
+            .Where(name => parameters is null ||
+                           !parameters.TryGetValue(name, out var value) ||
+                           SqlText.IsEmptyValue(value))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var filter in filters)
+        {
+            var field = (filter.Field ?? "").Trim();
+            if (field.Length == 0 || !known.ContainsKey(field)) continue;
+
+            var raw = filter.Value ?? "";
+            // An optional parameter left empty means “全部”: drop the whole condition.
+            if (SqlText.References(raw).Any(name => dropped.Contains(name))) continue;
+
+            var column = QuoteIdent(source, field);
+            var op = (filter.Operator ?? "=").Trim().ToLowerInvariant();
+            string? condition = op switch
+            {
+                "isnull" => $"{column} IS NULL",
+                "notnull" => $"{column} IS NOT NULL",
+                "in" or "notin" => InCondition(column, op, raw),
+                "contains" or "notcontains" or "startswith" =>
+                    LikeCondition(column, op, raw, known[field]),
+                "=" or "!=" or "<>" or ">" or ">=" or "<" or "<=" =>
+                    $"{column} {NormalizeOperator(op)} {ValueSql(raw)}",
+                _ => null
+            };
+
+            if (condition is null) continue;
+            conditions.Add(SqlText.Substitute(condition, parameters, types).Trim());
+        }
+
+        return conditions;
+    }
+
+    /// <summary>
+    /// The SQL a read would execute after filter / pre-aggregation pushdown. Exposed so the UI and
+    /// tests can show exactly what the database is asked to do.
+    /// </summary>
+    public static string DescribePushDown(DataSourceDefinition source,
+        IReadOnlyDictionary<string, string>? parameters = null,
+        IReadOnlyDictionary<string, string>? types = null, IReadOnlySet<string>? optional = null)
+    {
+        var baseSql = string.IsNullOrWhiteSpace(source.DbSql)
+            ? $"SELECT * FROM {QuoteTable(source, source.Table ?? "t")}"
+            : source.DbSql!;
+        return PushDown(source, baseSql, parameters, types, optional);
+    }
+
+    private static string NormalizeOperator(string op) => op == "<>" ? "!=" : op;
+
+    /// <summary>A filter value: keep a lone parameter placeholder so the typed literal is rendered.</summary>
+    private static string ValueSql(string raw)
+    {
+        var text = raw.Trim();
+        if (text.StartsWith("{{", StringComparison.Ordinal) && text.EndsWith("}}", StringComparison.Ordinal) &&
+            SqlText.References(text).Count == 1)
+            return text;
+        return "'" + text.Replace("'", "''") + "'";
+    }
+
+    private static string? InCondition(string column, string op, string raw)
+    {
+        var text = raw.Trim();
+        var negate = op == "notin" ? " NOT" : "";
+
+        // Multi-select parameter: Literal() expands the JSON array into a literal list.
+        if (text.StartsWith("{{", StringComparison.Ordinal) && text.EndsWith("}}", StringComparison.Ordinal) &&
+            SqlText.References(text).Count == 1)
+            return $"{column}{negate} IN ({text})";
+
+        var values = text.Split(new[] { ',', '，', ';' },
+            StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (values.Length == 0) return null;
+        return $"{column}{negate} IN ({string.Join(", ", values.Select(value => "'" + value.Replace("'", "''") + "'"))})";
+    }
+
+    private static string? LikeCondition(string column, string op, string raw, string type)
+    {
+        // LIKE is only meaningful on text, and a parameter placeholder would need dialect-specific
+        // concatenation — both cases stay in the in-memory pass.
+        if (!string.Equals(type, "Text", StringComparison.OrdinalIgnoreCase)) return null;
+        if (SqlText.References(raw).Count > 0) return null;
+
+        var value = raw.Trim().Replace("'", "''");
+        if (value.Length == 0) return null;
+
+        return op switch
+        {
+            "contains" => $"LOWER({column}) LIKE LOWER('%{value}%')",
+            "notcontains" => $"LOWER({column}) NOT LIKE LOWER('%{value}%')",
+            _ => $"LOWER({column}) LIKE LOWER('{value}%')"
+        };
+    }
+
+    /// <summary>SELECT list + GROUP BY for the optional pre-aggregation.</summary>
+    private static string? BuildPreAggregate(DataSourceDefinition source, out List<string> groupBy)
+    {
+        groupBy = new List<string>();
+        var columns = source.GroupBy ?? new List<string>();
+        var aggregates = (source.Aggregates ?? new List<PreAggregateColumn>())
+            .Where(item => item is not null && !string.IsNullOrWhiteSpace(item.Function))
+            .ToList();
+        if (columns.Count == 0 || aggregates.Count == 0) return null;
+
+        var known = (source.Columns ?? new List<DataSourceColumn>())
+            .Select(column => column.Name?.Trim())
+            .Where(name => !string.IsNullOrWhiteSpace(name))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (known.Count == 0) return null;
+
+        var parts = new List<string>();
+        foreach (var name in columns)
+        {
+            var trimmed = (name ?? "").Trim();
+            if (trimmed.Length == 0 || !known.Contains(trimmed)) continue;
+            var quoted = QuoteIdent(source, trimmed);
+            groupBy.Add(quoted);
+            parts.Add(quoted);
+        }
+
+        foreach (var aggregate in aggregates)
+        {
+            var function = (aggregate.Function ?? "sum").Trim().ToLowerInvariant();
+            if (function is not ("count" or "sum" or "avg" or "min" or "max")) continue;
+
+            var field = (aggregate.Field ?? "").Trim();
+            if (field.Length > 0 && !known.Contains(field)) continue;
+
+            var target = field.Length == 0 ? "*" : QuoteIdent(source, field);
+            var alias = string.IsNullOrWhiteSpace(aggregate.Alias)
+                ? (field.Length == 0 ? "count" : $"{field}_{function}")
+                : aggregate.Alias.Trim();
+            parts.Add($"{function.ToUpperInvariant()}({target}) AS {QuoteIdent(source, alias)}");
+        }
+
+        if (groupBy.Count == 0 || parts.Count == groupBy.Count) return null;
+        return string.Join(", ", parts);
+    }
+
+    private static string QuoteIdent(DataSourceDefinition source, string name) =>
+        source.IsMySql
+            ? "`" + name.Replace("`", "``") + "`"
+            : "\"" + name.Replace("\"", "\"\"") + "\"";
 
     private static void GuardDatabaseSql(string sql)
     {

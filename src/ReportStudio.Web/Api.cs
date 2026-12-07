@@ -1199,6 +1199,25 @@ public static class ApiEndpoints
             .Take(20)
             .ToList();
 
+        input.GroupBy = (input.GroupBy ?? new List<string>())
+            .Select(name => (name ?? "").Trim())
+            .Where(name => name.Length > 0)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Take(12)
+            .ToList();
+
+        input.Aggregates = (input.Aggregates ?? new List<PreAggregateColumn>())
+            .Where(item => item is not null && !string.IsNullOrWhiteSpace(item.Function))
+            .Select(item => new PreAggregateColumn
+            {
+                Function = (item.Function ?? "").Trim().ToLowerInvariant(),
+                Field = (item.Field ?? "").Trim(),
+                Alias = (item.Alias ?? "").Trim()
+            })
+            .Where(item => item.Function is "count" or "sum" or "avg" or "min" or "max")
+            .Take(20)
+            .ToList();
+
         input.Columns = (input.Columns ?? new List<DataSourceColumn>())
             .Where(column => !string.IsNullOrWhiteSpace(column.Name))
             .GroupBy(column => column.Name.Trim(), StringComparer.OrdinalIgnoreCase)

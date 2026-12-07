@@ -109,6 +109,15 @@ public sealed class DataSourceDefinition : IDefinition
     /// <summary>Optional row limit applied when reading a database source.</summary>
     public int? MaxRows { get; set; }
 
+    /// <summary>
+    /// Optional GROUP BY columns pushed into the database query. Together with
+    /// <see cref="Aggregates"/> this makes the source return summary rows instead of every detail row.
+    /// </summary>
+    public List<string> GroupBy { get; set; } = new();
+
+    /// <summary>Aggregate columns for the pushed-down GROUP BY (empty = no pre-aggregation).</summary>
+    public List<PreAggregateColumn> Aggregates { get; set; } = new();
+
     public string Sheet { get; set; } = "";
     public int HeaderRow { get; set; } = 1;
     public int HeaderRowCount { get; set; } = 1;
@@ -586,6 +595,19 @@ public sealed class DataSourceColumn
 {
     public string Name { get; set; } = "";
     public string Type { get; set; } = "Text";
+}
+
+/// <summary>One aggregate in a pushed-down GROUP BY, e.g. sum(数量) AS 数量合计.</summary>
+public sealed class PreAggregateColumn
+{
+    /// <summary>count | sum | avg | min | max</summary>
+    public string Function { get; set; } = "sum";
+
+    /// <summary>Source column; empty means COUNT(*).</summary>
+    public string Field { get; set; } = "";
+
+    /// <summary>Output column name; empty falls back to field_function.</summary>
+    public string Alias { get; set; } = "";
 }
 
 public sealed class ColumnInfo

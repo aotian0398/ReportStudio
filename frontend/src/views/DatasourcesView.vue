@@ -549,6 +549,80 @@
                       {{ modalInfo }}
                     </v-alert>
                   </div>
+
+                  <div class="span-2 rs-form-section">
+                    <div class="rs-form-section-title">下推（可选）</div>
+                    <v-alert type="info" variant="tonal" density="compact" class="mb-3">
+                      行筛选条件会自动下推成数据库的 <code>WHERE</code>，只把符合条件的行读回来；
+                      无法安全翻译的条件（如数字列 contains、带参数的 LIKE）仍会在读取后过滤。
+                    </v-alert>
+                    <div class="text-caption rs-muted mb-2">
+                      预聚合：勾选分组字段并添加聚合列后，数据库直接返回汇总行（<code>GROUP BY</code>），
+                      百万行明细不会全部读进内存。开启后下游度量值请用 <b>sum</b> 汇总这些列，
+                      <b>不要用 count</b>（count 会变成分组数）。
+                    </div>
+                    <v-select
+                      v-model="form.groupBy"
+                      :items="groupByOptions"
+                      label="分组字段"
+                      multiple
+                      chips
+                      density="comfortable"
+                      variant="outlined"
+                      hide-details
+                      class="mb-2"
+                    />
+                    <div
+                      v-for="(agg, idx) in form.aggregates"
+                      :key="idx"
+                      class="d-flex ga-2 align-center flex-wrap mb-2"
+                    >
+                      <v-select
+                        v-model="agg.function"
+                        :items="aggregateFunctions"
+                        item-title="title"
+                        item-value="value"
+                        label="聚合"
+                        style="max-width: 120px"
+                        density="compact"
+                        variant="outlined"
+                        hide-details
+                      />
+                      <v-select
+                        v-model="agg.field"
+                        :items="aggregateFieldOptions"
+                        label="字段"
+                        style="max-width: 200px"
+                        density="compact"
+                        variant="outlined"
+                        hide-details
+                      />
+                      <v-text-field
+                        v-model="agg.alias"
+                        label="输出列名"
+                        placeholder="如 数量合计"
+                        style="max-width: 200px"
+                        density="compact"
+                        variant="outlined"
+                        hide-details
+                      />
+                      <v-btn
+                        icon="mdi-delete-outline"
+                        size="small"
+                        variant="text"
+                        color="error"
+                        @click="form.aggregates.splice(idx, 1)"
+                      />
+                    </div>
+                    <v-btn
+                      size="small"
+                      variant="outlined"
+                      prepend-icon="mdi-plus"
+                      @click="form.aggregates.push({ function: 'sum', field: '', alias: '' })"
+                    >
+                      添加聚合列
+                    </v-btn>
+                  </div>
                 </template>
 
                 <v-text-field v-model="form.description" label="说明（可选）" class="span-2 mb-3" />
@@ -836,6 +910,8 @@ type DataSource = {
   table?: string | null
   dbSql?: string | null
   maxRows?: number | null
+  groupBy?: string[]
+  aggregates?: { function: string; field: string; alias: string }[]
   sheet?: string
   headerRow?: number
   dataStartRow?: number | null
@@ -885,6 +961,8 @@ const form = ref<any>({
   table: '',
   dbSql: '',
   maxRows: null as number | null,
+  groupBy: [] as string[],
+  aggregates: [] as { function: string; field: string; alias: string }[],
   sheet: '',
   headerRow: 1,
   description: '',
@@ -978,6 +1056,17 @@ const isInline = computed(() => form.value.type === 'inline')
 const isDb = computed(() => !isDerived.value && !isInline.value && form.value.type !== 'excel')
 
 /// Hand-written tables: Text / Number / Date / Bool per column.
+const aggregateFunctions = [
+  { title: '求和 sum', value: 'sum' },
+  { title: '计数 count', value: 'count' },
+  { title: '平均 avg', value: 'avg' },
+  { title: '最小 min', value: 'min' },
+  { title: '最大 max', value: 'max' },
+]
+
+const groupByOptions = computed(() => (form.value.columns || []).map((column: any) => column.name))
+const aggregateFieldOptions = computed(() => ['', ...(form.value.columns || []).map((column: any) => column.name)])
+
 const totalRowActionOptions = [
   { title: '停止读取（默认）', value: 'stop' },
   { title: '跳过该行，继续读取后面的数据', value: 'skip' },
@@ -1276,6 +1365,8 @@ function openNew() {
     table: '',
     dbSql: '',
     maxRows: null,
+    groupBy: [],
+    aggregates: [],
     sheet: '',
     headerRow: 1,
     dataStartRow: null,
@@ -1321,6 +1412,14 @@ function openEdit(ds: DataSource) {
     table: ds.table || '',
     dbSql: ds.dbSql || '',
     maxRows: ds.maxRows || null,
+    groupBy: Array.isArray((ds as any).groupBy) ? [...(ds as any).groupBy] : [],
+    aggregates: Array.isArray((ds as any).aggregates)
+      ? (ds as any).aggregates.map((item: any) => ({
+          function: item.function || 'sum',
+          field: item.field || '',
+          alias: item.alias || '',
+        }))
+      : [],
     sheet: ds.sheet || '',
     dataStartRow: ds.dataStartRow ?? null,
     stopAtTotalRow: ds.stopAtTotalRow !== false,
@@ -1371,6 +1470,10 @@ function baseDefinition(): any {
     table: (form.value.table || '').trim() || null,
     dbSql: (form.value.dbSql || '').trim() || null,
     maxRows: form.value.maxRows ? Number(form.value.maxRows) : null,
+    groupBy: [...(form.value.groupBy || [])],
+    aggregates: (form.value.aggregates || [])
+      .filter((item: any) => item && item.function)
+      .map((item: any) => ({ function: item.function, field: item.field || '', alias: item.alias || '' })),
     sheet: (form.value.sheet || '').trim(),
     headerRow: Number(form.value.headerRow) || 1,
     sourceIds: isDerived.value ? (form.value.sourceIds || []).filter(Boolean) : [],

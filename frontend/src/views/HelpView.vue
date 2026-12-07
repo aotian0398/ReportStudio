@@ -81,6 +81,11 @@
               <li>PostgreSQL：填连接字符串（<code>Host=…;Port=5432;Database=…;Username=…;Password=…</code>），
                   选择表或写查询 SQL；「读取表」会列出 public schema 下的表与视图。</li>
               <li>可设置读取行数上限，超大表建议先在 SQL 里过滤。</li>
+              <li><b>筛选会自动下推</b>：行筛选条件变成数据库的 <code>WHERE</code>，只把符合条件的行读回来；
+                  参数会按类型渲染，多选枚举自动变成 <code>IN (…)</code>，可选参数留空则整条条件丢弃。</li>
+              <li>无法安全翻译的条件（数字列 contains、带参数的 LIKE、未知列名）不会下推，仍在读取后过滤。</li>
+              <li><b>预聚合</b>：勾选分组字段 + 聚合列后，数据库直接 <code>GROUP BY</code> 返回汇总行，
+                  百万行明细不会全部进内存。开启后下游度量值请用 sum，不要用 count（会变成分组数）。</li>
             </ul>
 
             <h3>列类型、计算列与显示</h3>

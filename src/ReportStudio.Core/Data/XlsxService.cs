@@ -450,9 +450,17 @@ public sealed class XlsxService
 
         _loadedFiles.TryAdd($"{ds.Type}:{ds.Name}", 0);
         var types = _store?.ParameterTypes(ds.Project);
-        var table = _database.Read(ds, parameters, types);
+        var optional = _store?.OptionalParameterNames(ds.Project);
+        var table = _database.Read(ds, parameters, types, optional);
         table = ApplyComputedColumns(table, ds, parameters, types);
-        table = ApplyPostProcessing(table, ds, parameters, types);
+        table = ApplyPostProcessing(table, ds, parameters, types, optional);
+
+        // Pre-aggregation collapses the detail rows, so say so: a count metric would otherwise
+        // silently return the number of groups instead of the number of rows.
+        if ((ds.GroupBy ?? new List<string>()).Count > 0 && (ds.Aggregates ?? new List<PreAggregateColumn>()).Count > 0)
+            table.Warnings.Add(
+                $"该数据源已在数据库侧预聚合：按 {string.Join("、", ds.GroupBy)} 分组，返回 {table.Rows.Count} 行汇总数据。" +
+                "下游度量值请用 sum 汇总这些列，不要用 count。");
         if (!string.IsNullOrWhiteSpace(ds.CustomSql))
         {
             table = ApplyCustomSqlOnRaw(table, SqlText.Substitute(ds.CustomSql!, parameters, types), ds.Name);
