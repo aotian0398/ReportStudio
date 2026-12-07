@@ -928,7 +928,8 @@ type DataSource = {
   version?: number
 }
 
-const typeOptions = [
+/// Fallback list: used until /api/datasources/providers answers, so the editor always works.
+const fallbackTypeOptions = [
   { title: 'Excel 文件', value: 'excel' },
   { title: 'MySQL / MariaDB', value: 'mysql' },
   { title: 'PostgreSQL', value: 'postgres' },
@@ -936,6 +937,19 @@ const typeOptions = [
   { title: '其他数据源（SQL 派生）', value: 'derived' },
   { title: '手填表格（无需上传）', value: 'inline' },
 ]
+
+/// Provider list served by the backend; a new database type needs no frontend change.
+const providers = ref<{ id: string; displayName: string; kind: string; dialect?: string }[]>([])
+
+const typeOptions = computed(() =>
+  providers.value.length
+    ? providers.value.map((provider) => ({ title: provider.displayName, value: provider.id }))
+    : fallbackTypeOptions,
+)
+
+function providerOf(type: string) {
+  return providers.value.find((provider) => provider.id === (type || '').toLowerCase())
+}
 
 const loading = ref(true)
 const error = ref('')
@@ -1053,7 +1067,11 @@ const fileInputRef = ref<HTMLInputElement | null>(null)
 
 const isDerived = computed(() => form.value.type === 'derived')
 const isInline = computed(() => form.value.type === 'inline')
-const isDb = computed(() => !isDerived.value && !isInline.value && form.value.type !== 'excel')
+const isDb = computed(() => {
+  const provider = providerOf(form.value.type)
+  if (provider) return provider.kind === 'database'
+  return !isDerived.value && !isInline.value && form.value.type !== 'excel'
+})
 
 /// Hand-written tables: Text / Number / Date / Bool per column.
 const aggregateFunctions = [
@@ -1258,6 +1276,8 @@ function sourceTypeOf(ds: DataSource): string {
 
 function sourceTypeLabel(ds: DataSource): string {
   const type = sourceTypeOf(ds)
+  const provider = providerOf(type)
+  if (provider) return provider.displayName
   if (type === 'mysql') return 'MySQL'
   if (type === 'postgres') return 'PostgreSQL'
   if (type === 'sqlite') return 'SQLite'
@@ -1331,6 +1351,11 @@ async function load() {
   try {
     const s = await apiFetch<any>('/api/state')
     datasources.value = s.datasources || []
+    try {
+      providers.value = await apiFetch<any[]>('/api/datasources/providers')
+    } catch {
+      providers.value = []
+    }
     allParameters.value = s.parameters || []
     setProjectNames([
       ...(s.projects || []).map((project: any) => project?.name ?? project),

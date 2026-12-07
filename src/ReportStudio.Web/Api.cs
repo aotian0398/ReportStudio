@@ -294,6 +294,18 @@ public static class ApiEndpoints
 
         api.MapGet("/datasources", (ReportStore store) => Results.Ok(store.DataSources));
 
+        // The editor renders its type list from here, so a new provider needs no frontend change.
+        api.MapGet("/datasources/providers", () => Results.Ok(
+            ReportStudio.Data.Providers.DataSourceProviders.All.Select(provider => new
+            {
+                provider.Id,
+                provider.DisplayName,
+                provider.Kind,
+                provider.Aliases,
+                dialect = (provider as ReportStudio.Data.Providers.IDatabaseProvider)?.Dialect.Id,
+                connectionHint = (provider as ReportStudio.Data.Providers.IDatabaseProvider)?.ConnectionHint
+            })));
+
         api.MapPost("/datasources", (DataSourceDefinition input, ReportStore store, AppPaths paths) =>
         {
             input.Type = NormalizeSourceType(input.Type);
@@ -1364,16 +1376,7 @@ public static class ApiEndpoints
     }
 
     private static string NormalizeSourceType(string? type) =>
-        (type ?? "").Trim().ToLowerInvariant() switch
-        {
-            "sqlite" or "sqlite3" => "sqlite",
-            "mysql" or "mariadb" => "mysql",
-            "postgres" or "postgresql" or "pgsql" or "pg" => "postgres",
-            "derived" or "source" or "datasource" => "derived",
-            "inline" or "manual" or "handwritten" or "rows" or "手填" => "inline",
-            "sqlscript" => "derived",
-            _ => "excel"
-        };
+        ReportStudio.Data.Providers.DataSourceProviders.Normalize(type);
 
     /// <summary>xlsx / xlsm / docx are all ZIP packages; reject anything else early.</summary>
     private static bool IsZipPackage(string path)

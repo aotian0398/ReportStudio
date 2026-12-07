@@ -166,19 +166,30 @@ public sealed class DataSourceDefinition : IDefinition
     public int Version { get; set; }
     public DateTime UpdatedAt { get; set; } = DateTime.Now;
 
+    /// <summary>The provider that reads this source (see <c>DataSourceProviders</c>).</summary>
     [JsonIgnore]
-    public bool IsSqlite => string.Equals(Type, "sqlite", StringComparison.OrdinalIgnoreCase);
+    public ReportStudio.Data.Providers.IDataSourceProvider? Provider =>
+        ReportStudio.Data.Providers.DataSourceProviders.Find(Type);
+
+    /// <summary>The SQL dialect of this source; ANSI for non-database sources.</summary>
+    [JsonIgnore]
+    public ReportStudio.Data.Providers.ISqlDialect Dialect =>
+        ReportStudio.Data.Providers.DataSourceProviders.DialectFor(Type);
 
     [JsonIgnore]
-    public bool IsMySql => string.Equals(Type, "mysql", StringComparison.OrdinalIgnoreCase) ||
-                           string.Equals(Type, "mariadb", StringComparison.OrdinalIgnoreCase);
+    public bool IsSqlite => string.Equals(ReportStudio.Data.Providers.DataSourceProviders.Normalize(Type),
+        "sqlite", StringComparison.OrdinalIgnoreCase);
 
     [JsonIgnore]
-    public bool IsPostgres => string.Equals(Type, "postgres", StringComparison.OrdinalIgnoreCase) ||
-                              string.Equals(Type, "postgresql", StringComparison.OrdinalIgnoreCase);
+    public bool IsMySql => string.Equals(ReportStudio.Data.Providers.DataSourceProviders.Normalize(Type),
+        "mysql", StringComparison.OrdinalIgnoreCase);
 
     [JsonIgnore]
-    public bool IsDatabase => IsSqlite || IsMySql || IsPostgres;
+    public bool IsPostgres => string.Equals(ReportStudio.Data.Providers.DataSourceProviders.Normalize(Type),
+        "postgres", StringComparison.OrdinalIgnoreCase);
+
+    [JsonIgnore]
+    public bool IsDatabase => ReportStudio.Data.Providers.DataSourceProviders.IsDatabase(Type);
 
     /// <summary>A derived source takes several datasources as input and runs <see cref="CustomSql"/> over them.</summary>
     [JsonIgnore]

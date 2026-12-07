@@ -2,9 +2,7 @@ using System.Data;
 using System.Data.Common;
 using System.Globalization;
 using System.Text.RegularExpressions;
-using Microsoft.Data.Sqlite;
-using MySqlConnector;
-using Npgsql;
+using ReportStudio.Data.Providers;
 using ReportStudio.Models;
 using ReportStudio.Storage;
 
@@ -24,7 +22,6 @@ public sealed class DatabaseInspectResult
 /// </summary>
 public sealed class DatabaseSourceReader
 {
-    private static readonly Regex IdentifierPart = new("^[A-Za-z_][A-Za-z0-9_$]*$", RegexOptions.Compiled);
     private readonly IDataFileStore _files;
     private readonly List<IDataFileLease> _leases = new();
 
@@ -69,7 +66,7 @@ public sealed class DatabaseSourceReader
 
         var result = new DatabaseInspectResult
         {
-            Provider = source.IsSqlite ? "sqlite" : source.IsPostgres ? "postgres" : "mysql",
+            Provider = ProviderFor(source).Id,
             ServerVersion = SafeServerVersion(connection)
         };
 
@@ -84,49 +81,17 @@ public sealed class DatabaseSourceReader
         connection.Open();
     }
 
+    /// <summary>The database provider backing this definition.</summary>
+    private static IDatabaseProvider ProviderFor(DataSourceDefinition source) =>
+        DataSourceProviders.FindDatabase(source.Type)
+        ?? throw new InvalidOperationException($"不支持的数据源类型：{source.Type}");
+
     private DbConnection CreateConnection(DataSourceDefinition source)
     {
-        if (source.IsSqlite)
-        {
-            var builder = new SqliteConnectionStringBuilder();
-            if (!string.IsNullOrWhiteSpace(source.ConnectionString))
-            {
-                builder.ConnectionString = source.ConnectionString;
-                if (!string.IsNullOrWhiteSpace(builder.DataSource) &&
-                    builder.DataSource != ":memory:" &&
-                    !Path.IsPathRooted(builder.DataSource))
-                {
-                    builder.DataSource = LeaseFile(builder.DataSource);
-                }
-            }
-            else
-            {
-                if (string.IsNullOrWhiteSpace(source.FilePath))
-                    throw new InvalidOperationException("请填写 SQLite 数据库文件路径。");
-                builder.DataSource = LeaseFile(source.FilePath);
-                builder.Mode = SqliteOpenMode.ReadOnly;
-            }
-            var sqlite = new SqliteConnection(builder.ConnectionString);
-            // The lease (and any downloaded temp copy) lives exactly as long as the connection.
-            sqlite.Disposed += (_, _) => ReleaseLeases();
-            return sqlite;
-        }
-
-        if (source.IsMySql)
-        {
-            if (string.IsNullOrWhiteSpace(source.ConnectionString))
-                throw new InvalidOperationException("请填写 MySQL 连接字符串。");
-            return new MySqlConnection(source.ConnectionString);
-        }
-
-        if (source.IsPostgres)
-        {
-            if (string.IsNullOrWhiteSpace(source.ConnectionString))
-                throw new InvalidOperationException("请填写 PostgreSQL 连接字符串。");
-            return new NpgsqlConnection(source.ConnectionString);
-        }
-
-        throw new InvalidOperationException($"不支持的数据源类型：{source.Type}");
+        var connection = ProviderFor(source).CreateConnection(source, LeaseFile);
+        // A leased file (or downloaded temp copy) lives exactly as long as the connection.
+        connection.Disposed += (_, _) => ReleaseLeases();
+        return connection;
     }
 
     /// <summary>Leases a datasource file; released when the connection that uses it is disposed.</summary>
@@ -169,7 +134,7 @@ public sealed class DatabaseSourceReader
         if (limit is null) return sql;
 
         // Wrap instead of appending, so user SQL that already has ORDER BY / LIMIT still works.
-        return $"SELECT * FROM ({sql}) AS __rs_limited LIMIT {limit.Value}";
+        return DataSourceProviders.DialectFor(source.Type).ApplyLimit(sql, limit.Value);
     }
 
     /// <summary>
@@ -235,7 +200,7 @@ public sealed class DatabaseSourceReader
                 "notnull" => $"{column} IS NOT NULL",
                 "in" or "notin" => InCondition(column, op, raw),
                 "contains" or "notcontains" or "startswith" =>
-                    LikeCondition(column, op, raw, known[field]),
+                    LikeCondition(source, column, op, raw, known[field]),
                 "=" or "!=" or "<>" or ">" or ">=" or "<" or "<=" =>
                     $"{column} {NormalizeOperator(op)} {ValueSql(raw)}",
                 _ => null
@@ -290,7 +255,8 @@ public sealed class DatabaseSourceReader
         return $"{column}{negate} IN ({string.Join(", ", values.Select(value => "'" + value.Replace("'", "''") + "'"))})";
     }
 
-    private static string? LikeCondition(string column, string op, string raw, string type)
+    private static string? LikeCondition(DataSourceDefinition source, string column, string op, string raw,
+        string type)
     {
         // LIKE is only meaningful on text, and a parameter placeholder would need dialect-specific
         // concatenation — both cases stay in the in-memory pass.
@@ -300,12 +266,13 @@ public sealed class DatabaseSourceReader
         var value = raw.Trim().Replace("'", "''");
         if (value.Length == 0) return null;
 
-        return op switch
+        var mode = op switch
         {
-            "contains" => $"LOWER({column}) LIKE LOWER('%{value}%')",
-            "notcontains" => $"LOWER({column}) NOT LIKE LOWER('%{value}%')",
-            _ => $"LOWER({column}) LIKE LOWER('{value}%')"
+            "contains" => LikeMode.Contains,
+            "notcontains" => LikeMode.NotContains,
+            _ => LikeMode.StartsWith
         };
+        return DataSourceProviders.DialectFor(source.Type).LikeExpression(column, value, mode);
     }
 
     /// <summary>SELECT list + GROUP BY for the optional pre-aggregation.</summary>
@@ -354,9 +321,7 @@ public sealed class DatabaseSourceReader
     }
 
     private static string QuoteIdent(DataSourceDefinition source, string name) =>
-        source.IsMySql
-            ? "`" + name.Replace("`", "``") + "`"
-            : "\"" + name.Replace("\"", "\"\"") + "\"";
+        DataSourceProviders.DialectFor(source.Type).QuoteIdentifier(name);
 
     private static void GuardDatabaseSql(string sql)
     {
@@ -366,26 +331,12 @@ public sealed class DatabaseSourceReader
             throw new InvalidOperationException("查询 SQL 包含不允许的数据库函数或写入操作。");
     }
 
-    private static string QuoteTable(DataSourceDefinition source, string table)
-    {
-        var parts = table.Split('.', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
-        if (parts.Length == 0 || parts.Length > 2 || parts.Any(p => !IdentifierPart.IsMatch(p)))
-            throw new InvalidOperationException(
-                $"表名「{table}」包含不支持的字符，请只填写表名（可带 schema），或改用查询 SQL。");
-
-        var quote = source.IsMySql ? '`' : '"';
-        return string.Join(".", parts.Select(part =>
-            quote + part.Replace(quote.ToString(), new string(quote, 2)) + quote));
-    }
+    private static string QuoteTable(DataSourceDefinition source, string table) =>
+        DataSourceProviders.DialectFor(source.Type).QuoteTable(table);
 
     private static List<string> ListTables(DbConnection connection, DataSourceDefinition source)
     {
-        var sql = source.IsSqlite
-            ? "SELECT name FROM sqlite_master WHERE type IN ('table','view') AND name NOT LIKE 'sqlite_%' ORDER BY name"
-            : source.IsPostgres
-                ? "SELECT table_name FROM information_schema.tables " +
-                  "WHERE table_schema = 'public' AND table_type IN ('BASE TABLE','VIEW') ORDER BY table_name"
-                : "SHOW TABLES";
+        var sql = ProviderFor(source).Dialect.ListTablesSql;
         using var command = connection.CreateCommand();
         command.CommandText = sql;
         command.CommandTimeout = 30;

@@ -165,6 +165,40 @@ SELECT "company", SUM("qty") AS "数量合计" FROM (SELECT * FROM "sales") AS _
 
 > ⚠️ 开启预聚合后，下游度量值请用 `sum` 汇总这些列，**不要用 `count`**（会变成分组数）。数据源预览会给出提示。
 
+### 新增一种数据库
+
+连接器和 SQL 方言已经抽象出来，加一种数据库只需要三步，**不用改读取器、API 和模型**：
+
+```csharp
+// 1) 方言：引号、LIMIT、目录查询、LIKE（多数库可直接继承 AnsiSqlDialect）
+public sealed class SqlServerDialect : AnsiSqlDialect
+{
+    public SqlServerDialect() : base("sqlserver") { }
+    public override string QuoteIdentifier(string name) => "[" + name.Replace("]", "]]") + "]";
+    public override string ApplyLimit(string sql, int limit) => $"SELECT TOP {limit} * FROM ({sql}) AS __rs_limited";
+    public override string ListTablesSql => "SELECT TABLE_NAME FROM INFORMATION_SCHEMA.TABLES ORDER BY TABLE_NAME";
+}
+
+// 2) Provider：建连接 + 声明方言
+public sealed class SqlServerProvider : IDatabaseProvider
+{
+    public string Id => "sqlserver";
+    public string DisplayName => "SQL Server";
+    public string Kind => "database";
+    public IReadOnlyList<string> Aliases { get; } = new[] { "mssql" };
+    public ISqlDialect Dialect { get; } = new SqlServerDialect();
+    public string ConnectionHint => "请填写 SQL Server 连接字符串。";
+    public DbConnection CreateConnection(DataSourceDefinition source, Func<string, string> leaseFile)
+        => new SqlConnection(source.ConnectionString);
+}
+
+// 3) 注册（启动时一次）
+DataSourceProviders.Register(new SqlServerProvider());
+```
+
+注册后自动生效：类型规范化（`mssql` → `sqlserver`）、前端下拉（`GET /api/datasources/providers`）、
+筛选/预聚合下推、表清单、列类型映射都会走新方言。
+
 ### 读取与安全
 
 - 数据库数据会读入内存中的 DuckDB，之后的列选择、行过滤、度量和表格计算与 Excel 数据源完全一致。
@@ -879,7 +913,8 @@ yyyy-MM-dd
 ```
 ReportStudio/
   src/ReportStudio.Core/
-    Data/           xlsx 读取、MySQL/SQLite 读取、DuckDB 内存表、过滤条件、SQL 守卫
+    Data/           xlsx 读取、数据库读取（Provider + SQL 方言）、DuckDB 内存表、过滤条件、SQL 守卫
+    Data/Providers/ 连接器注册表：IDataSourceProvider / IDatabaseProvider / ISqlDialect
     Metrics/        度量值引擎、表达式、格式化
     Tables/         表格（明细 / 分组汇总 / 多表关联 / SQL）构建
     Dashboards/     看板数据计算、独立 HTML / SVG 渲染
