@@ -63,10 +63,13 @@
         </div>
       </section>
     </div>
+
+    <SiteFooter />
   </div>
 </template>
 
 <script setup lang="ts">
+import SiteFooter from './SiteFooter.vue'
 import { useUiStore } from '../stores/ui'
 
 defineProps<{

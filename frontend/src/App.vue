@@ -259,12 +259,15 @@
           </div>
         </header>
 
-        <div class="app-content">
-          <router-view v-slot="{ Component }">
-            <transition name="fade-transform" mode="out-in">
-              <component :is="Component" />
-            </transition>
-          </router-view>
+        <div class="app-body">
+          <div class="app-content">
+            <router-view v-slot="{ Component }">
+              <transition name="fade-transform" mode="out-in">
+                <component :is="Component" />
+              </transition>
+            </router-view>
+          </div>
+          <SiteFooter />
         </div>
       </v-main>
     </template>
@@ -283,6 +286,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useDisplay, useTheme } from 'vuetify'
+import SiteFooter from './components/SiteFooter.vue'
 import ThemeDrawer from './components/ThemeDrawer.vue'
 import { applyCssTheme, applyVuetifyTheme } from './lib/theme'
 import { apiFetch } from './lib/api'
