@@ -1,5 +1,6 @@
 using ReportStudio.Data;
 using ReportStudio.Parameters;
+using ReportStudio.Rendering;
 using ReportStudio.Metrics;
 using ReportStudio.Models;
 using ReportStudio.Storage;
@@ -55,6 +56,10 @@ public sealed class DashboardTableData
 {
     public List<string> Columns { get; set; } = new();
     public List<List<string>> Rows { get; set; } = new();
+
+    /// <summary>Per-cell font colour (hex, no '#'), parallel to <see cref="Rows"/>; null = default.</summary>
+    public List<List<string?>> Colors { get; set; } = new();
+
     public int TotalRows { get; set; }
     public bool Truncated { get; set; }
     public List<string> Warnings { get; set; } = new();
@@ -498,9 +503,49 @@ public sealed class DashboardEvaluator
         {
             Columns = table.Columns.Select(c => c.Name).ToList(),
             Rows = rows.Select(row => row.Select((cell, i) => TableFormatting.FormatCell(table, i, cell)).ToList()).ToList(),
+            Colors = TableCellColors(definition, table, rows),
             TotalRows = table.Rows.Count,
             Truncated = table.Rows.Count > maxRows,
             Warnings = table.Warnings.ToList()
         };
+    }
+
+    /// <summary>
+    /// Font colours for a table card, from the column-level presets (the same rules the Word
+    /// renderer applies). Ranks are computed over the whole table, not just the displayed rows,
+    /// so truncating the card does not change who is in the top three.
+    /// </summary>
+    private static List<List<string?>> TableCellColors(TableDefinition definition, TableData table,
+        List<object?[]> rows)
+    {
+        var specs = new Dictionary<int, ColorSpec>();
+        for (var index = 0; index < table.Columns.Count; index++)
+        {
+            var column = (definition.Columns ?? new List<TableColumn>()).FirstOrDefault(item =>
+                item is not null &&
+                string.Equals((item.Name ?? "").Trim(), table.Columns[index].Name, StringComparison.OrdinalIgnoreCase));
+            if (column is not null && ColorSpec.FromRule(column.ColorRule) is { } spec) specs[index] = spec;
+        }
+
+        if (specs.Count == 0) return new List<List<string?>>();
+
+        var series = new Dictionary<int, List<double>>();
+        foreach (var index in specs.Keys)
+        {
+            var values = new List<double>();
+            for (var row = 0; row < table.Rows.Count; row++)
+            {
+                if (row == table.SummaryRowIndex) continue;
+                var cell = index < table.Rows[row].Length ? table.Rows[row][index] : null;
+                if (ColorSpec.ToNumber(cell) is { } number) values.Add(number);
+            }
+            series[index] = values;
+        }
+
+        return rows.Select(row => row.Select((cell, index) =>
+        {
+            if (!specs.TryGetValue(index, out var spec)) return (string?)null;
+            return ColorSpec.ToNumber(cell) is { } number ? spec.Resolve(number, series[index]) : null;
+        }).ToList()).ToList();
     }
 }

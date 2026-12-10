@@ -222,10 +222,18 @@ public static class DashboardHtmlRenderer
         sb.Append("<thead><tr>");
         foreach (var column in data.Columns) sb.Append("<th>").Append(E(column)).Append("</th>");
         sb.Append("</tr></thead><tbody>");
-        foreach (var row in data.Rows)
+        for (var r = 0; r < data.Rows.Count; r++)
         {
+            var row = data.Rows[r];
+            var colors = r < data.Colors.Count ? data.Colors[r] : null;
             sb.Append("<tr>");
-            foreach (var cell in row) sb.Append("<td>").Append(E(cell)).Append("</td>");
+            for (var c = 0; c < row.Count; c++)
+            {
+                var color = colors is not null && c < colors.Count ? colors[c] : null;
+                sb.Append("<td");
+                if (!string.IsNullOrWhiteSpace(color)) sb.Append(" style=\"color:#").Append(E(color)).Append('"');
+                sb.Append('>').Append(E(row[c])).Append("</td>");
+            }
             sb.Append("</tr>");
         }
         sb.Append("</tbody></table></div>");

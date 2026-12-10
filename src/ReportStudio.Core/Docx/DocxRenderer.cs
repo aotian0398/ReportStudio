@@ -217,23 +217,7 @@ public sealed class DocxRenderer
             return values;
         }
 
-        public static double? TryNumber(object? value)
-        {
-            switch (value)
-            {
-                case null: return null;
-                case double d: return d;
-                case float f: return f;
-                case decimal m: return (double)m;
-                case int i: return i;
-                case long l: return l;
-            }
-
-            return double.TryParse(Convert.ToString(value, CultureInfo.InvariantCulture), NumberStyles.Any,
-                CultureInfo.InvariantCulture, out var parsed)
-                ? parsed
-                : null;
-        }
+        public static double? TryNumber(object? value) => ColorSpec.ToNumber(value);
     }
 
     /// <summary>Renders the totals row bold (it is still a normal data row of the template).</summary>

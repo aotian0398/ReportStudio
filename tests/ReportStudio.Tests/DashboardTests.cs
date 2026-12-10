@@ -79,6 +79,92 @@ public class DashboardTests
     }
 
     [Fact]
+    public void Table_card_applies_column_colour_presets()
+    {
+        using var env = new TestEnv();
+        env.Store.Tables.Add(new TableDefinition
+        {
+            Id = "tbl_colour",
+            Name = "着色表格",
+            SourceId = TestEnv.SourceId,
+            GroupBy = "类别",
+            OrderBy = "数量",
+            Descending = true,
+            Columns =
+            {
+                new TableColumn
+                {
+                    Name = "数量", Kind = "agg", Agg = "sum", Field = "数量",
+                    ColorRule = new TableColorRule { Preset = "rank-top", Count = 1, Color = "red" }
+                },
+                new TableColumn { Name = "条数", Kind = "agg", Agg = "count" }
+            }
+        });
+
+        var dashboard = new DashboardDefinition { Id = "dash_colour", Width = 1200, Height = 700 };
+        var canvas = new DashboardCanvas
+        {
+            Id = "canvas_colour",
+            Name = "着色",
+            IsStart = true,
+            Cards = { new DashboardCard { Id = "card_colour", Type = "table", TableId = "tbl_colour" } }
+        };
+        dashboard.Canvases.Add(canvas);
+
+        using var db = new DuckDbSession();
+        var table = Evaluator(env).Evaluate(dashboard, canvas, db)["card_colour"].Table!;
+
+        // 甲 = 1 + 3 = 4（第 1 名，红）；乙 = 2（不着色）；条数没有配规则
+        Assert.Equal(2, table.Rows.Count);
+        Assert.Equal(2, table.Colors.Count);
+        var amount = table.Columns.IndexOf("数量");
+        Assert.True(amount >= 0);
+        var red = table.Rows.Select((row, i) => (Row: row, Index: i))
+            .Where(item => table.Colors[item.Index][amount] == "FF0000")
+            .ToList();
+        Assert.Single(red);
+        Assert.Equal("甲", red[0].Row[0]);
+
+        var count = table.Columns.IndexOf("条数");
+        Assert.All(table.Colors, row => Assert.Null(row[count]));
+    }
+
+    [Fact]
+    public void Html_export_colours_table_cells()
+    {
+        var dashboard = new DashboardDefinition { Id = "dash_cell", Width = 800, Height = 400 };
+        var canvas = new DashboardCanvas
+        {
+            Id = "canvas_cell",
+            Name = "页",
+            IsStart = true,
+            Cards = { new DashboardCard { Id = "card_cell", Type = "table", TableId = "tbl_cell" } }
+        };
+        dashboard.Canvases.Add(canvas);
+
+        var data = new Dictionary<string, DashboardCardData>
+        {
+            ["card_cell"] = new()
+            {
+                Table = new DashboardTableData
+                {
+                    Columns = { "类别", "数量" },
+                    Rows = { new List<string> { "甲", "4" }, new List<string> { "乙", "2" } },
+                    Colors = { new List<string?> { null, "FF0000" }, new List<string?> { null, null } },
+                    TotalRows = 2
+                }
+            }
+        };
+
+        var html = DashboardHtmlRenderer.Render(dashboard, dashboard.Canvases,
+            (_, card) => data.TryGetValue(card.Id, out var value) ? value : null,
+            new Dictionary<string, string>(), navigation: false);
+
+        Assert.Contains("color:#FF0000", html);
+        Assert.Contains("<td>甲</td>", html);
+    }
+
+    [Fact]
     public void Chart_card_rejects_scalar_metrics_and_metric_card_rejects_series()
     {
         using var env = new TestEnv();

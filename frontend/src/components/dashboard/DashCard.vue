@@ -42,7 +42,7 @@
               </thead>
               <tbody>
                 <tr v-for="(row, ri) in table.rows || []" :key="ri">
-                  <td v-for="(cell, ci) in row" :key="ci">{{ cell }}</td>
+                  <td v-for="(cell, ci) in row" :key="ci" :style="cellStyle(ri, ci)">{{ cell }}</td>
                 </tr>
               </tbody>
             </table>
@@ -157,6 +157,12 @@ const hasData = computed(() => {
   return !!(data && (data.metric || data.table || data.placeholders || data.paramValue !== undefined))
 })
 const table = computed(() => props.data?.table)
+
+/// Column-level colour presets arrive as a parallel hex grid (null = keep the default colour).
+function cellStyle(row: number, column: number) {
+  const color = table.value?.colors?.[row]?.[column]
+  return color ? { color: '#' + color } : undefined
+}
 const error = computed(() => props.data?.error || '')
 
 const alignItems = computed(() => {

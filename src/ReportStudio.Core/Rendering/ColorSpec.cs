@@ -107,6 +107,26 @@ public sealed class ColorSpec
         return null;
     }
 
+    /// <summary>Numeric value of a table cell, or null when it is text / empty / not a number.</summary>
+    public static double? ToNumber(object? value)
+    {
+        switch (value)
+        {
+            case null: return null;
+            case double d: return d;
+            case float f: return f;
+            case decimal m: return (double)m;
+            case int i: return i;
+            case long l: return l;
+            case short s: return s;
+        }
+
+        return double.TryParse(Convert.ToString(value, CultureInfo.InvariantCulture), NumberStyles.Any,
+            CultureInfo.InvariantCulture, out var parsed)
+            ? parsed
+            : null;
+    }
+
     /// <summary>Appends another spec's rules after ours — ours keep priority during resolution.</summary>
     public ColorSpec Merge(ColorSpec? other)
     {
