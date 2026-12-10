@@ -63,22 +63,34 @@
                       </template>
                     </v-list-item>
                   </template>
-                  <v-list-item
-                    v-for="kind in projectKinds"
-                    :key="kind.key"
-                    :active="isProjectLeafActive(project, kind)"
-                    :color="isProjectLeafActive(project, kind) ? 'primary' : undefined"
-                    :prepend-icon="kind.icon"
-                    :title="kind.title"
-                    rounded="lg"
-                    density="compact"
-                    class="project-leaf"
-                    @click="openProjectLeaf(project, kind)"
-                  >
-                    <template #append>
-                      <span class="nav-badge">{{ project[kind.key] }}</span>
-                    </template>
-                  </v-list-item>
+                  <template v-for="kind in projectKinds" :key="kind.key">
+                    <v-list-item
+                      :active="isProjectLeafActive(project, kind)"
+                      :color="isProjectLeafActive(project, kind) ? 'primary' : undefined"
+                      :prepend-icon="kind.icon"
+                      :title="kind.title"
+                      rounded="lg"
+                      density="compact"
+                      class="project-leaf"
+                      @click="openProjectLeaf(project, kind)"
+                    >
+                      <template #append>
+                        <span class="nav-badge">{{ project[kind.key] }}</span>
+                      </template>
+                    </v-list-item>
+                    <v-list-item
+                      v-for="folder in projectFolders(project, kind)"
+                      :key="kind.key + ':' + folder.name"
+                      :active="folder.active"
+                      :color="folder.active ? 'primary' : undefined"
+                      prepend-icon="mdi-folder-outline"
+                      :title="folder.name"
+                      rounded="lg"
+                      density="compact"
+                      class="project-folder"
+                      @click="openFolder(project, kind, folder.name)"
+                    />
+                  </template>
                 </v-list-group>
                 <v-list-item
                   v-if="!projectTree.length"
@@ -284,6 +296,7 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { foldersFor, loadFolders } from './lib/folders'
 import { useRoute, useRouter } from 'vue-router'
 import { useDisplay, useTheme } from 'vuetify'
 import SiteFooter from './components/SiteFooter.vue'
@@ -373,6 +386,36 @@ async function loadProjectTree() {
   } catch {
     projectTree.value = []
   }
+  void loadFolders()
+}
+
+/// Folders shown under one kind of one project (empty when the kind has none).
+function projectFolders(project: ProjectNode, kind: { key: string }) {
+  if (!project[kind.key as keyof ProjectNode]) return []
+  return foldersFor(kindFolderKey(kind.key), project.name).map((name) => ({
+    name,
+    active: String(route.query.folder || '') === name,
+  }))
+}
+
+/// Sidebar kind key → backend definition kind.
+function kindFolderKey(key: string) {
+  const map: Record<string, string> = {
+    datasources: 'datasource',
+    metrics: 'metric',
+    tables: 'table',
+    templates: 'template',
+    dashboards: 'dashboard',
+    parameters: 'parameter',
+    schedules: 'schedule',
+  }
+  return map[key] || key
+}
+
+function openFolder(project: ProjectNode, kind: { path: string }, folder: string) {
+  expandedProject.value = project.id
+  void router.push({ path: kind.path, query: { project: project.name, folder } })
+  if (isMobile.value) drawer.value = false
 }
 
 type NavItem = { title: string; to: string; icon: string; admin?: boolean; owner?: boolean }

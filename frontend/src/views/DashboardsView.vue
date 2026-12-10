@@ -56,6 +56,7 @@
           <v-card-actions class="dash-actions">
             <v-btn size="small" variant="text" prepend-icon="mdi-pencil-outline" @click.stop="openDesigner(item.id)">设计</v-btn>
             <v-btn size="small" variant="text" prepend-icon="mdi-eye-outline" @click.stop="openPreview(item.id)">预览</v-btn>
+            <v-btn size="small" variant="text" icon="mdi-folder-outline" title="移动到文件夹" @click.stop="askFolder(item)" />
             <v-spacer />
             <v-btn size="small" variant="text" color="error" icon="mdi-delete-outline" @click.stop="remove(item)" />
           </v-card-actions>
@@ -85,6 +86,14 @@
         </v-card-actions>
       </v-card>
     </v-dialog>
+
+    <FolderMoveDialog
+      v-model="folderDialog"
+      kind="dashboard"
+      :item="folderTarget"
+      :folders="folderOptions"
+      @moved="load"
+    />
   </div>
 </template>
 
@@ -93,6 +102,8 @@ import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { apiFetch } from '../lib/api'
 import { useProjectFilter } from '../lib/projectFilter'
+import { foldersFor, inFolder, loadFolders, useFolderFilter } from '../lib/folders'
+import FolderMoveDialog from '../components/FolderMoveDialog.vue'
 import { formatDateTime } from '../lib/format'
 
 const router = useRouter()
@@ -100,12 +111,25 @@ const loading = ref(true)
 const error = ref('')
 const dashboards = ref<any[]>([])
 const { projectFilter, projectOptions, setProjectNames, onProjectChange } = useProjectFilter()
+const { folderFilter } = useFolderFilter()
 
-const filteredDashboards = computed(() =>
-  projectFilter.value === '全部项目'
+const folderDialog = ref(false)
+const folderTarget = ref<any>(null)
+const folderOptions = computed(() => foldersFor('dashboard', projectFilter.value))
+
+function askFolder(item: any) {
+  folderTarget.value = item
+  folderDialog.value = true
+}
+
+const filteredDashboards = computed(() => {
+  const items = projectFilter.value === '全部项目'
     ? dashboards.value
-    : dashboards.value.filter((item: any) => (item.project || '默认项目') === projectFilter.value),
-)
+    : dashboards.value.filter((item: any) => (item.project || '默认项目') === projectFilter.value)
+  return folderFilter.value && folderFilter.value !== '全部分组'
+    ? items.filter((item: any) => inFolder(item, folderFilter.value))
+    : items
+})
 const dialogOpen = ref(false)
 const dialogError = ref('')
 const creating = ref(false)
@@ -126,6 +150,7 @@ async function load() {
   } finally {
     loading.value = false
   }
+  void loadFolders()
 }
 
 function openNew() {

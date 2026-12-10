@@ -124,6 +124,113 @@ public sealed class ReportStore
 
     public bool DeleteDashboard(string id) => DeleteCore(DefinitionKind.Dashboard, Dashboards, id);
 
+    /// <summary>Trims a folder label; null / empty means 未分类.</summary>
+    public static string? NormalizeFolder(string? folder)
+    {
+        var text = (folder ?? "").Trim().Replace('/', '-').Replace('\\', '-');
+        if (text.Length == 0) return null;
+        return text.Length <= 40 ? text : text[..40];
+    }
+
+    /// <summary>Every folder that currently holds at least one definition.</summary>
+    public List<FolderInfo> Folders()
+    {
+        var result = new List<FolderInfo>();
+        void Collect<T>(string kind, IEnumerable<T> items) where T : IDefinition
+        {
+            foreach (var group in items.GroupBy(item => (Project: item.Project ?? "", Folder: item.Folder ?? "")))
+                result.Add(new FolderInfo(kind, group.Key.Project, group.Key.Folder, group.Count()));
+        }
+
+        lock (_gate)
+        {
+            Collect("datasource", DataSources);
+            Collect("metric", Metrics);
+            Collect("table", Tables);
+            Collect("template", Templates);
+            Collect("dashboard", Dashboards);
+            Collect("parameter", Parameters);
+            Collect("schedule", Schedules);
+        }
+        return result;
+    }
+
+    /// <summary>Moves one definition into a folder (null clears it). Returns false when not found.</summary>
+    public bool SetFolder(DefinitionKind kind, string id, string? folder)
+    {
+        lock (_gate)
+        {
+            var target = NormalizeFolder(folder);
+            switch (kind)
+            {
+                case DefinitionKind.DataSource:
+                    return Move(DataSources, id, target, Save);
+                case DefinitionKind.Metric:
+                    return Move(Metrics, id, target, Save);
+                case DefinitionKind.Table:
+                    return Move(Tables, id, target, Save);
+                case DefinitionKind.Template:
+                    return Move(Templates, id, target, Save);
+                case DefinitionKind.Dashboard:
+                    return Move(Dashboards, id, target, Save);
+                case DefinitionKind.Parameter:
+                    return Move(Parameters, id, target, Save);
+                case DefinitionKind.Schedule:
+                    return Move(Schedules, id, target, Save);
+                default:
+                    return false;
+            }
+        }
+
+        static bool Move<T>(List<T> list, string id, string? folder, Func<T, T> save) where T : class, IDefinition
+        {
+            var item = list.FirstOrDefault(candidate =>
+                string.Equals(candidate.Id, id, StringComparison.OrdinalIgnoreCase));
+            if (item is null) return false;
+            item.Folder = folder;
+            save(item);
+            return true;
+        }
+    }
+
+    /// <summary>Renames (or merges) a folder; returns how many definitions moved.</summary>
+    public int RenameFolder(DefinitionKind kind, string? project, string from, string to)
+    {
+        var source = NormalizeFolder(from);
+        if (source is null) return 0;
+        var target = NormalizeFolder(to);
+        var owner = string.IsNullOrWhiteSpace(project) ? null : EnsureProjectName(project);
+
+        lock (_gate)
+        {
+            return kind switch
+            {
+                DefinitionKind.DataSource => Rename(DataSources, Save),
+                DefinitionKind.Metric => Rename(Metrics, Save),
+                DefinitionKind.Table => Rename(Tables, Save),
+                DefinitionKind.Template => Rename(Templates, Save),
+                DefinitionKind.Dashboard => Rename(Dashboards, Save),
+                DefinitionKind.Parameter => Rename(Parameters, Save),
+                DefinitionKind.Schedule => Rename(Schedules, Save),
+                _ => 0
+            };
+        }
+
+        int Rename<T>(List<T> list, Func<T, T> save) where T : class, IDefinition
+        {
+            var count = 0;
+            foreach (var item in list.Where(item =>
+                         string.Equals(NormalizeFolder(item.Folder), source, StringComparison.OrdinalIgnoreCase) &&
+                         (owner is null || SameProject(item.Project, owner))).ToList())
+            {
+                item.Folder = target;
+                save(item);
+                count++;
+            }
+            return count;
+        }
+    }
+
     /// <summary>Unversioned bulk write (seeding, migration, tests). Does not delete anything.</summary>
     public void SaveAll()
     {
@@ -356,6 +463,7 @@ public sealed class ReportStore
             definition.Id = id;
             definition.Name = (definition.Name ?? "").Trim();
             definition.Project = EnsureProjectName(definition.Project);
+            definition.Folder = NormalizeFolder(definition.Folder);
 
             var existingIndex = list.FindIndex(item =>
                 string.Equals(item.Id, id, StringComparison.OrdinalIgnoreCase));
@@ -438,3 +546,6 @@ public sealed class ReportStore
         }
     }
 }
+
+/// <summary>One folder bucket: how many definitions of a kind sit in it (empty name = 未分类).</summary>
+public sealed record FolderInfo(string Kind, string Project, string Name, int Count);

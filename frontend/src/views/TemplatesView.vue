@@ -114,6 +114,7 @@
               <td class="text-medium-emphasis text-no-wrap">{{ formatDateTime(t.uploadedAt) }}</td>
               <td>
                 <div class="rs-row-actions">
+                  <v-btn size="small" variant="text" icon="mdi-folder-outline" title="移动到文件夹" @click="askFolder(t)" />
                   <v-btn
                     size="small"
                     variant="text"
@@ -292,6 +293,14 @@
         </v-card-actions>
       </v-card>
     </v-dialog>
+
+    <FolderMoveDialog
+      v-model="folderDialog"
+      kind="template"
+      :item="folderTarget"
+      :folders="folderOptions"
+      @moved="load"
+    />
   </div>
 </template>
 
@@ -299,6 +308,8 @@
 import { computed, onMounted, ref } from 'vue'
 import { apiFetch } from '../lib/api'
 import { useProjectFilter } from '../lib/projectFilter'
+import { foldersFor, inFolder, loadFolders, useFolderFilter } from '../lib/folders'
+import FolderMoveDialog from '../components/FolderMoveDialog.vue'
 import { fileExtension, formatBytes, formatDateTime } from '../lib/format'
 
 const loading = ref(true)
@@ -307,6 +318,16 @@ const tagExample = '{{m:ID}}'
 const templates = ref<any[]>([])
 const metrics = ref<any[]>([])
 const { projectFilter, projectOptions: filterOptions, setProjectNames, onProjectChange } = useProjectFilter()
+const { folderFilter } = useFolderFilter()
+
+const folderDialog = ref(false)
+const folderTarget = ref<any>(null)
+const folderOptions = computed(() => foldersFor('template', projectFilter.value))
+
+function askFolder(item: any) {
+  folderTarget.value = item
+  folderDialog.value = true
+}
 const keyword = ref('')
 const uploading = ref(false)
 const scanningId = ref<string | null>(null)
@@ -326,6 +347,9 @@ const filteredTemplates = computed(() => {
   let items = templates.value
   if (projectFilter.value !== '全部项目') {
     items = items.filter((t) => (t.project || '默认项目') === projectFilter.value)
+  }
+  if (folderFilter.value && folderFilter.value !== '全部分组') {
+    items = items.filter((t) => inFolder(t, folderFilter.value))
   }
   const query = keyword.value.trim().toLowerCase()
   if (query) {
@@ -464,6 +488,7 @@ async function load() {
   } finally {
     loading.value = false
   }
+  void loadFolders()
 }
 
 function pickFile() {

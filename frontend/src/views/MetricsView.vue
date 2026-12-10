@@ -153,6 +153,7 @@
                       <v-btn v-bind="props" size="small" variant="text" icon="mdi-dots-horizontal" title="更多操作" aria-label="更多操作" />
                     </template>
                     <v-list density="compact" min-width="170">
+                      <v-list-item prepend-icon="mdi-folder-outline" title="移动到文件夹" @click="askFolder(m)" />
                       <v-list-item prepend-icon="mdi-tag-outline" title="复制引用标签" @click="copyTag(m)" />
                       <v-divider class="my-1" />
                       <v-list-item prepend-icon="mdi-delete-outline" title="删除" base-color="error" @click="remove(m)" />
@@ -529,6 +530,14 @@
         </v-card-actions>
       </v-card>
     </v-dialog>
+
+    <FolderMoveDialog
+      v-model="folderDialog"
+      kind="metric"
+      :item="folderTarget"
+      :folders="folderOptions"
+      @moved="load"
+    />
   </div>
 </template>
 
@@ -536,6 +545,8 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { apiFetch } from '../lib/api'
 import { useProjectFilter } from '../lib/projectFilter'
+import { foldersFor, inFolder, loadFolders, useFolderFilter } from '../lib/folders'
+import FolderMoveDialog from '../components/FolderMoveDialog.vue'
 import ParamPicker from '../components/ParamPicker.vue'
 
 const loading = ref(true)
@@ -544,6 +555,16 @@ const metrics = ref<any[]>([])
 const allParameters = ref<any[]>([])
 const datasources = ref<any[]>([])
 const { projectFilter, projectOptions, setProjectNames, onProjectChange } = useProjectFilter()
+const { folderFilter } = useFolderFilter()
+
+const folderDialog = ref(false)
+const folderTarget = ref<any>(null)
+const folderOptions = computed(() => foldersFor('metric', projectFilter.value))
+
+function askFolder(item: any) {
+  folderTarget.value = item
+  folderDialog.value = true
+}
 const typeFilter = ref('all')
 const keyword = ref('')
 
@@ -709,6 +730,9 @@ const filteredMetrics = computed(() => {
   if (projectFilter.value !== '全部项目') {
     items = items.filter((m) => (m.project || '默认项目') === projectFilter.value)
   }
+  if (folderFilter.value && folderFilter.value !== '全部分组') {
+    items = items.filter((m) => inFolder(m, folderFilter.value))
+  }
   if (typeFilter.value !== 'all') {
     items = items.filter((m) => metricKind(m) === typeFilter.value)
   }
@@ -759,6 +783,7 @@ async function load() {
     loading.value = false
   }
   void loadValues()
+  void loadFolders()
 }
 
 async function loadSourceColumns(sourceId: string) {

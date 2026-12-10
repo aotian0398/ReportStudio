@@ -11,6 +11,10 @@ public sealed class DashboardDefinition : IDefinition
     public string Id { get; set; } = "";
     public string Name { get; set; } = "";
     public string Project { get; set; } = ProjectDefaults.DefaultName;
+
+    /// <summary>Folder inside the project; null / empty means 未分类.</summary>
+    public string? Folder { get; set; }
+
     public string? Description { get; set; }
 
     /// <summary>Canvas size in CSS pixels.</summary>

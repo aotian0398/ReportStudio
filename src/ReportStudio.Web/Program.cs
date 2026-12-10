@@ -182,6 +182,7 @@ app.MapAuthApi();
 app.MapTenantApi();
 app.MapDashboardApi();
 app.MapScheduleApi();
+app.MapFolderApi();
 app.MapGet("/api/health", (IJobQueue queue, RenderWorker worker) =>
 {
     IReadOnlyDictionary<string, long>? counts = null;

@@ -28,6 +28,9 @@ public sealed class ProjectDefinition : IDefinition
     /// <summary>Kept for <see cref="IDefinition"/>; a project belongs to no project.</summary>
     public string Project { get; set; } = "";
 
+    /// <summary>Kept for <see cref="IDefinition"/>; projects are the top level, so this is unused.</summary>
+    public string? Folder { get; set; }
+
     public int Version { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.Now;
     public DateTime UpdatedAt { get; set; } = DateTime.Now;
@@ -43,6 +46,9 @@ public sealed class ParameterDefinition : IDefinition
     public string Id { get; set; } = "";
     public string Name { get; set; } = "";
     public string Project { get; set; } = ProjectDefaults.DefaultName;
+
+    /// <summary>Folder inside the project; null / empty means 未分类.</summary>
+    public string? Folder { get; set; }
 
     /// <summary>number | text | bool | date | enum</summary>
     public string Type { get; set; } = "text";
@@ -81,6 +87,9 @@ public sealed class DataSourceDefinition : IDefinition
     public string Id { get; set; } = "";
     public string Name { get; set; } = "";
     public string Project { get; set; } = ProjectDefaults.DefaultName;
+
+    /// <summary>Folder inside the project; null / empty means 未分类.</summary>
+    public string? Folder { get; set; }
 
     /// <summary>excel | sqlite | mysql | derived（derived = 以其它数据源为输入的 SQL）</summary>
     public string Type { get; set; } = "excel";
@@ -401,6 +410,10 @@ public sealed class TableDefinition : IDefinition
     public string Id { get; set; } = "";
     public string Name { get; set; } = "";
     public string Project { get; set; } = ProjectDefaults.DefaultName;
+
+    /// <summary>Folder inside the project; null / empty means 未分类.</summary>
+    public string? Folder { get; set; }
+
     public string SourceId { get; set; } = "";
 
     /// <summary>datasource | table — what <see cref="SourceId"/> points at.</summary>
@@ -465,6 +478,10 @@ public sealed class MetricDefinition : IDefinition
     public string Id { get; set; } = "";
     public string Name { get; set; } = "";
     public string Project { get; set; } = ProjectDefaults.DefaultName;
+
+    /// <summary>Folder inside the project; null / empty means 未分类.</summary>
+    public string? Folder { get; set; }
+
     public string? Description { get; set; }
     public string? SourceId { get; set; }
     public string? Agg { get; set; }
@@ -502,6 +519,9 @@ public sealed class ScheduleDefinition : IDefinition
     public string Id { get; set; } = "";
     public string Name { get; set; } = "";
     public string Project { get; set; } = ProjectDefaults.DefaultName;
+
+    /// <summary>Folder inside the project; null / empty means 未分类.</summary>
+    public string? Folder { get; set; }
 
     public string TemplateId { get; set; } = "";
     public List<string> Formats { get; set; } = new() { "docx" };
@@ -543,6 +563,10 @@ public sealed class TemplateDefinition : IDefinition
     public string Id { get; set; } = "";
     public string Name { get; set; } = "";
     public string Project { get; set; } = ProjectDefaults.DefaultName;
+
+    /// <summary>Folder inside the project; null / empty means 未分类.</summary>
+    public string? Folder { get; set; }
+
     public string FileName { get; set; } = "";
     public long Size { get; set; }
     public string? Description { get; set; }
