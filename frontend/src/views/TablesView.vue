@@ -291,6 +291,11 @@
                 <code>0</code> 可去掉千分位，日期可填 <code>yyyy-MM-dd</code>。
               </div>
               <div class="text-caption rs-muted mt-1">
+                在 Word 模板的单元格标签后加 <code>color:</code> / <code>rank:</code> 可条件着色，
+                例如 <code v-pre>{{t:表格.列名|rank:top3=red,bottom3=green}}</code>、
+                <code v-pre>{{t:表格.列名|color:&gt;100=red,&lt;50=green|0.00}}</code>。
+              </div>
+              <div class="text-caption rs-muted mt-1">
                 类型选「表达式」可加计算列：用 <code>[列名]</code> 引用本表已定义的列，支持
                 <code>+ - * / %</code> 与 <code>abs / round / floor / ceil / sqrt / min / max / if / ifnull / gt / lt / eq / concat</code>。
                 例：合格率（0–1 小数）<code>[合格数] / ifnull([总数], 1)</code>，格式填 <code>0.00%</code>；

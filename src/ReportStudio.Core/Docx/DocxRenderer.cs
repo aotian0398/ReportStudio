@@ -62,6 +62,7 @@ public sealed class DocxRenderer
         var main = document.MainDocumentPart;
         if (main?.Document.Body is null) return;
 
+        var series = new ColumnSeries();
         foreach (var table in main.Document.Body.Descendants<Table>().ToList())
         {
             foreach (var row in table.Elements<TableRow>().ToList())
@@ -128,7 +129,7 @@ public sealed class DocxRenderer
                 for (var i = 0; i < data.Rows.Count; i++)
                 {
                     var clone = (TableRow)row.CloneNode(true);
-                    FillRow(clone, keys, data, i, warnings);
+                    FillRow(clone, keys, data, i, warnings, series);
                     if (i == data.SummaryRowIndex && data.SummaryRowBold) MakeRowBold(clone);
                     PreventRowSplit(clone);
                     row.InsertBeforeSelf(clone);
@@ -138,14 +139,15 @@ public sealed class DocxRenderer
         }
     }
 
-    private static void FillRow(TableRow row, HashSet<string> keys, TableData data, int index, List<string> warnings)
+    private static void FillRow(TableRow row, HashSet<string> keys, TableData data, int index, List<string> warnings,
+        ColumnSeries series)
     {
         foreach (var paragraph in row.Descendants<Paragraph>())
         {
-            TagText.Replace(paragraph, tag =>
+            TagText.ReplaceColored(paragraph, tag =>
             {
-                var (name, format) = TagText.SplitFormat(tag);
-                if (name.StartsWith("#t:", StringComparison.OrdinalIgnoreCase)) return "";
+                var (name, spec) = TagText.SplitFormat(tag);
+                if (name.StartsWith("#t:", StringComparison.OrdinalIgnoreCase)) return new TagReplacement("");
 
                 if (!name.StartsWith("t:", StringComparison.OrdinalIgnoreCase)) return null;
                 var reference = name[2..].Trim();
@@ -156,18 +158,70 @@ public sealed class DocxRenderer
                 if (!keys.Contains(key)) return null;
 
                 if (string.Equals(field, "__index", StringComparison.OrdinalIgnoreCase))
-                    return (index + 1).ToString(CultureInfo.InvariantCulture);
+                    return new TagReplacement((index + 1).ToString(CultureInfo.InvariantCulture));
 
                 var col = data.IndexOf(field);
                 if (col < 0)
                 {
                     warnings.Add($"「{data.Name}」中不存在字段「{field}」（表格标签 {{{{t:{reference}}}}}）。");
-                    return "";
+                    return new TagReplacement("");
                 }
 
+                var (format, colors) = TagFormat.Split(spec);
                 var value = data.Rows[index][col];
-                return TableFormatting.FormatCell(data, col, value, format);
+                var text = TableFormatting.FormatCell(data, col, value, format);
+
+                // rank rules need the whole column, threshold rules only need this cell.
+                string? color = null;
+                if (colors is not null && ColumnSeries.TryNumber(value) is { } number)
+                    color = colors.Resolve(number, series.For(data, col));
+
+                return new TagReplacement(text, color);
             });
+        }
+    }
+
+    /// <summary>
+    /// Numeric values of one table column, used by <c>rank:</c> colour rules (top 3 red / bottom 3
+    /// green). The summary row is excluded so the totals row cannot steal a rank.
+    /// </summary>
+    private sealed class ColumnSeries
+    {
+        private readonly Dictionary<string, List<double>> _cache = new(StringComparer.OrdinalIgnoreCase);
+
+        public IReadOnlyList<double> For(TableData data, int index)
+        {
+            var key = $"{data.Name}#{index}";
+            if (_cache.TryGetValue(key, out var cached)) return cached;
+
+            var values = new List<double>();
+            for (var row = 0; row < data.Rows.Count; row++)
+            {
+                if (row == data.SummaryRowIndex) continue;
+                var cell = index < data.Rows[row].Length ? data.Rows[row][index] : null;
+                if (TryNumber(cell) is { } number) values.Add(number);
+            }
+
+            _cache[key] = values;
+            return values;
+        }
+
+        public static double? TryNumber(object? value)
+        {
+            switch (value)
+            {
+                case null: return null;
+                case double d: return d;
+                case float f: return f;
+                case decimal m: return (double)m;
+                case int i: return i;
+                case long l: return l;
+            }
+
+            return double.TryParse(Convert.ToString(value, CultureInfo.InvariantCulture), NumberStyles.Any,
+                CultureInfo.InvariantCulture, out var parsed)
+                ? parsed
+                : null;
         }
     }
 
@@ -235,10 +289,11 @@ public sealed class DocxRenderer
 
         foreach (var paragraph in paragraphs)
         {
-            TagText.Replace(paragraph, tag =>
+            TagText.ReplaceColored(paragraph, tag =>
             {
-                var (name, format) = TagText.SplitFormat(tag);
-                if (name.StartsWith("#t:", StringComparison.OrdinalIgnoreCase)) return "";
+                var (name, spec) = TagText.SplitFormat(tag);
+                var (format, colors) = TagFormat.Split(spec);
+                if (name.StartsWith("#t:", StringComparison.OrdinalIgnoreCase)) return new TagReplacement("");
                 if (name.StartsWith("t:", StringComparison.OrdinalIgnoreCase)) return null;
 
                 if (name.StartsWith("m:", StringComparison.OrdinalIgnoreCase))
@@ -256,9 +311,14 @@ public sealed class DocxRenderer
                         if (result.IsSeries)
                         {
                             Warn(warned, warnings, $"度量值「{metric.Name}」是序列度量，不能用于行内标签。");
-                            return "—";
+                            return new TagReplacement("—");
                         }
-                        return RenderMetric(result.Value, format, metric.Format);
+
+                        var text = RenderMetric(result.Value, format, metric.Format);
+                        var color = colors is not null && ColumnSeries.TryNumber(result.Value) is { } numeric
+                            ? colors.Resolve(numeric)
+                            : null;
+                        return new TagReplacement(text, color);
                     }
                     catch (Exception ex)
                     {
@@ -270,8 +330,8 @@ public sealed class DocxRenderer
                 var snapshotTag = SplitSnapshotTag(name);
                 if (snapshotTag is not null)
                 {
-                    return ResolveSnapshotTag(snapshotTag.Value.Mode, snapshotTag.Value.Key, format,
-                        snapshots, FindMetric, Current, warned, warnings);
+                    return new TagReplacement(ResolveSnapshotTag(snapshotTag.Value.Mode, snapshotTag.Value.Key, format,
+                        snapshots, FindMetric, Current, warned, warnings));
                 }
 
                 if (name.StartsWith("p:", StringComparison.OrdinalIgnoreCase))

@@ -235,6 +235,18 @@
               <li><code>prev</code> / <code>yoy</code> / <code>prevDiff</code> / <code>yoyDiff</code> / <code>prevPct</code> / <code>yoyPct</code> 同样支持条件片段。</li>
             </ul>
 
+            <h3>条件字体颜色</h3>
+            <pre v-pre class="help-code">{{t:tbl_week.缺陷数|color:&gt;100=red,&lt;50=green|#,##0}}
+{{t:tbl_week.缺陷数|rank:top3=red,bottom3=green}}
+{{m:m_total|color:&gt;=1000=red}}</pre>
+            <ul class="help-list">
+              <li><code>color:</code> 按阈值上色，支持 <code>&gt;</code> <code>&gt;=</code> <code>&lt;</code> <code>&lt;=</code> <code>=</code> <code>!=</code>，按顺序匹配。</li>
+              <li><code>rank:</code> 按整列排名上色：<code>top3</code> 前 3 名、<code>bottom3</code> 后 3 名，并列共享名次，汇总行不参与。</li>
+              <li>两种都写时 rank 优先；只有数字会被着色，文本和空值保持原样。</li>
+              <li>颜色可写名称（<code>red</code> / <code>green</code> / <code>blue</code> / <code>orange</code> / <code>gray</code>）或 <code>#RRGGBB</code>。</li>
+              <li>着色只作用于这一段文字，同一单元格里的其它文字格式不变。</li>
+            </ul>
+
             <h3>参数与时间</h3>
             <pre v-pre class="help-code">{{p:reportNo}}
 {{p:period}}
