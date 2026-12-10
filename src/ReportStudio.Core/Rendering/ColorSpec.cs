@@ -192,6 +192,15 @@ public sealed class ColorSpec
     public static void ApplyColor(Run run, string color)
     {
         var props = run.RunProperties ?? (run.RunProperties = new RunProperties());
+
+        // Word 2010+ stores the visible text colour in w14:textFill, and that element wins over
+        // w:color. Templates saved by Word carry it, so a run copied from the template would keep
+        // rendering its theme colour (usually black) unless the fill is dropped.
+        foreach (var fill in props.ChildElements
+                     .Where(child => string.Equals(child.LocalName, "textFill", StringComparison.Ordinal))
+                     .ToList())
+            fill.Remove();
+
         foreach (var old in props.Elements<Color>().ToList()) old.Remove();
 
         var element = new Color { Val = color };

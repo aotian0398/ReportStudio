@@ -363,6 +363,47 @@ public class ColorRuleTests
         Assert.Null(RowColor(rows[1]));
     }
 
+    /// <summary>
+    /// Templates saved by Word 2010+ carry <c>w14:textFill</c> (themed text colour), which wins over
+    /// <c>w:color</c>. Colouring must drop it, otherwise the value silently stays black.
+    /// </summary>
+    [Fact]
+    public void A_themed_textFill_does_not_swallow_the_colour()
+    {
+        using var env = new TestEnv();
+        var template = env.PathOf("themed-fill.docx");
+
+        using (var document = WordprocessingDocument.Create(template, WordprocessingDocumentType.Document))
+        {
+            var main = document.AddMainDocumentPart();
+            var run = new Run();
+            var props = new RunProperties();
+            props.Append(new Color { Val = "000000", ThemeColor = ThemeColorValues.Text1 });
+            var fill = new OpenXmlUnknownElement("w14:textFill",
+                "http://schemas.microsoft.com/office/word/2010/wordml");
+            fill.InnerXml = "<w14:solidFill><w14:schemeClr w14:val=\"tx1\"/></w14:solidFill>";
+            props.Append(fill);
+            run.Append(props);
+            run.Append(new Text("{{m:m_qty|color:>=6=red}}"));
+
+            main.Document = new Document(new Body(new Paragraph(run)));
+            main.Document.Save();
+        }
+
+        var warnings = new List<string>();
+        var bytes = Renderer(env).Render(template, new Dictionary<string, string>(), warnings);
+
+        using var stream = new MemoryStream(bytes);
+        using var result = WordprocessingDocument.Open(stream, false);
+        var rendered = result.MainDocumentPart!.Document.Body!.Descendants<Run>().Last();
+
+        Assert.Equal("FF0000", rendered.RunProperties!.Color!.Val!.Value);
+        Assert.DoesNotContain(rendered.RunProperties.ChildElements,
+            child => string.Equals(child.LocalName, "textFill", StringComparison.Ordinal));
+        // The theme colour attribute must be gone too, otherwise Word keeps using the theme.
+        Assert.Null(rendered.RunProperties.Color!.ThemeColor);
+    }
+
     private static TableCell Cell(string text) => new(new Paragraph(new Run(new Text(text))));
 
     private static string? RowColor(TableRow row)
