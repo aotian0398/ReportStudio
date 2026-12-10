@@ -245,6 +245,8 @@
               <li>两种都写时 rank 优先；只有数字会被着色，文本和空值保持原样。</li>
               <li>颜色可写名称（<code>red</code> / <code>green</code> / <code>blue</code> / <code>orange</code> / <code>gray</code>）或 <code>#RRGGBB</code>。</li>
               <li>着色只作用于这一段文字，同一单元格里的其它文字格式不变。</li>
+              <li>不想写标签时：表格编辑器每列右侧的调色板按钮可选「前三名标红」「后三名标绿」「大于阈值标红」等预设，
+                  渲染时与标签规则合并生效——冲突时以标签为准。</li>
             </ul>
 
             <h3>参数与时间</h3>

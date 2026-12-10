@@ -73,6 +73,7 @@ public sealed class DocxRenderer
 
                 var sourceKey = match.Groups[1].Value.Trim();
                 var keys = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { sourceKey };
+                var columnColors = new Dictionary<string, ColorSpec>(StringComparer.OrdinalIgnoreCase);
                 TableData data;
 
                 var definition = _store.Tables.FirstOrDefault(t =>
@@ -83,6 +84,12 @@ public sealed class DocxRenderer
                 {
                     keys.Add(definition.Id);
                     keys.Add(definition.Name);
+                    foreach (var column in definition.Columns ?? new List<TableColumn>())
+                    {
+                        if (string.IsNullOrWhiteSpace(column?.Name)) continue;
+                        if (ColorSpec.FromRule(column.ColorRule) is not { } spec) continue;
+                        columnColors[column.Name.Trim()] = spec;
+                    }
                     try
                     {
                         data = _tables.Build(definition, db, parameters, snapshots);
@@ -129,7 +136,7 @@ public sealed class DocxRenderer
                 for (var i = 0; i < data.Rows.Count; i++)
                 {
                     var clone = (TableRow)row.CloneNode(true);
-                    FillRow(clone, keys, data, i, warnings, series);
+                    FillRow(clone, keys, data, i, warnings, series, columnColors);
                     if (i == data.SummaryRowIndex && data.SummaryRowBold) MakeRowBold(clone);
                     PreventRowSplit(clone);
                     row.InsertBeforeSelf(clone);
@@ -140,7 +147,7 @@ public sealed class DocxRenderer
     }
 
     private static void FillRow(TableRow row, HashSet<string> keys, TableData data, int index, List<string> warnings,
-        ColumnSeries series)
+        ColumnSeries series, Dictionary<string, ColorSpec> columnColors)
     {
         foreach (var paragraph in row.Descendants<Paragraph>())
         {
@@ -167,9 +174,13 @@ public sealed class DocxRenderer
                     return new TagReplacement("");
                 }
 
-                var (format, colors) = TagFormat.Split(spec);
+                var (format, tagColors) = TagFormat.Split(spec);
                 var value = data.Rows[index][col];
                 var text = TableFormatting.FormatCell(data, col, value, format);
+
+                // Tag clauses win over the column preset, so a template can override one column.
+                var colors = tagColors;
+                if (columnColors.TryGetValue(field, out var preset)) colors = colors?.Merge(preset) ?? preset;
 
                 // rank rules need the whole column, threshold rules only need this cell.
                 string? color = null;

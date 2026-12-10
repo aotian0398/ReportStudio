@@ -107,6 +107,53 @@ public sealed class ColorSpec
         return null;
     }
 
+    /// <summary>Appends another spec's rules after ours — ours keep priority during resolution.</summary>
+    public ColorSpec Merge(ColorSpec? other)
+    {
+        if (other is null) return this;
+        var merged = new ColorSpec();
+        merged.Thresholds.AddRange(Thresholds);
+        merged.Thresholds.AddRange(other.Thresholds);
+        merged.Ranks.AddRange(Ranks);
+        merged.Ranks.AddRange(other.Ranks);
+        return merged;
+    }
+
+    /// <summary>Turns the column-level preset into the same rules the tag syntax produces.</summary>
+    public static ColorSpec? FromRule(Models.TableColorRule? rule)
+    {
+        if (rule is null) return null;
+
+        var primary = NormalizeColor(rule.Color) ?? "FF0000";
+        var second = NormalizeColor(rule.SecondColor) ?? "00B050";
+        var count = Math.Clamp(rule.Count <= 0 ? 3 : rule.Count, 1, 50);
+        var value = rule.Value.ToString("0.############", CultureInfo.InvariantCulture);
+
+        var spec = new ColorSpec();
+        switch ((rule.Preset ?? "none").Trim().ToLowerInvariant())
+        {
+            case "rank-top":
+                spec.Add($"top{count}={primary}", rank: true);
+                break;
+            case "rank-bottom":
+                spec.Add($"bottom{count}={primary}", rank: true);
+                break;
+            case "rank-both":
+                spec.Add($"top{count}={primary},bottom{count}={second}", rank: true);
+                break;
+            case "above":
+                spec.Add($">{value}={primary}", rank: false);
+                break;
+            case "below":
+                spec.Add($"<{value}={primary}", rank: false);
+                break;
+            default:
+                return null;
+        }
+
+        return spec.IsEmpty ? null : spec;
+    }
+
     /// <summary>Accepts <c>red</c> / <c>#FF0000</c> / <c>FF0000</c>.</summary>
     public static string? NormalizeColor(string? text)
     {

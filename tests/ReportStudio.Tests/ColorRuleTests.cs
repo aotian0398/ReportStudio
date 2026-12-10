@@ -241,6 +241,128 @@ public class ColorRuleTests
         Assert.All(colored, text => Assert.Matches("^[0-9]+$", text));
     }
 
+    // ---------------------------------------------------------------- column presets
+
+    [Fact]
+    public void A_rank_preset_becomes_the_same_rules_as_the_tag_syntax()
+    {
+        var top = ColorSpec.FromRule(new TableColorRule { Preset = "rank-top", Count = 3, Color = "red" });
+        Assert.NotNull(top);
+        Assert.Equal("FF0000", top!.Resolve(10, new double[] { 10, 5, 1 }));
+
+        var onlyTop = ColorSpec.FromRule(new TableColorRule { Preset = "rank-top", Count = 1 });
+        Assert.Null(onlyTop!.Resolve(5, new double[] { 10, 5, 1 }));
+    }
+
+    [Fact]
+    public void Both_ends_of_a_column_can_be_coloured()
+    {
+        var both = ColorSpec.FromRule(new TableColorRule
+        {
+            Preset = "rank-both", Count = 1, Color = "#FF0000", SecondColor = "green"
+        });
+
+        Assert.NotNull(both);
+        Assert.Equal("FF0000", both!.Resolve(10, new double[] { 10, 5, 1 }));
+        Assert.Equal("00B050", both.Resolve(1, new double[] { 10, 5, 1 }));
+        Assert.Null(both.Resolve(5, new double[] { 10, 5, 1 }));
+    }
+
+    [Fact]
+    public void Threshold_presets_use_the_configured_value()
+    {
+        var above = ColorSpec.FromRule(new TableColorRule { Preset = "above", Value = 100, Color = "red" });
+        var below = ColorSpec.FromRule(new TableColorRule { Preset = "below", Value = 50, Color = "green" });
+
+        Assert.Equal("FF0000", above!.Resolve(150));
+        Assert.Null(above.Resolve(99));
+        Assert.Equal("00B050", below!.Resolve(10));
+        Assert.Null(below.Resolve(60));
+    }
+
+    [Fact]
+    public void No_preset_means_no_colour()
+    {
+        Assert.Null(ColorSpec.FromRule(null));
+        Assert.Null(ColorSpec.FromRule(new TableColorRule { Preset = "none" }));
+        Assert.Null(ColorSpec.FromRule(new TableColorRule { Preset = "unknown" }));
+    }
+
+    [Fact]
+    public void A_tag_rule_wins_over_the_column_preset()
+    {
+        var tag = new ColorSpec();
+        tag.Add("top1=00B050", rank: true);
+        var preset = ColorSpec.FromRule(new TableColorRule { Preset = "rank-top", Count = 1, Color = "red" });
+
+        var merged = tag.Merge(preset);
+
+        // Both describe "rank 1"; the tag colour is used.
+        Assert.Equal("00B050", merged.Resolve(10, new double[] { 10, 5 }));
+    }
+
+    [Fact]
+    public void Non_conflicting_rules_are_combined()
+    {
+        var tag = new ColorSpec();
+        tag.Add("<2=00B050", rank: false);
+        var preset = ColorSpec.FromRule(new TableColorRule { Preset = "rank-top", Count = 1, Color = "red" });
+
+        var merged = tag.Merge(preset);
+
+        Assert.Equal("FF0000", merged.Resolve(10, new double[] { 10, 5 }));
+        Assert.Equal("00B050", merged.Resolve(1, new double[] { 10, 5 }));
+    }
+
+    [Fact]
+    public void A_column_preset_colours_the_cells_without_any_tag_clause()
+    {
+        using var env = new TestEnv();
+        env.Store.Tables.Add(new TableDefinition
+        {
+            Id = "tbl_colour",
+            Name = "类别着色",
+            SourceId = TestEnv.SourceId,
+            GroupBy = "类别",
+            OrderBy = "数量合计",
+            Descending = true,
+            Columns =
+            {
+                new TableColumn
+                {
+                    Name = "数量合计", Kind = "agg", Agg = "sum", Field = "数量",
+                    ColorRule = new TableColorRule { Preset = "rank-top", Count = 1, Color = "red" }
+                },
+                new TableColumn { Name = "送检数", Kind = "agg", Agg = "count" }
+            }
+        });
+
+        var template = env.PathOf("column-preset.docx");
+        using (var document = WordprocessingDocument.Create(template, WordprocessingDocumentType.Document))
+        {
+            var main = document.AddMainDocumentPart();
+            var row = new TableRow(
+                Cell("{{#t:tbl_colour}}{{t:tbl_colour.类别}}"),
+                Cell("{{t:tbl_colour.数量合计}}"),      // no color: clause at all
+                Cell("{{t:tbl_colour.送检数}}"));
+            main.Document = new Document(new Body(new Table(row)));
+            main.Document.Save();
+        }
+
+        var warnings = new List<string>();
+        var bytes = Renderer(env).Render(template, new Dictionary<string, string>(), warnings);
+        Assert.Empty(warnings);
+
+        using var stream = new MemoryStream(bytes);
+        using var result = WordprocessingDocument.Open(stream, false);
+        var rows = result.MainDocumentPart!.Document.Body!.Descendants<TableRow>().ToList();
+
+        // 甲 = 1 + 3 = 4（第 1 名，红）；乙 = 2（不着色）
+        Assert.Equal(2, rows.Count);
+        Assert.Equal("FF0000", RowColor(rows[0]));
+        Assert.Null(RowColor(rows[1]));
+    }
+
     private static TableCell Cell(string text) => new(new Paragraph(new Run(new Text(text))));
 
     private static string? RowColor(TableRow row)

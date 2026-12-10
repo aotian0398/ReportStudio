@@ -646,7 +646,12 @@ public static class ApiEndpoints
             {
                 input.Columns = (input.Columns ?? new List<TableColumn>())
                     .Where(c => !string.IsNullOrWhiteSpace(c.Name))
-                    .Select(c => new TableColumn { Name = c.Name.Trim(), Format = string.IsNullOrWhiteSpace(c.Format) ? null : c.Format.Trim() })
+                    .Select(c => new TableColumn
+                    {
+                        Name = c.Name.Trim(),
+                        Format = string.IsNullOrWhiteSpace(c.Format) ? null : c.Format.Trim(),
+                        ColorRule = NormalizeColorRule(c.ColorRule)
+                    })
                     .ToList();
                 input.Filters = new List<FilterDefinition>();
                 input.Joins = new List<TableJoin>();
@@ -654,7 +659,10 @@ public static class ApiEndpoints
             else
             {
                 foreach (var column in input.Columns ?? new List<TableColumn>())
+                {
                     column.Format = string.IsNullOrWhiteSpace(column.Format) ? null : column.Format.Trim();
+                    column.ColorRule = NormalizeColorRule(column.ColorRule);
+                }
 
                 input.SourceKind = IsTableKind(input.SourceKind) ? "table" : "datasource";
                 foreach (var join in input.Joins ?? new List<TableJoin>())
@@ -1373,6 +1381,24 @@ public static class ApiEndpoints
                 return "依赖关系存在循环：请检查所选数据源是否直接或间接依赖当前数据源";
         }
         return null;
+    }
+
+    /// <summary>Keeps only known presets and valid colours; everything else becomes "no colour".</summary>
+    private static TableColorRule? NormalizeColorRule(TableColorRule? rule)
+    {
+        if (rule is null) return null;
+
+        var preset = (rule.Preset ?? "none").Trim().ToLowerInvariant();
+        if (preset is not ("rank-top" or "rank-bottom" or "rank-both" or "above" or "below")) return null;
+
+        return new TableColorRule
+        {
+            Preset = preset,
+            Count = Math.Clamp(rule.Count <= 0 ? 3 : rule.Count, 1, 50),
+            Value = double.IsFinite(rule.Value) ? rule.Value : 0,
+            Color = ReportStudio.Rendering.ColorSpec.NormalizeColor(rule.Color) ?? "FF0000",
+            SecondColor = ReportStudio.Rendering.ColorSpec.NormalizeColor(rule.SecondColor) ?? "00B050"
+        };
     }
 
     private static string NormalizeSourceType(string? type) =>

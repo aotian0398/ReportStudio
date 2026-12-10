@@ -269,6 +269,14 @@
                 <v-btn
                   size="small"
                   variant="text"
+                  :icon="hasColorRule(col) ? 'mdi-palette' : 'mdi-palette-outline'"
+                  :color="hasColorRule(col) ? 'deep-orange' : undefined"
+                  :title="colorRuleLabel(col)"
+                  @click="openColorRule(idx)"
+                />
+                <v-btn
+                  size="small"
+                  variant="text"
                   icon="mdi-arrow-up"
                   title="上移"
                   :disabled="idx === 0"
@@ -623,6 +631,99 @@
         </v-card-actions>
       </v-card>
     </v-dialog>
+
+    <!-- 列的条件着色 -->
+    <v-dialog v-model="colorOpen" max-width="520">
+      <v-card>
+        <v-card-title>条件着色 · {{ colorForm.columnName || '未命名列' }}</v-card-title>
+        <v-card-text>
+          <v-select
+            v-model="colorForm.preset"
+            :items="colorPresets"
+            item-title="title"
+            item-value="value"
+            label="着色规则"
+            density="compact"
+            variant="outlined"
+            class="mb-3"
+          />
+
+          <div v-if="colorForm.preset === 'rank-top' || colorForm.preset === 'rank-bottom' || colorForm.preset === 'rank-both'" class="d-flex ga-2 align-center flex-wrap mb-3">
+            <v-text-field
+              v-model.number="colorForm.count"
+              type="number"
+              min="1"
+              max="50"
+              label="名次数量 N"
+              density="compact"
+              variant="outlined"
+              hide-details
+              style="max-width: 140px"
+            />
+            <span class="text-caption rs-muted">例如 N=3 就是「前三名」</span>
+          </div>
+
+          <div v-if="colorForm.preset === 'above' || colorForm.preset === 'below'" class="d-flex ga-2 align-center flex-wrap mb-3">
+            <v-text-field
+              v-model.number="colorForm.value"
+              type="number"
+              :label="colorForm.preset === 'above' ? '大于该值标红' : '小于该值标绿'"
+              density="compact"
+              variant="outlined"
+              hide-details
+              style="max-width: 200px"
+            />
+          </div>
+
+          <div class="d-flex ga-2 flex-wrap mb-2">
+            <v-select
+              v-if="colorForm.preset !== 'none'"
+              v-model="colorForm.color"
+              :items="colorOptions"
+              label="颜色"
+              density="compact"
+              variant="outlined"
+              hide-details
+              style="max-width: 180px"
+            >
+              <template #selection="{ item }">
+                <span class="rs-swatch" :style="{ background: '#' + (item.raw?.value || 'FF0000') }" />
+                {{ item.raw?.title || item.title }}
+              </template>
+            </v-select>
+            <v-select
+              v-if="colorForm.preset === 'rank-both'"
+              v-model="colorForm.secondColor"
+              :items="colorOptions"
+              label="后半段颜色"
+              density="compact"
+              variant="outlined"
+              hide-details
+              style="max-width: 180px"
+            >
+              <template #selection="{ item }">
+                <span class="rs-swatch" :style="{ background: '#' + (item.raw?.value || '00B050') }" />
+                {{ item.raw?.title || item.title }}
+              </template>
+            </v-select>
+          </div>
+
+          <v-alert type="info" variant="tonal" density="compact" class="mt-3">
+            {{ colorRuleHint }}
+          </v-alert>
+          <div class="text-caption rs-muted mt-2">
+            模板单元格里写的 <code>color:</code> / <code>rank:</code> 会覆盖这里的同名规则；
+            两者不冲突时同时生效（例如列里设「前 3 名红」，标签里只管「低于 50 绿」）。
+          </div>
+        </v-card-text>
+        <v-card-actions>
+          <v-btn v-if="colorForm.preset !== 'none'" variant="text" @click="clearColorRule">清除</v-btn>
+          <v-spacer />
+          <v-btn variant="text" @click="colorOpen = false">取消</v-btn>
+          <v-btn color="primary" @click="applyColorRule">确定</v-btn>
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
   </div>
 </template>
 
@@ -969,6 +1070,105 @@ function openEdit(t: any) {
   modalOpen.value = true
 }
 
+// ---------------------------------------------------------------- 列的条件着色
+
+const colorOpen = ref(false)
+const colorIndex = ref(-1)
+const colorForm = ref({
+  columnName: '',
+  preset: 'none',
+  count: 3,
+  value: 0,
+  color: 'FF0000',
+  secondColor: '00B050',
+})
+
+const colorPresets = [
+  { title: '不设着色', value: 'none' },
+  { title: '前三名标红（排名前 N 名）', value: 'rank-top' },
+  { title: '后三名标绿（排名后 N 名）', value: 'rank-bottom' },
+  { title: '前 N 名红 + 后 N 名绿', value: 'rank-both' },
+  { title: '大于阈值标红', value: 'above' },
+  { title: '小于阈值标绿', value: 'below' },
+]
+
+const colorOptions = [
+  { title: '红色', value: 'FF0000' },
+  { title: '绿色', value: '00B050' },
+  { title: '蓝色', value: '0070C0' },
+  { title: '橙色', value: 'ED7D31' },
+  { title: '黄色', value: 'FFC000' },
+  { title: '紫色', value: '7030A0' },
+  { title: '灰色', value: '808080' },
+  { title: '黑色', value: '000000' },
+]
+
+const colorRuleHint = computed(() => {
+  const form = colorForm.value
+  const count = Math.max(1, Number(form.count) || 3)
+  switch (form.preset) {
+    case 'rank-top': return `本列数值最大的 ${count} 行显示为所选颜色（并列一起算，汇总行不参与）。`
+    case 'rank-bottom': return `本列数值最小的 ${count} 行显示为所选颜色（并列一起算，汇总行不参与）。`
+    case 'rank-both': return `前 ${count} 名显示为主色，后 ${count} 名显示为第二色。`
+    case 'above': return `数值大于 ${form.value} 的单元格显示为所选颜色。`
+    case 'below': return `数值小于 ${form.value} 的单元格显示为所选颜色。`
+    default: return '不配置时，模板里写的 color: / rank: 标签仍然生效。'
+  }
+})
+
+function hasColorRule(column: any) {
+  const preset = column?.colorRule?.preset
+  return !!preset && preset !== 'none'
+}
+
+function colorRuleLabel(column: any) {
+  const rule = column?.colorRule
+  if (!rule || rule.preset === 'none') return '条件着色'
+  const count = Math.max(1, Number(rule.count) || 3)
+  if (rule.preset === 'rank-top') return `前 ${count} 名标色（点击修改）`
+  if (rule.preset === 'rank-bottom') return `后 ${count} 名标色（点击修改）`
+  if (rule.preset === 'rank-both') return `前 ${count} / 后 ${count} 名标色（点击修改）`
+  if (rule.preset === 'above') return `大于 ${rule.value} 标色（点击修改）`
+  return `小于 ${rule.value} 标色（点击修改）`
+}
+
+function openColorRule(index: number) {
+  const column = form.value.columns[index]
+  if (!column) return
+  const rule = column.colorRule || {}
+  colorIndex.value = index
+  colorForm.value = {
+    columnName: column.name || '',
+    preset: rule.preset || 'none',
+    count: rule.count || 3,
+    value: rule.value ?? 0,
+    color: rule.color || 'FF0000',
+    secondColor: rule.secondColor || '00B050',
+  }
+  colorOpen.value = true
+}
+
+function applyColorRule() {
+  const column = form.value.columns[colorIndex.value]
+  if (!column) return
+  column.colorRule = colorForm.value.preset === 'none'
+    ? null
+    : {
+        preset: colorForm.value.preset,
+        count: Number(colorForm.value.count) || 3,
+        value: Number(colorForm.value.value) || 0,
+        color: colorForm.value.color,
+        secondColor: colorForm.value.secondColor,
+      }
+  colorOpen.value = false
+}
+
+function clearColorRule() {
+  const column = form.value.columns[colorIndex.value]
+  if (column) column.colorRule = null
+  colorOpen.value = false
+}
+
 function addColumn() {
   form.value.columns.push({
     name: '',
@@ -1210,6 +1410,8 @@ async function remove(t: any) {
 
 onMounted(load)
 </script>
+
+<style scoped>
 .preview-scroll {
   overflow: auto;
   max-height: 62vh;
@@ -1223,3 +1425,14 @@ onMounted(load)
 .preview-table td {
   white-space: nowrap;
 }
+
+.rs-swatch {
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  border-radius: 3px;
+  border: 1px solid rgba(0, 0, 0, 0.15);
+  margin-right: 8px;
+  vertical-align: -2px;
+}
+</style>

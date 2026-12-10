@@ -308,6 +308,28 @@ public sealed class FilterDefinition
     public string Value { get; set; } = "";
 }
 
+/// <summary>
+/// Conditional font colour configured on a table column (no template tag needed). Merged with the
+/// <c>color:</c> / <c>rank:</c> clauses of a tag; the tag wins when both describe the same rule.
+/// </summary>
+public sealed class TableColorRule
+{
+    /// <summary>none | rank-top | rank-bottom | rank-both | above | below</summary>
+    public string Preset { get; set; } = "none";
+
+    /// <summary>How many rows a rank preset highlights.</summary>
+    public int Count { get; set; } = 3;
+
+    /// <summary>Threshold of the above / below presets.</summary>
+    public double Value { get; set; }
+
+    /// <summary>Primary colour (hex or a name such as red / green).</summary>
+    public string Color { get; set; } = "FF0000";
+
+    /// <summary>Colour of the opposite side for rank-both (top N red, bottom N green).</summary>
+    public string SecondColor { get; set; } = "00B050";
+}
+
 /// <summary>One column of a <see cref="TableDefinition"/>.</summary>
 public sealed class TableColumn
 {
@@ -321,6 +343,9 @@ public sealed class TableColumn
 
     /// <summary>Aggregation for agg columns (sum, count, ...).</summary>
     public string? Agg { get; set; }
+
+    /// <summary>Optional conditional colouring applied by the Word renderer.</summary>
+    public TableColorRule? ColorRule { get; set; }
 
     /// <summary>Expression over other column names, e.g. [合格数] / [送检数].</summary>
     public string? Expression { get; set; }
