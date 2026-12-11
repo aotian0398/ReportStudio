@@ -1,0 +1,244 @@
+/* ============================================================================
+   Liquid Glass 皮肤
+   ----------------------------------------------------------------------------
+   一层叠加在现有设计系统之上的「玻璃」外观：
+   - 页面背后一层柔和的极光渐变（取主题色的 RGB，换主题色会跟着变）；
+   - 卡片、工具栏、抽屉、弹窗、菜单使用半透明底 + 高光边；
+   - 只有「大块外框」（顶栏 / 侧栏 / 弹窗 / 菜单 / 搜索卡）做 backdrop-filter，
+     普通卡片只做半透明，避免几十张卡同时模糊导致内网机器掉帧；
+   - 不支持 backdrop-filter、或用户开启「减少透明」时自动退回不透明底；
+   - 打印时全部还原成白底，不影响报告打印。
+   想整体关掉：删除 main.ts 里对 glass.css 的 import 即可。
+   ========================================================================== */
+
+:root {
+  --glass-blur: 18px;
+  --glass-saturate: 165%;
+
+  --glass-surface: rgba(255, 255, 255, 0.66);
+  --glass-surface-strong: rgba(255, 255, 255, 0.86);
+  --glass-surface-chrome: rgba(255, 255, 255, 0.72);
+  --glass-border: rgba(255, 255, 255, 0.62);
+  --glass-border-soft: rgba(15, 23, 42, 0.07);
+  --glass-highlight: rgba(255, 255, 255, 0.75);
+  --glass-shadow: 0 10px 30px rgba(15, 23, 42, 0.08), 0 2px 6px rgba(15, 23, 42, 0.05);
+  --glass-shadow-strong: 0 18px 46px rgba(15, 23, 42, 0.13), 0 3px 10px rgba(15, 23, 42, 0.06);
+
+  --glass-aurora-1: rgba(var(--rs-primary-rgb), 0.20);
+  --glass-aurora-2: rgba(124, 118, 255, 0.14);
+  --glass-aurora-3: rgba(255, 141, 205, 0.12);
+  --glass-aurora-base: linear-gradient(180deg, #f8fafc 0%, #eef1f6 60%, #e9edf4 100%);
+}
+
+[data-theme='dark'] {
+  --glass-surface: rgba(32, 34, 40, 0.66);
+  --glass-surface-strong: rgba(28, 30, 36, 0.9);
+  --glass-surface-chrome: rgba(24, 26, 31, 0.72);
+  --glass-border: rgba(255, 255, 255, 0.1);
+  --glass-border-soft: rgba(255, 255, 255, 0.07);
+  --glass-highlight: rgba(255, 255, 255, 0.14);
+  --glass-shadow: 0 10px 30px rgba(0, 0, 0, 0.38), 0 2px 6px rgba(0, 0, 0, 0.28);
+  --glass-shadow-strong: 0 20px 50px rgba(0, 0, 0, 0.48), 0 4px 12px rgba(0, 0, 0, 0.32);
+
+  --glass-aurora-1: rgba(var(--rs-primary-rgb), 0.26);
+  --glass-aurora-2: rgba(96, 96, 220, 0.20);
+  --glass-aurora-3: rgba(180, 66, 140, 0.16);
+  --glass-aurora-base: linear-gradient(180deg, #101114 0%, #14161b 55%, #0f1115 100%);
+}
+
+/* ---------------------------------------------------------------- 页面背景 */
+
+body {
+  background: var(--glass-aurora-base);
+}
+
+body::before {
+  content: '';
+  position: fixed;
+  inset: -20vmax;
+  z-index: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(45vmax 40vmax at 14% 6%, var(--glass-aurora-1), transparent 62%),
+    radial-gradient(42vmax 36vmax at 86% 0%, var(--glass-aurora-2), transparent 60%),
+    radial-gradient(46vmax 40vmax at 74% 96%, var(--glass-aurora-3), transparent 64%);
+  filter: blur(18px);
+}
+
+.v-application,
+.v-application__wrap {
+  background: transparent !important;
+}
+
+.v-main {
+  background: transparent !important;
+}
+
+/* 内容层要压在极光之上 */
+.v-application .v-main,
+.v-application .v-app-bar,
+.v-application .v-navigation-drawer {
+  position: relative;
+  z-index: 1;
+}
+
+/* ---------------------------------------------------------------- 通用玻璃质感 */
+
+/* 普通卡片：半透明 + 高光边（不做 blur，性能友好） */
+.v-card {
+  background: var(--glass-surface) !important;
+  border: 1px solid var(--glass-border-soft) !important;
+  box-shadow: var(--glass-shadow), inset 0 1px 0 var(--glass-highlight) !important;
+  backdrop-filter: none;
+}
+
+.v-card--variant-outlined {
+  background: var(--glass-surface) !important;
+  border: 1px solid var(--glass-border-soft) !important;
+  box-shadow: inset 0 1px 0 var(--glass-highlight) !important;
+}
+
+/* 顶栏 / 侧栏 / 搜索条：真正的毛玻璃 */
+.v-app-bar.v-toolbar,
+.v-app-bar {
+  background: var(--glass-surface-chrome) !important;
+  border-bottom: 1px solid var(--glass-border-soft) !important;
+  box-shadow: 0 1px 0 var(--glass-highlight) inset, 0 8px 24px rgba(15, 23, 42, 0.06) !important;
+  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+}
+
+.v-navigation-drawer {
+  background: var(--glass-surface-chrome) !important;
+  border-right: 1px solid var(--glass-border-soft) !important;
+  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+}
+
+.rs-search-card {
+  background: var(--glass-surface-chrome) !important;
+  border: 1px solid var(--glass-border-soft);
+  box-shadow: var(--glass-shadow), inset 0 1px 0 var(--glass-highlight);
+  backdrop-filter: blur(14px) saturate(150%);
+  -webkit-backdrop-filter: blur(14px) saturate(150%);
+}
+
+/* 弹窗 / 菜单：要读表单，透明度和模糊都更保守 */
+.v-overlay__content > .v-card,
+.v-dialog > .v-overlay__content > .v-card {
+  background: var(--glass-surface-strong) !important;
+  border: 1px solid var(--glass-border-soft) !important;
+  box-shadow: var(--glass-shadow-strong), inset 0 1px 0 var(--glass-highlight) !important;
+  backdrop-filter: blur(22px) saturate(150%);
+  -webkit-backdrop-filter: blur(22px) saturate(150%);
+}
+
+.v-menu > .v-overlay__content > .v-list,
+.v-menu > .v-overlay__content > .v-sheet {
+  background: var(--glass-surface-strong) !important;
+  border: 1px solid var(--glass-border-soft) !important;
+  box-shadow: var(--glass-shadow-strong), inset 0 1px 0 var(--glass-highlight) !important;
+  backdrop-filter: blur(20px) saturate(150%);
+  -webkit-backdrop-filter: blur(20px) saturate(150%);
+}
+
+/* 侧栏里的选中项做一层玻璃高亮 */
+.v-navigation-drawer .v-list-item--active {
+  background: rgba(var(--rs-primary-rgb), 0.14) !important;
+  box-shadow: inset 0 1px 0 var(--glass-highlight);
+}
+
+/* ---------------------------------------------------------------- 输入与按钮 */
+
+.v-field--variant-outlined .v-field__outline {
+  --v-field-border-opacity: 0.55;
+}
+
+.v-btn--variant-outlined,
+.v-btn--variant-text {
+  backdrop-filter: none;
+}
+
+.v-btn--variant-outlined {
+  border: 1px solid var(--glass-border-soft) !important;
+  background: rgba(255, 255, 255, 0.35);
+}
+
+[data-theme='dark'] .v-btn--variant-outlined {
+  background: rgba(255, 255, 255, 0.04);
+}
+
+/* ---------------------------------------------------------------- 表格 */
+
+.v-table {
+  background: transparent !important;
+}
+
+.v-table > .v-table__wrapper > table > tbody > tr > td,
+.v-table > .v-table__wrapper > table > thead > tr > th {
+  background: transparent !important;
+}
+
+.v-table > .v-table__wrapper > table > thead > tr > th {
+  backdrop-filter: none;
+}
+
+/* ---------------------------------------------------------------- 兜底与可访问性 */
+
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  :root {
+    --glass-surface: #ffffff;
+    --glass-surface-strong: #ffffff;
+    --glass-surface-chrome: #ffffff;
+  }
+
+  [data-theme='dark'] {
+    --glass-surface: #1e2024;
+    --glass-surface-strong: #1e2024;
+    --glass-surface-chrome: #181a1f;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  :root {
+    --glass-surface: #ffffff;
+    --glass-surface-strong: #ffffff;
+    --glass-surface-chrome: #ffffff;
+  }
+
+  [data-theme='dark'] {
+    --glass-surface: #1e2024;
+    --glass-surface-strong: #1e2024;
+    --glass-surface-chrome: #181a1f;
+  }
+
+  .v-app-bar,
+  .v-navigation-drawer,
+  .rs-search-card,
+  .v-overlay__content > .v-card,
+  .v-menu > .v-overlay__content > .v-list {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+}
+
+@media print {
+  body::before {
+    display: none;
+  }
+
+  body,
+  .v-application,
+  .v-application__wrap {
+    background: #ffffff !important;
+  }
+
+  .v-card,
+  .rs-search-card,
+  .v-sheet {
+    background: #ffffff !important;
+    box-shadow: none !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
+}
