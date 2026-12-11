@@ -102,6 +102,7 @@
                       <v-btn v-bind="props" size="small" variant="text" icon="mdi-dots-horizontal" title="更多操作" aria-label="更多操作" />
                     </template>
                     <v-list density="compact" min-width="170">
+                      <v-list-item prepend-icon="mdi-folder-outline" title="移动到文件夹" @click="askFolder(ds)" />
                       <v-list-item prepend-icon="mdi-tag-outline" title="复制引用标签" @click="copyTag(ds)" />
                       <v-divider class="my-1" />
                       <v-list-item
@@ -887,6 +888,14 @@
         </v-card-actions>
       </v-card>
     </v-dialog>
+
+    <FolderMoveDialog
+      v-model="folderDialog"
+      kind="datasource"
+      :item="folderTarget"
+      :folders="folderOptions"
+      @moved="load"
+    />
   </div>
 </template>
 
@@ -894,6 +903,8 @@
 import { computed, onMounted, ref } from 'vue'
 import { apiFetch } from '../lib/api'
 import { useProjectFilter } from '../lib/projectFilter'
+import { foldersFor, inFolder, loadFolders, useFolderFilter } from '../lib/folders'
+import FolderMoveDialog from '../components/FolderMoveDialog.vue'
 import ParamPicker from '../components/ParamPicker.vue'
 import { fileNameOnly, formatDateTime } from '../lib/format'
 
@@ -955,6 +966,16 @@ const loading = ref(true)
 const error = ref('')
 const datasources = ref<DataSource[]>([])
 const { projectFilter, projectOptions, setProjectNames, onProjectChange } = useProjectFilter()
+const { folderFilter } = useFolderFilter()
+
+const folderDialog = ref(false)
+const folderTarget = ref<any>(null)
+const folderOptions = computed(() => foldersFor('datasource', projectFilter.value))
+
+function askFolder(item: any) {
+  folderTarget.value = item
+  folderDialog.value = true
+}
 const keyword = ref('')
 
 const modalOpen = ref(false)
@@ -1258,6 +1279,9 @@ const filteredDatasources = computed(() => {
   if (projectFilter.value !== '全部项目') {
     items = items.filter((d) => (d.project || '默认项目') === projectFilter.value)
   }
+  if (folderFilter.value && folderFilter.value !== '全部分组') {
+    items = items.filter((d) => inFolder(d, folderFilter.value))
+  }
   const query = keyword.value.trim().toLowerCase()
   if (query) {
     items = items.filter((d) =>
@@ -1366,6 +1390,7 @@ async function load() {
   } finally {
     loading.value = false
   }
+  void loadFolders()
 }
 
 function openNew() {
