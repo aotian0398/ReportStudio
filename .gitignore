@@ -22,6 +22,8 @@ samples/*.pdf
 
 # unrelated vendor template kept on disk for reference only
 Geeker-Admin-master/
+lightdash-main/
+superset-master/
 
 # one-off patch scripts left over from earlier ad-hoc edits
 /*.py

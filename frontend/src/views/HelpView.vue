@@ -135,6 +135,14 @@
             </p>
 
             <h3>表达式（派生指标）</h3>
+            <p>表达式支持的函数：</p>
+            <ul class="help-list">
+              <li>数学：<code>abs / round / floor / ceil / sqrt / min / max</code></li>
+              <li>逻辑：<code>if / ifnull / coalesce / isnull / gt / lt / gte / lte / eq / neq</code></li>
+              <li>文本：<code>concat / len / trim / lower / upper / left / right / replace / substring / split_part / strpos / starts_with</code></li>
+              <li>日期：<code>today / now / year / month / day / last_day / date_trunc / date_add / date_sub / date_diff</code>
+                  （日期写成 ISO 文本，如 <code>2026-03-15</code>；<code>date_diff(a, b, "month")</code> 按整月计算，b 晚于 a 时为正）</li>
+            </ul>
             <pre v-pre class="help-code">{{m_rate}} 可以用表达式定义：
 [m_pass] / [m_total]
 

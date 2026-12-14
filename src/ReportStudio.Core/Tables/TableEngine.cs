@@ -1047,18 +1047,27 @@ public sealed class TableEngine
             var evalResult = ExpressionEvaluator.Evaluate(expression, key =>
             {
                 var cell = Cell(key, row, r);
-                if (cell is null) return 0d;
+                // Null stays null: arithmetic treats it as 0 (as before), while ISNULL / COALESCE
+                // and the date helpers can tell it apart from a real value.
+                if (cell is null) return null;
                 if (cell is double d) return d;
                 if (cell is long l) return l;
+                if (cell is DateTime date) return date;
+                // Numbers stay numbers; text / dates stay as they are so the string and date
+                // helpers can use them (arithmetic on them reports a clear type error).
                 return double.TryParse(Convert.ToString(cell, CultureInfo.InvariantCulture), NumberStyles.Any,
                     CultureInfo.InvariantCulture, out var parsed)
                     ? parsed
-                    : throw new InvalidOperationException($"列「{column.Name}」的表达式引用了非数值列：{key}");
+                    : cell;
             });
             if (evalResult is string s && double.TryParse(s, NumberStyles.Any, CultureInfo.InvariantCulture, out var sv))
                 row[index] = sv;
-            else if (evalResult is string)
-                throw new InvalidOperationException($"列「{column.Name}」的表达式结果必须是数值。");
+            else if (evalResult is string text)
+            {
+                // A text / ISO-date result makes this a text column.
+                row[index] = text;
+                if (result.Columns[index].Type != "Text") result.Columns[index].Type = "Text";
+            }
             else
                 row[index] = Convert.ToDouble(evalResult, CultureInfo.InvariantCulture);
         }

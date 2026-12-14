@@ -666,7 +666,13 @@ LEFT JOIN "ds_stations" AS s ON t."所属站点" = s."站点"
 
 - 分组列的列名就是分组字段名（上例中是 `所属站点`）。
 - 聚合列可以带一个“列条件”，只统计满足条件的行（`FILTER (WHERE ...)`）——`合格数`、`不合格数` 就是这样算出来的。
-- 表达式列按行计算，用 `[列名]` 引用同一行的其它列；只能引用它左边的列。支持 `+ - * / %` 与 `abs / round / floor / ceil / sqrt / min / max / if / ifnull / gt / lt / gte / lte / eq / neq / concat`。
+- 表达式列按行计算，用 `[列名]` 引用同一行的其它列；只能引用它左边的列。支持 `+ - * / %`，以及：
+  - 数学：`abs / round / floor / ceil / sqrt / min / max`
+  - 逻辑：`if / ifnull / coalesce / isnull / gt / lt / gte / lte / eq / neq`
+  - 文本：`concat / len / trim / lower / upper / left / right / replace / substring / split_part / strpos / starts_with`
+  - 日期：`today / now / year / month / day / last_day / date_trunc / date_add / date_sub / date_diff`
+  - 日期以 ISO 文本（`2026-03-15`）表示，可直接作为文本列输出；`date_diff` 按整单位计算、`b` 晚于 `a` 时为正。
+  - 例：`date_diff([登记日期], today(), "day")`、`substring([工单号], 1, 4)`、`split_part([邮箱], "@", 2)`。
 - 典型计算列：**合格率** = `[合格数] / ifnull([总数], 1)`，格式填 `0.00%`（值算成 0–1 的小数，`%` 由格式乘以 100）。
   也可以直接算成百分数：`[合格数] / ifnull([总数], 1) * 100`，格式填 `0.0`。
   分母可能为 0 时一定要用 `ifnull(分母, 1)`，否则会抛「度量值表达式除数为0」。

@@ -306,7 +306,11 @@
               </div>
               <div class="text-caption rs-muted mt-1">
                 类型选「表达式」可加计算列：用 <code>[列名]</code> 引用本表已定义的列，支持
-                <code>+ - * / %</code> 与 <code>abs / round / floor / ceil / sqrt / min / max / if / ifnull / gt / lt / eq / concat</code>。
+                <code>+ - * / %</code> 与数学 <code>abs / round / floor / ceil / sqrt / min / max</code>、
+                逻辑 <code>if / ifnull / coalesce / isnull / gt / lt / gte / lte / eq / neq</code>、
+                文本 <code>concat / len / trim / lower / upper / left / right / replace / substring / split_part / strpos / starts_with</code>、
+                日期 <code>today / now / year / month / day / last_day / date_trunc / date_add / date_sub / date_diff</code>。
+                例：<code>date_diff([登记日期], today(), "day")</code>、<code>substring([工单号], 1, 4)</code>。
                 例：合格率（0–1 小数）<code>[合格数] / ifnull([总数], 1)</code>，格式填 <code>0.00%</code>；
                 若想直接算成百分数（如 93.5），表达式后面 <code>* 100</code>、格式填 <code>0.0</code>。
               </div>
