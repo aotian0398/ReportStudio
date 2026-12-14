@@ -3,7 +3,7 @@
     <div class="rs-page-header">
       <div>
         <h1 class="rs-page-title">数据源</h1>
-        <p class="rs-page-subtitle">管理 Excel、MySQL 与 SQLite 数据源，支持列选择、行筛选、SQL 片段与自定义 SQL 加工。</p>
+        <p class="rs-page-subtitle">管理 Excel、MySQL / PostgreSQL / SQLite 数据源，支持列选择、行筛选、SQL 片段、计算列与自定义 SQL 加工。</p>
       </div>
       <div class="rs-page-actions">
         <v-btn variant="outlined" prepend-icon="mdi-refresh" :loading="loading" @click="load">刷新</v-btn>

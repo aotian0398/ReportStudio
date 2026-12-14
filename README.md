@@ -9,6 +9,18 @@
 
 和通用 BI 的差别：不做「探索式看板」的军备竞赛，专注**口径治理、可审计、格式保真、周期交付**。
 
+## 界面一览
+
+| 数据源管理 | 度量值（含文件夹、着色规则） |
+| --- | --- |
+| ![数据源管理](docs/images/datasources.png) | ![度量值](docs/images/metrics.png) |
+
+| 看板设计器（数字卡 / 图表 / 表格 / 文本） | 导出的离线 HTML |
+| --- | --- |
+| ![看板设计器](docs/images/dashboard-designer.png) | ![导出效果](docs/images/dashboard-export.png) |
+
+> 截图来自内置示例数据（设备巡检），通过无头浏览器在临时实例上真实渲染，不含手工修饰。
+
 ## 功能总览
 
 | 模块 | 能力 |
@@ -63,7 +75,7 @@
 
 ## 目录
 
-- [快速开始](#快速开始) · [使用流程](#使用流程) · [核心概念](#核心概念)
+- [界面一览](#界面一览) · [架构与数据流](#架构与数据流) · [快速开始](#快速开始) · [使用流程](#使用流程) · [核心概念](#核心概念)
 - [数据源一览](#数据源一览) · [数据库数据源](#数据库数据源) · [下推（大表必读）](#下推大表必读) · [指标聚合下推](#指标聚合下推) · [新增一种数据库](#新增一种数据库)
 - [度量值](#度量值) · [表格](#表格筛选--分组) · [项目参数](#项目参数) · [项目管理](#项目管理) · [文件夹（分组）](#文件夹分组)
 - [模板标签](#模板标签) · [条件字体颜色](#条件字体颜色) · [模板标签速查](#模板标签速查) · [HTML 与 PPTX 模板](#html-与-pptx-模板)
@@ -87,6 +99,147 @@
 ```
 
 一次「生成报告」= 选模板 + 填参数 + 选报告期 → 渲染任务 → 计算指标/表格 → 替换模板 → 写快照 → 产出文件。
+
+## 架构与数据流
+
+### 系统架构
+
+```mermaid
+flowchart LR
+  subgraph Browser["浏览器（Vue 3 + Vuetify）"]
+    UI["管理台<br/>数据源 / 度量值 / 表格 / 模板 / 看板"]
+    PREVIEW["预览与设计器<br/>（卡片数据按卡请求）"]
+  end
+
+  subgraph Web["ASP.NET Core 9"]
+    AUTH["认证中间件<br/>Cookie / API Key + 行级安全角色"]
+    API["Minimal API<br/>/api/*"]
+    RENDER["渲染 Worker<br/>BackgroundService + 队列"]
+    SCHED["定时任务 / 告警 Worker<br/>30 s 扫描"]
+    NOTIFY["通知<br/>SMTP / 企业微信"]
+  end
+
+  subgraph Core["ReportStudio.Core（引擎层）"]
+    XLSX["XlsxService<br/>读取 + 加工 + 缓存"]
+    METRIC["MetricEngine<br/>聚合 / 派生 / 序列"]
+    TABLE["TableEngine<br/>分组 / 关联 / 汇总行"]
+    DOCX["模板渲染<br/>DOCX / PPTX / HTML"]
+    PDF["转换<br/>Word / LibreOffice / Chromium"]
+    SNAP["快照与报告期匹配"]
+  end
+
+  subgraph Data["数据与存储"]
+    DB[(MySQL / PostgreSQL<br/>SQLite)]
+    FILES[(Excel 文件)]
+    STORE[(定义存储<br/>JSON 或 PostgreSQL)]
+    BLOB[(Blob<br/>模板 / 报告 / 图片)]
+    SNAPSHOTS[(快照历史)]
+  end
+
+  UI --> AUTH --> API
+  PREVIEW --> AUTH
+  API --> XLSX & METRIC & TABLE & DOCX
+  RENDER --> DOCX
+  DOCX --> PDF
+  DOCX --> SNAP
+  SCHED --> RENDER
+  RENDER --> NOTIFY
+  XLSX --> DB & FILES
+  XLSX --> STORE
+  API --> STORE
+  API --> BLOB
+  SNAP --> SNAPSHOTS
+```
+
+要点：
+
+- **引擎层无 HTTP 依赖**，同一个 `MetricEngine` / `TableEngine` 同时服务预览、看板、模板渲染与告警；
+- **预览与渲染走同一套代码**，所以「预览看到的数」与「报告里的数」不会分叉；
+- 定时任务与告警都是后台 Worker，通过 `SKIP LOCKED` 队列在实例间分配渲染任务。
+
+### 一次生成的完整数据流
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant U as 用户 / 定时任务
+  participant A as API
+  participant Q as 渲染队列
+  participant W as 渲染 Worker
+  participant S as 数据源
+  participant E as 引擎（DuckDB）
+  participant P as 快照
+  participant F as 输出文件
+
+  U->>A: 提交（模板 + 参数 + 报告期）
+  A->>Q: 落库并唤醒
+  Q->>W: 抢占任务
+  W->>P: 按报告期找上期 / 去年同期
+  W->>S: 读取数据源（筛选 / RLS / 预聚合下推）
+  S-->>W: 结果集
+  W->>E: 计算度量值与表格
+  E-->>W: 指标 / 表格数据
+  W->>W: 替换模板标签、表格循环、原生图表
+  W->>P: 写入本期快照
+  W->>F: 产出 docx / pdf / html / pptx
+  W-->>A: 更新任务状态 + 签名下载地址
+  A-->>U: 页面下载 / 邮件与企业微信推送
+```
+
+### 数据源读取与三级下推
+
+```mermaid
+flowchart TD
+  DEF["数据源定义<br/>文件 / 连接串 / SQL"] --> READ{"来源类型？"}
+  READ -->|Excel| XL["读工作表 → 类型推断 → 加工"]
+  READ -->|数据库| DBQ["生成 SQL<br/>① 行筛选 → WHERE<br/>② 行级安全 → WHERE<br/>③ 预聚合 → GROUP BY"]
+  DBQ --> DBEXEC["数据库执行，只回传需要的行"]
+  XL --> POST["列选择 / 计算列 / WHERE 片段 / 自定义 SQL"]
+  DBEXEC --> POST
+  POST --> USE{"被谁使用？"}
+  USE -->|度量值| AGG["④ 简单指标直接在数据库聚合<br/>（sum/count/avg/min/max）"]
+  USE -->|表格| TB["DuckDB 分组 / 关联 / 表达式 / 汇总行"]
+  USE -->|派生数据源| DV["DuckDB 对本租户多个数据源做 SQL"]
+  AGG --> CACHE["按 文件+配置+参数+角色 缓存"]
+  TB --> CACHE
+  DV --> CACHE
+```
+
+### 部署形态
+
+```mermaid
+flowchart LR
+  subgraph Single["单实例（默认，JSON 存储）"]
+    S1["ASP.NET Core<br/>API + Worker"]
+    S1 --- S1D[(data/ 目录<br/>definitions.json + 文件)]
+  end
+
+  subgraph Multi["多实例（PostgreSQL 存储）"]
+    L["负载均衡"] --> I1["实例 A<br/>API + Worker"]
+    L --> I2["实例 B<br/>API + Worker"]
+    I1 & I2 --> PG[(PostgreSQL<br/>定义 / 任务 / 快照 / 账号)]
+    I1 & I2 --> SHARE[(共享存储<br/>模板 / 报告 / 上传)]
+  end
+```
+
+- 单实例：零依赖，`data/` 一份目录即可启动；
+- 多实例：`Storage:Provider=postgres` 后定义与任务共享，渲染任务用 `FOR UPDATE SKIP LOCKED` 抢占；
+  **Blob 仍需共享存储**（S3 / NFS），见「多实例的边界」。
+
+### 代码分层
+
+```mermaid
+flowchart TB
+  FE["frontend/  Vue 3 + Vuetify<br/>构建产物写入 wwwroot"]
+  WEB["src/ReportStudio.Web<br/>Minimal API / Worker / 通知 / DI"]
+  CORE["src/ReportStudio.Core<br/>数据源 / 度量值 / 表格 / 渲染 / 存储 / 租户"]
+  TESTS["tests/ReportStudio.Tests<br/>xUnit，全部在临时目录里跑"]
+
+  FE -->|HTTP| WEB
+  WEB --> CORE
+  TESTS --> CORE
+  TESTS --> WEB
+```
 
 ## 快速开始
 
