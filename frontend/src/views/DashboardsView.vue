@@ -69,7 +69,7 @@
         <v-card-title>新建看板</v-card-title>
         <v-card-text>
           <v-text-field v-model="form.name" label="看板名称" autofocus class="mb-3" />
-          <v-text-field v-model="form.project" label="项目" class="mb-3" />
+          <v-select v-model="form.project" :items="projectChoices" label="所属项目" density="compact" variant="outlined" hide-details class="mb-3" />
           <div class="d-flex ga-3">
             <v-text-field v-model.number="form.width" type="number" label="画布宽度（px）" class="mb-3" />
             <v-text-field v-model.number="form.height" type="number" label="画布高度（px）" class="mb-3" />
@@ -110,7 +110,7 @@ const router = useRouter()
 const loading = ref(true)
 const error = ref('')
 const dashboards = ref<any[]>([])
-const { projectFilter, projectOptions, setProjectNames, onProjectChange } = useProjectFilter()
+const { projectFilter, projectOptions, projectChoices, setProjectNames, onProjectChange } = useProjectFilter()
 const { folderFilter } = useFolderFilter()
 
 const folderDialog = ref(false)
@@ -155,7 +155,12 @@ async function load() {
 
 function openNew() {
   dialogError.value = ''
-  form.value = { name: '', project: '默认项目', width: 1280, height: 800 }
+  form.value = {
+    name: '',
+    project: projectFilter.value !== '全部项目' ? projectFilter.value : '默认项目',
+    width: 1280,
+    height: 800,
+  }
   dialogOpen.value = true
 }
 

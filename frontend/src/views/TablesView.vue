@@ -180,7 +180,7 @@
           <div class="rs-form-grid">
             <v-text-field v-model="form.name" label="名称" class="mb-2" />
             <v-text-field v-model="form.id" label="ID（字母数字_-）" :disabled="editing" placeholder="tbl_xxx" class="mb-2" />
-            <v-text-field v-model="form.project" label="项目" class="mb-2" />
+            <v-select v-model="form.project" :items="projectChoices" label="所属项目" density="compact" variant="outlined" hide-details class="mb-2" />
             <v-text-field v-model="form.description" label="说明（可选）" class="mb-2" />
             <v-combobox
               v-model="form.numberFormat"
@@ -749,7 +749,7 @@ const error = ref('')
 const tables = ref<any[]>([])
 const allParameters = ref<any[]>([])
 const datasources = ref<any[]>([])
-const { projectFilter, projectOptions, setProjectNames, onProjectChange } = useProjectFilter()
+const { projectFilter, projectOptions, projectChoices, setProjectNames, onProjectChange } = useProjectFilter()
 const { folderFilter } = useFolderFilter()
 
 const folderDialog = ref(false)
@@ -1017,7 +1017,7 @@ function openNew() {
   form.value = {
     id: '',
     name: '',
-    project: '默认项目',
+    project: projectFilter.value !== '全部项目' ? projectFilter.value : '默认项目',
     sourceId: datasources.value[0]?.id || '',
     sourceKind: 'datasource',
     groupBy: '',

@@ -194,7 +194,7 @@
               placeholder="m_xxx"
               class="mb-2"
             />
-            <v-text-field v-model="form.project" label="项目" placeholder="默认项目" class="mb-2" />
+            <v-select v-model="form.project" :items="projectChoices" label="所属项目" density="compact" variant="outlined" hide-details class="mb-2" />
             <v-text-field v-model="form.format" label="输出格式（可选）" placeholder="#,##0.00 / 0.00%" class="mb-2" />
           </div>
 
@@ -554,7 +554,7 @@ const error = ref('')
 const metrics = ref<any[]>([])
 const allParameters = ref<any[]>([])
 const datasources = ref<any[]>([])
-const { projectFilter, projectOptions, setProjectNames, onProjectChange } = useProjectFilter()
+const { projectFilter, projectOptions, projectChoices, setProjectNames, onProjectChange } = useProjectFilter()
 const { folderFilter } = useFolderFilter()
 
 const folderDialog = ref(false)

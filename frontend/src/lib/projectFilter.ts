@@ -13,6 +13,12 @@ export function useProjectFilter() {
 
   const projectOptions = computed(() => [ALL_PROJECTS, ...projectNames.value])
 
+  /// Real projects only — for the 所属项目 select in create / edit dialogs.
+  const projectChoices = computed(() => {
+    const names = projectNames.value.filter((name) => name && name !== ALL_PROJECTS)
+    return names.length ? names : ['默认项目']
+  })
+
   function syncFromRoute() {
     const value = String(route.query.project || '').trim()
     projectFilter.value = value && value !== ALL_PROJECTS ? value : ALL_PROJECTS
@@ -46,5 +52,5 @@ export function useProjectFilter() {
   onMounted(syncFromRoute)
   watch(() => route.query.project, syncFromRoute)
 
-  return { projectFilter, projectOptions, setProjectNames, onProjectChange }
+  return { projectFilter, projectOptions, projectChoices, setProjectNames, onProjectChange }
 }

@@ -8,6 +8,17 @@
       <div class="rs-page-actions">
         <input ref="fileRef" type="file" accept=".docx,.html,.htm,.pptx" style="display: none" @change="onFileSelected" />
         <v-btn variant="outlined" prepend-icon="mdi-refresh" :loading="loading" @click="load">刷新</v-btn>
+        <v-select
+          v-model="uploadProject"
+          :items="projectChoices"
+          label="上传到项目"
+          density="compact"
+          variant="outlined"
+          hide-details
+          prepend-inner-icon="mdi-folder-outline"
+          class="rs-filter-select"
+          style="max-width: 200px"
+        />
         <v-btn color="primary" prepend-icon="mdi-upload" :loading="uploading" @click="pickFile">上传模板</v-btn>
       </div>
     </div>
@@ -57,7 +68,9 @@
           </div>
           <div class="rs-empty-title">{{ keyword || projectFilter !== '全部项目' ? '没有匹配的模板' : '还没有模板' }}</div>
           <div class="rs-empty-text">上传一份带 {{ tagExample }} 标签的 Word 模板，即可开始生成报告。</div>
-          <v-btn class="mt-4" color="primary" prepend-icon="mdi-upload" @click="pickFile">上传模板</v-btn>
+          <v-btn class="mt-4" color="primary" prepend-icon="mdi-upload" @click="pickFile">
+            上传模板{{ uploadProject ? '到「' + uploadProject + '」' : '' }}
+          </v-btn>
         </div>
         <v-table v-else>
           <thead>
@@ -305,7 +318,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { apiFetch } from '../lib/api'
 import { useProjectFilter } from '../lib/projectFilter'
 import { foldersFor, inFolder, loadFolders, useFolderFilter } from '../lib/folders'
@@ -317,7 +330,18 @@ const error = ref('')
 const tagExample = '{{m:ID}}'
 const templates = ref<any[]>([])
 const metrics = ref<any[]>([])
-const { projectFilter, projectOptions: filterOptions, setProjectNames, onProjectChange } = useProjectFilter()
+const { projectFilter, projectOptions: filterOptions, projectChoices, setProjectNames, onProjectChange } =
+  useProjectFilter()
+
+/// Target project of the next upload: the project currently being viewed.
+const uploadProject = ref('默认项目')
+watch(
+  () => projectFilter.value,
+  (value: string) => {
+    if (value && value !== '全部项目') uploadProject.value = value
+  },
+  { immediate: true },
+)
 const { folderFilter } = useFolderFilter()
 
 const folderDialog = ref(false)
@@ -503,6 +527,7 @@ async function onFileSelected(e: Event) {
   try {
     const fd = new FormData()
     fd.append('file', file)
+    fd.append('project', uploadProject.value || '默认项目')
     const res = await fetch('/api/templates/upload', {
       method: 'POST',
       body: fd,

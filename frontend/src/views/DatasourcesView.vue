@@ -150,7 +150,7 @@
                   class="mb-2"
                   @update:model-value="onTypeChange"
                 />
-                <v-text-field v-model="form.project" label="项目" placeholder="默认项目" class="mb-2" />
+                <v-select v-model="form.project" :items="projectChoices" label="所属项目" density="compact" variant="outlined" hide-details class="mb-2" />
                 <v-text-field v-model="form.name" label="名称" class="mb-2" />
                 <v-text-field
                   v-model="form.id"
@@ -965,7 +965,7 @@ function providerOf(type: string) {
 const loading = ref(true)
 const error = ref('')
 const datasources = ref<DataSource[]>([])
-const { projectFilter, projectOptions, setProjectNames, onProjectChange } = useProjectFilter()
+const { projectFilter, projectOptions, projectChoices, setProjectNames, onProjectChange } = useProjectFilter()
 const { folderFilter } = useFolderFilter()
 
 const folderDialog = ref(false)
