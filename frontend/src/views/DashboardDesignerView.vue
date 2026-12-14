@@ -35,9 +35,12 @@
           variant="tonal"
           color="primary"
           class="cross-chip"
+          :title="crossFilter.values.length > 1 ? '已选 ' + crossFilter.values.length + ' 项（Ctrl+点击可增减）' : '按住 Ctrl 点击可多选'"
           @click:close="clearCrossFilter"
         >
-          {{ crossFilter.field }}：{{ crossFilter.value }}
+          {{ crossFilter.field }}：{{ crossFilter.values.join('、') }}
+          <span v-if="crossFilter.values.length > 1">（{{ crossFilter.values.length }} 项）</span>
+          <span v-if="!crossSourceOnThisCanvas" class="cross-chip-note">· 来自其它画布</span>
         </v-chip>
 
         <div class="canvas-tabs">
@@ -950,20 +953,34 @@ async function load() {
   }
 }
 
-/// Cross filter picked on a chart: { source card, column, value }.
-const crossFilter = ref<{ cardId: string; field: string; value: string } | null>(null)
+/// True when the card that produced the pick lives on the canvas being viewed.
+const crossSourceOnThisCanvas = computed(() =>
+  !!crossFilter.value && (currentCanvas.value?.cards || []).some((card: any) => card.id === crossFilter.value!.cardId),
+)
 
-/// Clicking a bar / slice / funnel step narrows the other cards; clicking it again clears.
-function onCrossSelect(card: any, payload: { index: number; label: string }) {
+/// Cross filter picked on a chart: { source card, column, values }. It survives canvas switches
+/// so a pick made on one canvas keeps narrowing the others.
+const crossFilter = ref<{ cardId: string; field: string; values: string[] } | null>(null)
+
+/// Clicking a bar / slice / funnel step narrows the other cards; Ctrl/Cmd+click adds to the set.
+function onCrossSelect(card: any, payload: { index: number; label: string; additive?: boolean }) {
   const field = cardData.value[card.id]?.metric?.categoryField || card.categoryColumn
   const value = String(payload?.label || '').trim()
   if (!field || !value) return
 
-  if (crossFilter.value && crossFilter.value.cardId === card.id && crossFilter.value.value === value) {
-    clearCrossFilter()
-    return
+  const current = crossFilter.value
+  const sameSource = !!current && current.cardId === card.id && current.field === field
+
+  if (payload.additive && sameSource) {
+    const values = current!.values.includes(value)
+      ? current!.values.filter((item) => item !== value)
+      : [...current!.values, value]
+    crossFilter.value = values.length ? { ...current!, values } : null
+  } else if (sameSource && current!.values.length === 1 && current!.values[0] === value) {
+    crossFilter.value = null   // plain click on the only pick clears it
+  } else {
+    crossFilter.value = { cardId: card.id, field, values: [value] }
   }
-  crossFilter.value = { cardId: card.id, field, value }
   void loadData(undefined, true)
 }
 
@@ -988,7 +1005,8 @@ async function loadData(cardIds?: string[], refresh = false) {
     if (crossFilter.value) {
       body.crossCardId = crossFilter.value.cardId
       body.crossField = crossFilter.value.field
-      body.crossValue = crossFilter.value.value
+      body.crossValue = crossFilter.value.values[0]
+      body.crossValues = [...crossFilter.value.values]
     }
     const res = await apiFetch<any>('/api/dashboards/data', {
       method: 'POST',
@@ -1803,5 +1821,17 @@ onBeforeUnmount(() => {
   .props-panel { width: 260px; flex-basis: 260px; }
   .pa-panel { width: 150px; flex-basis: 150px; }
   .canvas-tabs { max-width: 34vw; }
+}
+.cross-chip {
+  margin-left: 10px;
+  max-width: 320px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cross-chip-note {
+  opacity: 0.7;
+  font-size: 0.85em;
 }
 </style>

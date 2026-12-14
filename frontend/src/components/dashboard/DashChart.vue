@@ -14,7 +14,7 @@
             stroke="#fff"
             stroke-width="1"
             style="cursor: pointer"
-            @click="pick(slice.index)"
+            @click="pick(slice.index, $event)"
           >
             <title>{{ slice.label }}：{{ slice.valueLabel }}（{{ slice.pct }}）</title>
           </path>
@@ -97,7 +97,7 @@
             rx="3"
             :fill="color"
             style="cursor: pointer"
-            @click="pick(bar.i)"
+            @click="pick(bar.i, $event)"
           >
             <title>{{ categories[bar.i] }}：{{ labels[bar.i] }}</title>
           </rect>
@@ -162,7 +162,7 @@
             :points="step.points"
             :fill="step.color"
             style="cursor: pointer"
-            @click="pick(step.i)"
+            @click="pick(step.i, $event)"
           >
             <title>{{ step.title }}</title>
           </polygon>
@@ -223,7 +223,7 @@
               :fill="color"
               :fill-opacity="cell.opacity"
               style="cursor: pointer"
-              @click="pick(cell.x)"
+              @click="pick(cell.x, $event)"
             >
               <title>{{ cell.title }}</title>
             </rect>
@@ -349,11 +349,15 @@ const props = defineProps<{
 }>()
 
 /// Emitted when a category is clicked — the dashboard turns it into a cross-filter.
-const emit = defineEmits<{ select: [payload: { index: number; label: string }] }>()
+const emit = defineEmits<{ select: [payload: { index: number; label: string; additive: boolean }] }>()
 
-function pick(index: number) {
+function pick(index: number, event?: MouseEvent) {
   if (index < 0) return; // the aggregated "其他" slice has no single category
-  emit('select', { index, label: String(categories.value[index] ?? '') })
+  emit('select', {
+    index,
+    label: String(categories.value[index] ?? ''),
+    additive: !!(event?.ctrlKey || event?.metaKey),
+  })
 }
 
 const palette = ['#0d9488', '#3b82f6', '#f59e0b', '#ef4444', '#8b5cf6', '#10b981', '#ec4899', '#64748b']

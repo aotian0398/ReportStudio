@@ -146,6 +146,70 @@ public class DashboardTests
     }
 
     [Fact]
+    public void Several_picks_are_unioned_in_table_cards()
+    {
+        using var env = new TestEnv();
+        env.Store.Tables.Add(new TableDefinition
+        {
+            Id = "tbl_multi",
+            Name = "多选",
+            SourceId = TestEnv.SourceId,
+            Columns = { new TableColumn { Name = "类别", Kind = "field", Field = "类别" } }
+        });
+
+        var dashboard = new DashboardDefinition { Id = "dash_multi", Width = 1200, Height = 700 };
+        var canvas = new DashboardCanvas
+        {
+            Id = "canvas_multi",
+            Name = "页",
+            IsStart = true,
+            Cards =
+            {
+                new DashboardCard { Id = "card_src", Type = "table", TableId = "tbl_multi" },
+                new DashboardCard { Id = "card_dst", Type = "table", TableId = "tbl_multi" }
+            }
+        };
+        dashboard.Canvases.Add(canvas);
+
+        using var db = new DuckDbSession();
+        var data = Evaluator(env).Evaluate(dashboard, canvas, db, null, false,
+            new DashboardCrossFilter("card_src", "类别", new[] { "甲", "乙" }));
+
+        Assert.Equal(3, data["card_dst"].Table!.Rows.Count);
+    }
+
+    [Fact]
+    public void Several_picks_reach_a_scalar_card_as_in_filter()
+    {
+        using var env = new TestEnv();
+        var canvas = new DashboardCanvas
+        {
+            Id = "canvas_multi2",
+            Name = "页",
+            IsStart = true,
+            Cards =
+            {
+                new DashboardCard { Id = "card_src", Type = "chart", ChartType = "bar", MetricId = "m_by_cat" },
+                new DashboardCard
+                {
+                    Id = "card_kpi", Type = "metric", MetricId = "m_qty", FilterColumn = "类别"
+                }
+            }
+        };
+        var dashboard = new DashboardDefinition { Id = "dash_multi2", Width = 1200, Height = 700 };
+        dashboard.Canvases.Add(canvas);
+
+        using var db = new DuckDbSession();
+        var onlyJia = Evaluator(env).Evaluate(dashboard, canvas, db, null, false,
+            new DashboardCrossFilter("card_src", "类别", "甲"));
+        var both = Evaluator(env).Evaluate(dashboard, canvas, db, null, false,
+            new DashboardCrossFilter("card_src", "类别", new[] { "甲", "乙" }));
+
+        Assert.Equal(4d, onlyJia["card_kpi"].Metric!.Value);
+        Assert.Equal(6d, both["card_kpi"].Metric!.Value);
+    }
+
+    [Fact]
     public void A_scalar_card_reacts_when_it_declares_the_filter_column()
     {
         using var env = new TestEnv();

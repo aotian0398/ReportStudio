@@ -66,7 +66,20 @@ public sealed class DashboardMetricData
 /// Dashboard cross-filter: a category picked on one card narrows the others. The source card is
 /// left untouched so the selection stays visible.
 /// </summary>
-public sealed record DashboardCrossFilter(string CardId, string Field, string Value);
+public sealed record DashboardCrossFilter(string CardId, string Field, IReadOnlyList<string> Values)
+{
+    public DashboardCrossFilter(string cardId, string field, string value)
+        : this(cardId, field, new[] { value })
+    {
+    }
+
+    /// <summary>True when the cell/category belongs to the picked set (case-insensitive).</summary>
+    public bool Matches(string? candidate)
+    {
+        var text = (candidate ?? "").Trim();
+        return Values.Any(value => string.Equals(value, text, StringComparison.OrdinalIgnoreCase));
+    }
+}
 
 public sealed class DashboardHeatCell
 {
@@ -131,7 +144,12 @@ public sealed class DashboardEvaluator
         {
             if (onlyCardIds is { Count: > 0 } && !onlyCardIds.Contains(card.Id)) continue;
 
-            var cacheKey = DashboardCardCache.Key(_cacheScope, card, parameters);
+            // The cross filter changes the result, so it must be part of the cache key — otherwise
+            // a filtered result would be served for another selection (or for no selection).
+            var cacheKey = DashboardCardCache.Key(_cacheScope, card, parameters) +
+                           (crossFilter is null
+                               ? ""
+                               : $"|xf:{crossFilter.CardId}|{crossFilter.Field}|{string.Join(",", crossFilter.Values)}");
             if (!bypassCache && DashboardCardCache.TryGet(cacheKey, out var cached))
             {
                 result[card.Id] = cached;
@@ -255,7 +273,14 @@ public sealed class DashboardEvaluator
                 Filters = (metric.Filters ?? new List<FilterDefinition>())
                     .Concat(new[]
                     {
-                        new FilterDefinition { Field = crossFilter.Field, Operator = "=", Value = crossFilter.Value }
+                        crossFilter.Values.Count == 1
+                            ? new FilterDefinition { Field = crossFilter.Field, Operator = "=", Value = crossFilter.Values[0] }
+                            : new FilterDefinition
+                            {
+                                Field = crossFilter.Field,
+                                Operator = "in",
+                                Value = string.Join(",", crossFilter.Values)
+                            }
                     })
                     .ToList()
             };
@@ -293,8 +318,7 @@ public sealed class DashboardEvaluator
                 string.Equals(metric.GroupBy.Trim(), crossFilter.Field, StringComparison.OrdinalIgnoreCase))
             {
                 var keep = Enumerable.Range(0, categories.Count)
-                    .Where(index => string.Equals((categories[index] ?? "").Trim(), crossFilter.Value.Trim(),
-                        StringComparison.OrdinalIgnoreCase))
+                    .Where(index => crossFilter.Matches(categories[index]))
                     .ToList();
                 categories = keep.Select(index => categories[index]).ToList();
                 values = keep.Select(index => values[index]).ToList();
@@ -328,15 +352,14 @@ public sealed class DashboardEvaluator
         var index = table.IndexOf(crossFilter.Field);
         if (index < 0) return;
 
-        var value = (crossFilter.Value ?? "").Trim();
         var summary = table.SummaryRowIndex;
         var filtered = new List<object?[]>();
         for (var row = 0; row < table.Rows.Count; row++)
         {
             if (row == summary) continue;
             var cell = index < table.Rows[row].Length ? table.Rows[row][index] : null;
-            var text = Convert.ToString(cell, System.Globalization.CultureInfo.InvariantCulture)?.Trim() ?? "";
-            if (string.Equals(text, value, StringComparison.OrdinalIgnoreCase)) filtered.Add(table.Rows[row]);
+            var text = Convert.ToString(cell, System.Globalization.CultureInfo.InvariantCulture) ?? "";
+            if (crossFilter.Matches(text)) filtered.Add(table.Rows[row]);
         }
 
         table.Rows = filtered;

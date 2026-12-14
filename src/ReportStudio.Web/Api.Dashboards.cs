@@ -23,10 +23,13 @@ public sealed class DashboardDataRequest
     /// <summary>Bypass the short-lived card result cache (explicit refresh).</summary>
     public bool Refresh { get; set; }
 
-    /// <summary>Cross-filter picked on another card: source card, column and value.</summary>
+    /// <summary>Cross-filter picked on another card: source card, column and value(s).</summary>
     public string? CrossCardId { get; set; }
     public string? CrossField { get; set; }
     public string? CrossValue { get; set; }
+
+    /// <summary>Multiple picks (Ctrl+click); takes precedence over <see cref="CrossValue"/>.</summary>
+    public List<string>? CrossValues { get; set; }
 }
 
 public static class DashboardApi
@@ -117,14 +120,14 @@ public static class DashboardApi
         // ------------------------------------------------------------ data
 
         api.MapGet("/dashboards/{id}/data", (string id, string? canvasId, string? cards, bool? refresh,
-            string? xfCard, string? xfField, string? xfValue,
+            string? xfCard, string? xfField, string? xfValue, string? xfValues,
             TenantContext context, MetricEngine metrics, TableEngine tables,
             ParameterOptionsResolver parameterOptions) =>
         {
             var dashboard = Find(context.Store, id);
             if (dashboard is null) return Results.NotFound(new { error = "看板不存在" });
             return Evaluate(dashboard, canvasId, context.Store, metrics, tables, parameterOptions, ParseCards(cards),
-                refresh == true, context.Tenant?.Id, ParseCrossFilter(xfCard, xfField, xfValue));
+                refresh == true, context.Tenant?.Id, ParseCrossFilter(xfCard, xfField, xfValue, SplitValues(xfValues)));
         });
 
         // Evaluates an unsaved dashboard (designer refresh without saving first).
@@ -132,7 +135,7 @@ public static class DashboardApi
             MetricEngine metrics, TableEngine tables, ParameterOptionsResolver parameterOptions) =>
             Evaluate(request.Dashboard, request.CanvasId, context.Store, metrics, tables, parameterOptions,
                 request.CardIds, request.Refresh, context.Tenant?.Id,
-                ParseCrossFilter(request.CrossCardId, request.CrossField, request.CrossValue)));
+                ParseCrossFilter(request.CrossCardId, request.CrossField, request.CrossValue, request.CrossValues)));
 
         // ------------------------------------------------------------ images
 
@@ -248,12 +251,27 @@ public static class DashboardApi
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .ToList();
 
-    /// <summary>A cross filter needs all three parts; anything incomplete is ignored.</summary>
-    private static DashboardCrossFilter? ParseCrossFilter(string? cardId, string? field, string? value)
+    /// <summary>A cross filter needs a card, a field and at least one value; anything else is ignored.</summary>
+    /// <summary>GET carries repeated picks as a comma-separated list.</summary>
+    private static List<string>? SplitValues(string? values) => string.IsNullOrWhiteSpace(values)
+        ? null
+        : values.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList();
+
+    private static DashboardCrossFilter? ParseCrossFilter(string? cardId, string? field, string? value,
+        IReadOnlyList<string>? values = null)
     {
-        if (string.IsNullOrWhiteSpace(cardId) || string.IsNullOrWhiteSpace(field) || string.IsNullOrWhiteSpace(value))
-            return null;
-        return new DashboardCrossFilter(cardId.Trim(), field.Trim(), value.Trim());
+        if (string.IsNullOrWhiteSpace(cardId) || string.IsNullOrWhiteSpace(field)) return null;
+
+        var picked = (values ?? new List<string>())
+            .Select(item => (item ?? "").Trim())
+            .Where(item => item.Length > 0)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Take(50)
+            .ToList();
+        if (picked.Count == 0 && !string.IsNullOrWhiteSpace(value)) picked.Add(value.Trim());
+        if (picked.Count == 0) return null;
+
+        return new DashboardCrossFilter(cardId.Trim(), field.Trim(), picked);
     }
 
     private static IResult Evaluate(DashboardDefinition dashboard, string? canvasId, ReportStore store,
