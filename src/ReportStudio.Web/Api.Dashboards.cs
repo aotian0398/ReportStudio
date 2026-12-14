@@ -22,6 +22,11 @@ public sealed class DashboardDataRequest
 
     /// <summary>Bypass the short-lived card result cache (explicit refresh).</summary>
     public bool Refresh { get; set; }
+
+    /// <summary>Cross-filter picked on another card: source card, column and value.</summary>
+    public string? CrossCardId { get; set; }
+    public string? CrossField { get; set; }
+    public string? CrossValue { get; set; }
 }
 
 public static class DashboardApi
@@ -112,20 +117,22 @@ public static class DashboardApi
         // ------------------------------------------------------------ data
 
         api.MapGet("/dashboards/{id}/data", (string id, string? canvasId, string? cards, bool? refresh,
+            string? xfCard, string? xfField, string? xfValue,
             TenantContext context, MetricEngine metrics, TableEngine tables,
             ParameterOptionsResolver parameterOptions) =>
         {
             var dashboard = Find(context.Store, id);
             if (dashboard is null) return Results.NotFound(new { error = "看板不存在" });
             return Evaluate(dashboard, canvasId, context.Store, metrics, tables, parameterOptions, ParseCards(cards),
-                refresh == true, context.Tenant?.Id);
+                refresh == true, context.Tenant?.Id, ParseCrossFilter(xfCard, xfField, xfValue));
         });
 
         // Evaluates an unsaved dashboard (designer refresh without saving first).
         api.MapPost("/dashboards/data", (DashboardDataRequest request, TenantContext context,
             MetricEngine metrics, TableEngine tables, ParameterOptionsResolver parameterOptions) =>
             Evaluate(request.Dashboard, request.CanvasId, context.Store, metrics, tables, parameterOptions,
-                request.CardIds, request.Refresh, context.Tenant?.Id));
+                request.CardIds, request.Refresh, context.Tenant?.Id,
+                ParseCrossFilter(request.CrossCardId, request.CrossField, request.CrossValue)));
 
         // ------------------------------------------------------------ images
 
@@ -241,9 +248,18 @@ public static class DashboardApi
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .ToList();
 
+    /// <summary>A cross filter needs all three parts; anything incomplete is ignored.</summary>
+    private static DashboardCrossFilter? ParseCrossFilter(string? cardId, string? field, string? value)
+    {
+        if (string.IsNullOrWhiteSpace(cardId) || string.IsNullOrWhiteSpace(field) || string.IsNullOrWhiteSpace(value))
+            return null;
+        return new DashboardCrossFilter(cardId.Trim(), field.Trim(), value.Trim());
+    }
+
     private static IResult Evaluate(DashboardDefinition dashboard, string? canvasId, ReportStore store,
         MetricEngine metrics, TableEngine tables, ParameterOptionsResolver parameterOptions,
-        IReadOnlyCollection<string>? cardIds = null, bool refresh = false, string? cacheScope = null)
+        IReadOnlyCollection<string>? cardIds = null, bool refresh = false, string? cacheScope = null,
+        DashboardCrossFilter? crossFilter = null)
     {
         var canvases = dashboard.Canvases ?? new List<DashboardCanvas>();
         var canvas = canvases.FirstOrDefault(c =>
@@ -254,7 +270,7 @@ public static class DashboardApi
 
         using var db = new DuckDbSession();
         var evaluator = new DashboardEvaluator(store, metrics, tables, parameterOptions, cacheScope);
-        var cards = evaluator.Evaluate(dashboard, canvas, db, cardIds, refresh);
+        var cards = evaluator.Evaluate(dashboard, canvas, db, cardIds, refresh, crossFilter);
         return Results.Ok(new
         {
             canvasId = canvas.Id,

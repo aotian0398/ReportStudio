@@ -49,6 +49,9 @@ public sealed class DashboardMetricData
     /// <summary>Scatter / bubble points (table-driven charts).</summary>
     public List<DashboardPointData> Points { get; set; } = new();
 
+    /// <summary>Column that produced <see cref="Categories"/> — used by dashboard cross-filtering.</summary>
+    public string? CategoryField { get; set; }
+
     /// <summary>Heatmap row labels (Y axis); <see cref="Categories"/> holds the column labels.</summary>
     public List<string> RowCategories { get; set; } = new();
 
@@ -58,6 +61,12 @@ public sealed class DashboardMetricData
     public string? YAxis { get; set; }
     public string? SizeAxis { get; set; }
 }
+
+/// <summary>
+/// Dashboard cross-filter: a category picked on one card narrows the others. The source card is
+/// left untouched so the selection stays visible.
+/// </summary>
+public sealed record DashboardCrossFilter(string CardId, string Field, string Value);
 
 public sealed class DashboardHeatCell
 {
@@ -100,7 +109,8 @@ public sealed class DashboardEvaluator
     }
 
     public Dictionary<string, DashboardCardData> Evaluate(DashboardDefinition dashboard, DashboardCanvas canvas,
-        DuckDbSession db, IReadOnlyCollection<string>? onlyCardIds = null, bool bypassCache = false)
+        DuckDbSession db, IReadOnlyCollection<string>? onlyCardIds = null, bool bypassCache = false,
+        DashboardCrossFilter? crossFilter = null)
     {
         // Parameter input cards provide defaults for keys the dashboard does not set yet, so a
         // dashboard with {{p:x}} placeholders works before the user touches any input.
@@ -128,7 +138,7 @@ public sealed class DashboardEvaluator
                 continue;
             }
 
-            var data = EvaluateCard(card, parameters, db, project);
+            var data = EvaluateCard(card, parameters, db, project, crossFilter);
             result[card.Id] = data;
             if (data.Error is null) DashboardCardCache.Set(cacheKey, data);
         }
@@ -136,20 +146,23 @@ public sealed class DashboardEvaluator
     }
 
     private DashboardCardData EvaluateCard(DashboardCard card, IReadOnlyDictionary<string, string>? parameters,
-        DuckDbSession db, string dashboardProject)
+        DuckDbSession db, string dashboardProject, DashboardCrossFilter? crossFilter = null)
     {
+        // The card the user clicked keeps its full data so the selection stays visible.
+        if (crossFilter is not null && string.Equals(crossFilter.CardId, card.Id, StringComparison.Ordinal))
+            crossFilter = null;
         var data = new DashboardCardData { CardId = card.Id };
         try
         {
             switch ((card.Type ?? "metric").ToLowerInvariant())
             {
                 case "metric":
-                    data.Metric = EvaluateMetric(card, parameters, db, requireSeries: false);
+                    data.Metric = EvaluateMetric(card, parameters, db, requireSeries: false, crossFilter);
                     break;
                 case "chart":
                     if (IsHeatmapChart(card.ChartType))
                     {
-                        data.Metric = EvaluateHeatmap(card, parameters, db, out var tableInfo);
+                        data.Metric = EvaluateHeatmap(card, parameters, db, out var tableInfo, crossFilter);
                         data.Table = tableInfo;
                     }
                     else if (IsPointChart(card.ChartType))
@@ -159,16 +172,16 @@ public sealed class DashboardEvaluator
                     }
                     else if (UsesTableData(card))
                     {
-                        data.Metric = EvaluateSeriesFromTable(card, parameters, db, out var tableInfo);
+                        data.Metric = EvaluateSeriesFromTable(card, parameters, db, out var tableInfo, crossFilter);
                         data.Table = tableInfo;
                     }
                     else
                     {
-                        data.Metric = EvaluateMetric(card, parameters, db, requireSeries: true);
+                        data.Metric = EvaluateMetric(card, parameters, db, requireSeries: true, crossFilter);
                     }
                     break;
                 case "table":
-                    data.Table = EvaluateTable(card, parameters, db);
+                    data.Table = EvaluateTable(card, parameters, db, crossFilter);
                     break;
                 case "text":
                     data.Placeholders = EvaluatePlaceholders(card, parameters, db);
@@ -207,7 +220,7 @@ public sealed class DashboardEvaluator
     }
 
     private DashboardMetricData EvaluateMetric(DashboardCard card, IReadOnlyDictionary<string, string>? parameters,
-        DuckDbSession db, bool requireSeries)
+        DuckDbSession db, bool requireSeries, DashboardCrossFilter? crossFilter = null)
     {
         var id = (card.MetricId ?? "").Trim();
         if (id.Length == 0) throw new InvalidOperationException("未选择度量值。");
@@ -238,8 +251,25 @@ public sealed class DashboardEvaluator
 
         if (result.IsSeries && result.Series is not null)
         {
-            data.Categories = result.Series.Categories.ToList();
-            data.Values = result.Series.Values.ToList();
+            data.CategoryField = metric.GroupBy;
+            var categories = result.Series.Categories.ToList();
+            var values = result.Series.Values.ToList();
+
+            // A cross filter on the grouping field narrows the series to the picked category.
+            if (crossFilter is not null &&
+                !string.IsNullOrWhiteSpace(metric.GroupBy) &&
+                string.Equals(metric.GroupBy.Trim(), crossFilter.Field, StringComparison.OrdinalIgnoreCase))
+            {
+                var keep = Enumerable.Range(0, categories.Count)
+                    .Where(index => string.Equals((categories[index] ?? "").Trim(), crossFilter.Value.Trim(),
+                        StringComparison.OrdinalIgnoreCase))
+                    .ToList();
+                categories = keep.Select(index => categories[index]).ToList();
+                values = keep.Select(index => values[index]).ToList();
+            }
+
+            data.Categories = categories;
+            data.Values = values;
             var labelFormat = string.IsNullOrWhiteSpace(format) ? "#,##0.##" : format;
             data.ValueLabels = data.Values.Select(v => ValueFormatter.Format(v, labelFormat)).ToList();
         }
@@ -255,6 +285,31 @@ public sealed class DashboardEvaluator
         "enum" => "select",
         _ => "text"
     };
+
+    /// <summary>
+    /// Narrows a table to the category picked on another card. The summary row is dropped because
+    /// its totals would no longer match the filtered detail rows.
+    /// </summary>
+    private static void ApplyCrossFilter(TableData table, DashboardCrossFilter? crossFilter)
+    {
+        if (crossFilter is null) return;
+        var index = table.IndexOf(crossFilter.Field);
+        if (index < 0) return;
+
+        var value = (crossFilter.Value ?? "").Trim();
+        var summary = table.SummaryRowIndex;
+        var filtered = new List<object?[]>();
+        for (var row = 0; row < table.Rows.Count; row++)
+        {
+            if (row == summary) continue;
+            var cell = index < table.Rows[row].Length ? table.Rows[row][index] : null;
+            var text = Convert.ToString(cell, System.Globalization.CultureInfo.InvariantCulture)?.Trim() ?? "";
+            if (string.Equals(text, value, StringComparison.OrdinalIgnoreCase)) filtered.Add(table.Rows[row]);
+        }
+
+        table.Rows = filtered;
+        table.SummaryRowIndex = -1;
+    }
 
     private static bool IsPointChart(string? chartType) =>
         (chartType ?? "").Trim().ToLowerInvariant() is "scatter" or "bubble";
@@ -274,7 +329,7 @@ public sealed class DashboardEvaluator
     /// same X/Y pair are summed, and every cell of the grid is emitted so gaps stay visible.
     /// </summary>
     private DashboardMetricData EvaluateHeatmap(DashboardCard card, IReadOnlyDictionary<string, string>? parameters,
-        DuckDbSession db, out DashboardTableData tableInfo)
+        DuckDbSession db, out DashboardTableData tableInfo, DashboardCrossFilter? crossFilter = null)
     {
         var id = (card.TableId ?? "").Trim();
         if (id.Length == 0) throw new InvalidOperationException("热力图需要选择一个数据表格。");
@@ -285,6 +340,7 @@ public sealed class DashboardEvaluator
             ?? throw new InvalidOperationException($"表格不存在：{id}");
 
         var table = _tables.Build(definition, db, parameters);
+        ApplyCrossFilter(table, crossFilter);
         tableInfo = new DashboardTableData
         {
             Columns = table.Columns.Select(column => column.Name).ToList(),
@@ -361,6 +417,7 @@ public sealed class DashboardEvaluator
         return new DashboardMetricData
         {
             IsSeries = true,
+            CategoryField = table.Columns[xIndex].Name,
             Categories = xLabels,
             RowCategories = yLabels,
             Values = cells.Select(cell => cell.Value).ToList(),
@@ -375,7 +432,8 @@ public sealed class DashboardEvaluator
     /// text column and the first numeric column.
     /// </summary>
     private DashboardMetricData EvaluateSeriesFromTable(DashboardCard card,
-        IReadOnlyDictionary<string, string>? parameters, DuckDbSession db, out DashboardTableData tableInfo)
+        IReadOnlyDictionary<string, string>? parameters, DuckDbSession db, out DashboardTableData tableInfo,
+        DashboardCrossFilter? crossFilter = null)
     {
         var id = (card.TableId ?? "").Trim();
         var definition = _store.Tables.FirstOrDefault(t =>
@@ -411,6 +469,7 @@ public sealed class DashboardEvaluator
             throw new InvalidOperationException(
                 $"表格「{definition.Name}」没有可用的数值列，图表无法绘制（分类列：{table.Columns[categoryIndex].Name}）。");
 
+        var categoryField = table.Columns[categoryIndex].Name;
         var labelFormat = !string.IsNullOrWhiteSpace(card.Format)
             ? card.Format!.Trim()
             : (string.IsNullOrWhiteSpace(table.Columns[valueIndex].Format)
@@ -440,6 +499,7 @@ public sealed class DashboardEvaluator
         return new DashboardMetricData
         {
             IsSeries = true,
+            CategoryField = categoryField,
             Categories = categories,
             Values = values,
             ValueLabels = labels,
@@ -609,7 +669,7 @@ public sealed class DashboardEvaluator
     }
 
     private DashboardTableData EvaluateTable(DashboardCard card, IReadOnlyDictionary<string, string>? parameters,
-        DuckDbSession db)
+        DuckDbSession db, DashboardCrossFilter? crossFilter = null)
     {
         var id = (card.TableId ?? "").Trim();
         if (id.Length == 0) throw new InvalidOperationException("未选择表格。");
@@ -619,6 +679,7 @@ public sealed class DashboardEvaluator
             ?? throw new InvalidOperationException($"表格不存在：{id}");
 
         var table = _tables.Build(definition, db, parameters);
+        ApplyCrossFilter(table, crossFilter);
         var maxRows = Math.Clamp(card.MaxRows ?? 20, 1, 200);
         var rows = table.Rows.Take(maxRows).ToList();
 

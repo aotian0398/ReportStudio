@@ -8,7 +8,14 @@
     >
       <template v-if="isPie">
         <g v-for="slice in slices" :key="slice.key">
-          <path :d="slice.path" :fill="slice.color" stroke="#fff" stroke-width="1">
+          <path
+            :d="slice.path"
+            :fill="slice.color"
+            stroke="#fff"
+            stroke-width="1"
+            style="cursor: pointer"
+            @click="pick(slice.index)"
+          >
             <title>{{ slice.label }}：{{ slice.valueLabel }}（{{ slice.pct }}）</title>
           </path>
         </g>
@@ -89,6 +96,8 @@
             :height="bar.height"
             rx="3"
             :fill="color"
+            style="cursor: pointer"
+            @click="pick(bar.i)"
           >
             <title>{{ categories[bar.i] }}：{{ labels[bar.i] }}</title>
           </rect>
@@ -152,6 +161,8 @@
             :key="'fn' + step.i"
             :points="step.points"
             :fill="step.color"
+            style="cursor: pointer"
+            @click="pick(step.i)"
           >
             <title>{{ step.title }}</title>
           </polygon>
@@ -211,6 +222,8 @@
               rx="2"
               :fill="color"
               :fill-opacity="cell.opacity"
+              style="cursor: pointer"
+              @click="pick(cell.x)"
             >
               <title>{{ cell.title }}</title>
             </rect>
@@ -334,6 +347,14 @@ const props = defineProps<{
   showLegend?: boolean
   showValues?: boolean
 }>()
+
+/// Emitted when a category is clicked — the dashboard turns it into a cross-filter.
+const emit = defineEmits<{ select: [payload: { index: number; label: string }] }>()
+
+function pick(index: number) {
+  if (index < 0) return; // the aggregated "其他" slice has no single category
+  emit('select', { index, label: String(categories.value[index] ?? '') })
+}
 
 const palette = ['#0d9488', '#3b82f6', '#f59e0b', '#ef4444', '#8b5cf6', '#10b981', '#ec4899', '#64748b']
 
@@ -546,7 +567,7 @@ const valueLabels = computed(() => {
 })
 
 const slices = computed(() => {
-  const items: { key: string; label: string; value: number; valueLabel: string }[] = []
+  const items: { key: string; label: string; value: number; valueLabel: string; sourceIndex: number }[] = []
   values.value.forEach((value, i) => {
     if (value > 0) {
       items.push({
@@ -554,6 +575,7 @@ const slices = computed(() => {
         label: categories.value[i] ?? `项${i + 1}`,
         value,
         valueLabel: labels.value[i] ?? String(value),
+        sourceIndex: i,
       })
     }
   })
@@ -566,6 +588,7 @@ const slices = computed(() => {
       label: '其他',
       value: rest.reduce((sum, item) => sum + item.value, 0),
       valueLabel: '',
+      sourceIndex: -1,
     })
     items.splice(0, items.length, ...head)
   }
@@ -609,7 +632,7 @@ const slices = computed(() => {
       legendWidth,
       chartWidth,
       chartHeight,
-      index,
+      index: item.sourceIndex,
       count: items.length,
     }
   })

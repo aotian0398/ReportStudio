@@ -79,6 +79,106 @@ public class DashboardTests
     }
 
     [Fact]
+    public void A_cross_filter_narrows_the_other_table_cards()
+    {
+        using var env = new TestEnv();
+        env.Store.Tables.Add(new TableDefinition
+        {
+            Id = "tbl_xf",
+            Name = "交叉过滤",
+            SourceId = TestEnv.SourceId,
+            Columns =
+            {
+                new TableColumn { Name = "类别", Kind = "field", Field = "类别" },
+                new TableColumn { Name = "名称", Kind = "field", Field = "名称" }
+            }
+        });
+
+        var dashboard = new DashboardDefinition { Id = "dash_xf", Width = 1200, Height = 700 };
+        var canvas = new DashboardCanvas
+        {
+            Id = "canvas_xf",
+            Name = "交叉过滤",
+            IsStart = true,
+            Cards =
+            {
+                new DashboardCard { Id = "card_src", Type = "table", TableId = "tbl_xf" },
+                new DashboardCard { Id = "card_dst", Type = "table", TableId = "tbl_xf" }
+            }
+        };
+        dashboard.Canvases.Add(canvas);
+
+        using var db = new DuckDbSession();
+        var data = Evaluator(env).Evaluate(dashboard, canvas, db, null, false,
+            new DashboardCrossFilter("card_src", "类别", "甲"));
+
+        // The clicked card keeps every row; the other one is narrowed to 甲.
+        Assert.Equal(3, data["card_src"].Table!.Rows.Count);
+        Assert.Equal(2, data["card_dst"].Table!.Rows.Count);
+        Assert.All(data["card_dst"].Table!.Rows, row => Assert.Equal("甲", row[0]));
+    }
+
+    [Fact]
+    public void A_cross_filter_on_the_grouping_field_narrows_a_series_card()
+    {
+        using var env = new TestEnv();
+        var canvas = new DashboardCanvas
+        {
+            Id = "canvas_xf3",
+            Name = "页",
+            IsStart = true,
+            Cards =
+            {
+                new DashboardCard { Id = "card_chart", Type = "chart", ChartType = "bar", MetricId = "m_by_cat" },
+                new DashboardCard { Id = "card_chart2", Type = "chart", ChartType = "bar", MetricId = "m_by_cat" }
+            }
+        };
+        var dashboard = new DashboardDefinition { Id = "dash_xf3", Width = 1200, Height = 700 };
+        dashboard.Canvases.Add(canvas);
+
+        using var db = new DuckDbSession();
+        var data = Evaluator(env).Evaluate(dashboard, canvas, db, null, false,
+            new DashboardCrossFilter("card_chart", "类别", "甲"));
+
+        Assert.Equal("类别", data["card_chart2"].Metric!.CategoryField);
+        Assert.Equal(new[] { "甲" }, data["card_chart2"].Metric!.Categories);
+        Assert.Equal(2, data["card_chart"].Metric!.Categories.Count);
+    }
+
+    [Fact]
+    public void A_cross_filter_on_an_unknown_column_changes_nothing()
+    {
+        using var env = new TestEnv();
+        env.Store.Tables.Add(new TableDefinition
+        {
+            Id = "tbl_xf2",
+            Name = "交叉过滤2",
+            SourceId = TestEnv.SourceId,
+            Columns = { new TableColumn { Name = "名称", Kind = "field", Field = "名称" } }
+        });
+
+        var dashboard = new DashboardDefinition { Id = "dash_xf2", Width = 1200, Height = 700 };
+        var canvas = new DashboardCanvas
+        {
+            Id = "canvas_xf2",
+            Name = "页",
+            IsStart = true,
+            Cards =
+            {
+                new DashboardCard { Id = "card_a", Type = "table", TableId = "tbl_xf2" },
+                new DashboardCard { Id = "card_b", Type = "table", TableId = "tbl_xf2" }
+            }
+        };
+        dashboard.Canvases.Add(canvas);
+
+        using var db = new DuckDbSession();
+        var data = Evaluator(env).Evaluate(dashboard, canvas, db, null, false,
+            new DashboardCrossFilter("card_a", "不存在", "x"));
+
+        Assert.Equal(3, data["card_b"].Table!.Rows.Count);
+    }
+
+    [Fact]
     public void Table_card_applies_column_colour_presets()
     {
         using var env = new TestEnv();

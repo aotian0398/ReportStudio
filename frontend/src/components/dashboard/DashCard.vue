@@ -31,6 +31,7 @@
             :color="card.chartColor || '#0d9488'"
             :show-legend="card.showLegend !== false"
             :show-values="!!card.showValues"
+            @select="$emit('select', $event)"
           />
         </template>
 
@@ -117,7 +118,10 @@ const props = defineProps<{
   paramValue?: string
 }>()
 
-const emit = defineEmits<{ (e: 'update:param', value: string): void }>()
+const emit = defineEmits<{
+  (e: 'update:param', value: string): void
+  (e: 'select', payload: { index: number; label: string }): void
+}>()
 
 const currentParam = computed(() => props.paramValue ?? props.card?.paramDefault ?? '')
 

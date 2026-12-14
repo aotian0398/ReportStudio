@@ -28,6 +28,18 @@
           <span class="designer-sub">{{ dashboard.project }} · {{ dashboard.width }}×{{ dashboard.height }}</span>
         </div>
 
+        <v-chip
+          v-if="crossFilter"
+          size="small"
+          closable
+          variant="tonal"
+          color="primary"
+          class="cross-chip"
+          @click:close="clearCrossFilter"
+        >
+          {{ crossFilter.field }}：{{ crossFilter.value }}
+        </v-chip>
+
         <div class="canvas-tabs">
           <button
             v-for="canvas in dashboard.canvases"
@@ -116,7 +128,8 @@
                   :preview="preview"
                   :loading="!!cardLoading[card.id]"
                   :param-value="paramValue(card)"
-                  @update:param="(value) => setParam(card, value)"
+                  @update:param="(value: string) => setParam(card, value)"
+                  @select="(payload) => onCrossSelect(card, payload)"
                 />
 
                 <div v-if="!preview && card.id === selectedCardId" class="handles">
@@ -912,6 +925,29 @@ async function load() {
   }
 }
 
+/// Cross filter picked on a chart: { source card, column, value }.
+const crossFilter = ref<{ cardId: string; field: string; value: string } | null>(null)
+
+/// Clicking a bar / slice / funnel step narrows the other cards; clicking it again clears.
+function onCrossSelect(card: any, payload: { index: number; label: string }) {
+  const field = cardData.value[card.id]?.metric?.categoryField || card.categoryColumn
+  const value = String(payload?.label || '').trim()
+  if (!field || !value) return
+
+  if (crossFilter.value && crossFilter.value.cardId === card.id && crossFilter.value.value === value) {
+    clearCrossFilter()
+    return
+  }
+  crossFilter.value = { cardId: card.id, field, value }
+  void loadData(undefined, true)
+}
+
+function clearCrossFilter() {
+  if (!crossFilter.value) return
+  crossFilter.value = null
+  void loadData(undefined, true)
+}
+
 /// Evaluates the whole canvas, or only the given cards when ids are passed.
 async function loadData(cardIds?: string[], refresh = false) {
   if (!dashboard.value || !currentCanvas.value) return
@@ -924,6 +960,11 @@ async function loadData(cardIds?: string[], refresh = false) {
     const body: any = { dashboard: dashboard.value, canvasId: currentCanvas.value.id }
     if (cardIds?.length) body.cardIds = cardIds
     if (refresh) body.refresh = true
+    if (crossFilter.value) {
+      body.crossCardId = crossFilter.value.cardId
+      body.crossField = crossFilter.value.field
+      body.crossValue = crossFilter.value.value
+    }
     const res = await apiFetch<any>('/api/dashboards/data', {
       method: 'POST',
       body: JSON.stringify(body),
