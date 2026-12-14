@@ -11,6 +11,12 @@
 
 ## 界面一览
 
+**30 秒演示：选模板 → 填参数 → 提交 → 下载**
+
+![生成报告演示](docs/images/demo-generate.gif)
+
+> 录屏由无头浏览器逐步操作真实实例生成（含模拟光标），不是剪辑拼接。
+
 | 数据源管理 | 度量值（含文件夹、着色规则） |
 | --- | --- |
 | ![数据源管理](docs/images/datasources.png) | ![度量值](docs/images/metrics.png) |
