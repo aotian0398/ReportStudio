@@ -59,6 +59,11 @@ public sealed class TenantAuthMiddleware
 
                     context.RequestServices.GetRequiredService<TenantContext>().Bind(t);
                     context.Items[TenantItemKey] = t.Id;
+
+                    // Row-level security needs to know who is reading.
+                    var security = context.RequestServices.GetRequiredService<ReportStudio.Security.RowSecurityContext>();
+                    security.UserId = userId;
+                    security.Role = registry.RoleOf(t.Id, userId);
                     using (_logger.BeginScope(new { TenantId = t.Id, User = context.User.Identity?.Name }))
                         await _next(context);
                     return;
@@ -79,6 +84,11 @@ public sealed class TenantAuthMiddleware
 
         context.RequestServices.GetRequiredService<TenantContext>().Bind(tenant);
         context.Items[TenantItemKey] = tenant.Id;
+
+        // An API key is a system identity: role-scoped row security rules do not apply to it.
+        var rowSecurity = context.RequestServices.GetRequiredService<ReportStudio.Security.RowSecurityContext>();
+        rowSecurity.UserId = null;
+        rowSecurity.Role = null;
 
         using (_logger.BeginScope(new { TenantId = tenant.Id }))
             await _next(context);

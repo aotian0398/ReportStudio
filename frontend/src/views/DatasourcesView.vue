@@ -736,6 +736,64 @@
                 </div>
 
                 <div class="span-2">
+                  <div class="rs-form-section-title">行级安全（按角色过滤行，可选）</div>
+                  <div class="text-caption rs-muted mb-2">
+                    每个规则是一段 SQL 条件（DuckDB 语法），只对所选角色生效；角色留空表示对所有人生效。
+                    使用 API Key 或定时任务渲染时属于系统身份，<b>不会</b>套用按角色的规则。
+                  </div>
+                  <div
+                    v-for="(rule, idx) in form.rowSecurity"
+                    :key="'rls' + idx"
+                    class="d-flex ga-2 align-center flex-wrap mb-2"
+                  >
+                    <v-text-field
+                      v-model="rule.name"
+                      label="规则名"
+                      density="compact"
+                      variant="outlined"
+                      hide-details
+                      style="max-width: 160px"
+                    />
+                    <v-select
+                      v-model="rule.roles"
+                      :items="roleOptions"
+                      label="适用角色"
+                      multiple
+                      chips
+                      density="compact"
+                      variant="outlined"
+                      hide-details
+                      style="max-width: 240px"
+                      hint="留空 = 所有人"
+                    />
+                    <v-text-field
+                      v-model="rule.clause"
+                      label="条件，例如：&quot;公司&quot; = '浦东'"
+                      density="compact"
+                      variant="outlined"
+                      hide-details
+                      class="flex-grow-1"
+                      style="min-width: 260px"
+                    />
+                    <v-btn
+                      icon="mdi-delete-outline"
+                      size="small"
+                      variant="text"
+                      color="error"
+                      @click="form.rowSecurity.splice(idx, 1)"
+                    />
+                  </div>
+                  <v-btn
+                    size="small"
+                    variant="outlined"
+                    prepend-icon="mdi-plus"
+                    @click="form.rowSecurity.push({ name: '', roles: [], clause: '' })"
+                  >
+                    添加安全规则
+                  </v-btn>
+                </div>
+
+                <div class="span-2">
                   <div class="rs-form-section-title">SQL 筛选（WHERE 片段，可选）</div>
                   <ParamPicker class="mb-2" :parameters="allParameters" :project="form.project" @insert="(token) => (form.rowFilterSql = (form.rowFilterSql || '') + token)" />
                   <v-textarea
@@ -931,6 +989,7 @@ type DataSource = {
   selectedColumns?: string[]
   filters?: any[]
   rowFilterSql?: string | null
+  rowSecurity?: { name: string; roles: string[]; clause: string }[]
   customSql?: string | null
   computedColumns?: { name?: string; expression?: string; format?: string | null }[]
   inlineColumns?: { name?: string; type?: string }[]
@@ -1105,6 +1164,11 @@ const aggregateFunctions = [
 
 const groupByOptions = computed(() => (form.value.columns || []).map((column: any) => column.name))
 const aggregateFieldOptions = computed(() => ['', ...(form.value.columns || []).map((column: any) => column.name)])
+
+const roleOptions = [
+  { title: '所有者（Owner）', value: 'Owner' },
+  { title: '成员（Member）', value: 'Member' },
+]
 
 const totalRowActionOptions = [
   { title: '停止读取（默认）', value: 'stop' },
@@ -1429,6 +1493,7 @@ function openNew() {
     typeOverrides: {},
     filters: [],
     rowFilterSql: '',
+    rowSecurity: [],
     customSql: '',
     sourceIds: [],
     computedColumns: [],
@@ -1482,6 +1547,13 @@ function openEdit(ds: DataSource) {
     columns: Array.isArray((ds as any).columns) ? (ds as any).columns.map((c: any) => ({ name: c.name || '', type: c.type || 'Text' })) : [],
     filters: Array.isArray(ds.filters) ? JSON.parse(JSON.stringify(ds.filters)) : [],
     rowFilterSql: ds.rowFilterSql || '',
+    rowSecurity: Array.isArray((ds as any).rowSecurity)
+      ? (ds as any).rowSecurity.map((rule: any) => ({
+          name: rule.name || '',
+          roles: Array.isArray(rule.roles) ? [...rule.roles] : [],
+          clause: rule.clause || '',
+        }))
+      : [],
     customSql: ds.customSql || '',
     sourceIds: Array.isArray(ds.sourceIds) ? [...ds.sourceIds] : [],
     computedColumns: Array.isArray(ds.computedColumns)
@@ -1551,6 +1623,13 @@ function fullDefinition(): any {
     selectedColumns: form.value.selectedColumns || [],
     filters: form.value.filters || [],
     rowFilterSql: (form.value.rowFilterSql || '').trim() || null,
+    rowSecurity: (form.value.rowSecurity || [])
+      .filter((rule: any) => (rule.clause || '').trim())
+      .map((rule: any) => ({
+        name: (rule.name || '').trim(),
+        roles: [...(rule.roles || [])],
+        clause: rule.clause.trim(),
+      })),
     customSql: isInline.value && !form.value.inlineUseSql
       ? null
       : (form.value.customSql || '').trim() || null,

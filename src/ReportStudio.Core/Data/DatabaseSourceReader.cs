@@ -28,11 +28,12 @@ public sealed class DatabaseSourceReader
     public DatabaseSourceReader(IDataFileStore files) => _files = files;
 
     public TableData Read(DataSourceDefinition source, IReadOnlyDictionary<string, string>? parameters = null,
-        IReadOnlyDictionary<string, string>? types = null, IReadOnlySet<string>? optional = null)
+        IReadOnlyDictionary<string, string>? types = null, IReadOnlySet<string>? optional = null,
+        IReadOnlyList<string>? rowSecurity = null)
     {
         using var connection = CreateConnection(source);
         connection.Open();
-        var sql = ResolveSql(source, parameters, types, optional, pushdown: true);
+        var sql = ResolveSql(source, parameters, types, optional, pushdown: true, rowSecurity);
         using var command = connection.CreateCommand();
         command.CommandText = sql;
         command.CommandTimeout = 60;
@@ -110,7 +111,7 @@ public sealed class DatabaseSourceReader
 
     private string ResolveSql(DataSourceDefinition source, IReadOnlyDictionary<string, string>? parameters = null,
         IReadOnlyDictionary<string, string>? types = null, IReadOnlySet<string>? optional = null,
-        bool pushdown = false)
+        bool pushdown = false, IReadOnlyList<string>? rowSecurity = null)
     {
         string sql;
         if (!string.IsNullOrWhiteSpace(source.DbSql))
@@ -128,7 +129,7 @@ public sealed class DatabaseSourceReader
 
         // Filters and pre-aggregation are only pushed down on a real read (parameters known);
         // schema inspection must not depend on them.
-        if (pushdown) sql = PushDown(source, sql, parameters, types, optional);
+        if (pushdown) sql = PushDown(source, sql, parameters, types, optional, rowSecurity);
 
         var limit = source.MaxRows is > 0 ? source.MaxRows : null;
         if (limit is null) return sql;
@@ -144,9 +145,13 @@ public sealed class DatabaseSourceReader
     /// </summary>
     private static string PushDown(DataSourceDefinition source, string baseSql,
         IReadOnlyDictionary<string, string>? parameters, IReadOnlyDictionary<string, string>? types,
-        IReadOnlySet<string>? optional)
+        IReadOnlySet<string>? optional, IReadOnlyList<string>? rowSecurity = null)
     {
         var conditions = BuildFilterConditions(source, parameters, types, optional);
+        if (rowSecurity is { Count: > 0 })
+            conditions.AddRange(rowSecurity
+                .Where(clause => !string.IsNullOrWhiteSpace(clause))
+                .Select(clause => "(" + clause.Trim() + ")"));
         var grouped = BuildPreAggregate(source, out var groupBy);
 
         if (conditions.Count == 0 && grouped is null) return baseSql;

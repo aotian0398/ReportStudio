@@ -1207,6 +1207,35 @@ public static class ApiEndpoints
 
         var type = NormalizeSourceType(input.Type);
         input.Type = type;
+
+        input.RowSecurity = (input.RowSecurity ?? new List<RowSecurityRule>())
+            .Where(rule => rule is not null)
+            .Select(rule => new RowSecurityRule
+            {
+                Name = (rule.Name ?? "").Trim(),
+                Clause = (rule.Clause ?? "").Trim(),
+                Roles = (rule.Roles ?? new List<string>())
+                    .Select(role => (role ?? "").Trim())
+                    .Where(role => role.Length > 0)
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .Take(5)
+                    .ToList()
+            })
+            .Where(rule => rule.Clause.Length > 0)
+            .Take(20)
+            .ToList();
+
+        foreach (var rule in input.RowSecurity)
+        {
+            if (ReportStudio.Security.RowSecurity.ValidateClause(rule.Clause) is { } clauseError)
+                return $"行级安全条件不合法：{clauseError}";
+            if (rule.Roles.Any(role => role is not ("Owner" or "Member" or "owner" or "member")))
+                return "行级安全的角色只能是 Owner 或 Member";
+            rule.Roles = rule.Roles
+                .Select(role => role.Equals("owner", StringComparison.OrdinalIgnoreCase) ? "Owner" : "Member")
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+        }
         input.TotalRowAction = string.Equals((input.TotalRowAction ?? "").Trim(), "skip",
             StringComparison.OrdinalIgnoreCase)
             ? "skip"

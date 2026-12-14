@@ -160,6 +160,9 @@ public sealed class DataSourceDefinition : IDefinition
     /// <summary>Row filter conditions applied when loading.</summary>
     public List<FilterDefinition> Filters { get; set; } = new();
 
+    /// <summary>Row-level security rules, applied according to the caller's role.</summary>
+    public List<RowSecurityRule> RowSecurity { get; set; } = new();
+
     /// <summary>Optional SQL WHERE fragment applied after loading (DuckDB syntax), e.g. amount &gt; 100 AND status = 'OK'.</summary>
     public string? RowFilterSql { get; set; }
 
@@ -710,6 +713,22 @@ public sealed class DataSourceColumn
 {
     public string Name { get; set; } = "";
     public string Type { get; set; } = "Text";
+}
+
+/// <summary>
+/// Row-level security for one datasource: a WHERE fragment applied only to the listed roles.
+/// Empty <see cref="Roles"/> means "everyone"; a rule never applies when the caller has no role
+/// (API-key / scheduled renders are system identities).
+/// </summary>
+public sealed class RowSecurityRule
+{
+    public string Name { get; set; } = "";
+
+    /// <summary>WHERE fragment in DuckDB syntax, e.g. <c>"公司" = '浦东'</c>.</summary>
+    public string Clause { get; set; } = "";
+
+    /// <summary>Owner | Member; empty = all roles.</summary>
+    public List<string> Roles { get; set; } = new();
 }
 
 /// <summary>One aggregate in a pushed-down GROUP BY, e.g. sum(数量) AS 数量合计.</summary>

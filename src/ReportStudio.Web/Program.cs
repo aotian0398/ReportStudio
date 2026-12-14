@@ -79,6 +79,7 @@ builder.Services.AddHostedService<ReportStudio.Scheduling.ScheduleWorker>();
 builder.Services.AddHostedService<ReportStudio.Scheduling.AlertWorker>();
 
 builder.Services.AddScoped<TenantContext>();
+builder.Services.AddScoped<ReportStudio.Security.RowSecurityContext>();
 builder.Services.AddScoped(sp => sp.GetRequiredService<TenantContext>().Paths);
 builder.Services.AddScoped(sp => sp.GetRequiredService<TenantContext>().Store);
 builder.Services.AddScoped(sp => sp.GetRequiredService<TenantContext>().Blobs);

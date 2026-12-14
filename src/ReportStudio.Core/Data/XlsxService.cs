@@ -27,12 +27,19 @@ public sealed class XlsxService
     /// <summary>Files read by this (scoped) instance, recorded in snapshots for provenance.</summary>
     public IReadOnlyCollection<string> LoadedFiles => _loadedFiles.Keys.ToList();
 
-    public XlsxService(IDataFileStore files, ReportStore? store = null)
+    private readonly Security.RowSecurityContext? _security;
+
+    public XlsxService(IDataFileStore files, ReportStore? store = null,
+        Security.RowSecurityContext? security = null)
     {
         _files = files;
         _store = store;
+        _security = security;
         _database = new DatabaseSourceReader(files);
     }
+
+    /// <summary>Row-security role of the current caller (null for API keys / scheduled renders).</summary>
+    private string? Role => _security?.Role;
 
     public WorkbookInfo Inspect(string reference)
     {
@@ -110,7 +117,7 @@ public sealed class XlsxService
         var computedKey = string.Join(";", (ds.ComputedColumns ?? new List<ComputedColumn>())
             .Where(c => !string.IsNullOrWhiteSpace(c.Name))
             .Select(c => $"{c.Name}={c.Expression}|{c.Format}"));
-        var key = $"{string.Join(";", references)}|{ds.Sheet}|{ds.HeaderRow}|{ds.HeaderRowCount}|{ds.Range}|{ds.DataStartRow}|{ds.ForwardFillMerged}|{ds.SkipHiddenRows}|{ds.StopAtTotalRow}|{string.Join(",", ds.TypeOverrides.OrderBy(x => x.Key).Select(x => $"{x.Key}={x.Value}"))}|SRC:{ds.SourceFileNameColumn}|SEL:{selKey}|F:{filtKey}|SQL:{sqlKey2}|CSQL:{customKey}|CC:{computedKey}|TRK:{string.Join(",", (ds.TotalRowKeywords ?? new List<string>()).OrderBy(x => x, StringComparer.Ordinal))}|TRA:{ds.TotalRowAction}|P:{ParameterKey(parameters)}";
+        var key = $"{string.Join(";", references)}|{ds.Sheet}|{ds.HeaderRow}|{ds.HeaderRowCount}|{ds.Range}|{ds.DataStartRow}|{ds.ForwardFillMerged}|{ds.SkipHiddenRows}|{ds.StopAtTotalRow}|{string.Join(",", ds.TypeOverrides.OrderBy(x => x.Key).Select(x => $"{x.Key}={x.Value}"))}|SRC:{ds.SourceFileNameColumn}|SEL:{selKey}|F:{filtKey}|SQL:{sqlKey2}|CSQL:{customKey}|CC:{computedKey}|TRK:{string.Join(",", (ds.TotalRowKeywords ?? new List<string>()).OrderBy(x => x, StringComparer.Ordinal))}|TRA:{ds.TotalRowAction}|R:{Role ?? ""}|P:{ParameterKey(parameters)}";
 
         if (_cache.TryGetValue(key, out var cached) && cached.Signature == signature)
             return cached.Table;
@@ -131,7 +138,7 @@ public sealed class XlsxService
         var optional = _store?.OptionalParameterNames(ds.Project);
         var table = files.Count == 1 ? ReadCore(files[0], ds) : ReadMerged(files, ds);
         table = ApplyComputedColumns(table, ds, parameters, types);
-        table = ApplyPostProcessing(table, ds, parameters, types, optional);
+        table = ApplyPostProcessing(table, ds, parameters, types, optional, Role);
         if (!string.IsNullOrWhiteSpace(ds.CustomSql))
         {
             table = ApplyCustomSqlOnRaw(table, SqlText.Substitute(ds.CustomSql!, parameters, types), ds.Name);
@@ -157,7 +164,7 @@ public sealed class XlsxService
             var scripted = RunScript(db, SqlText.Substitute(ds.CustomSql!, parameters, types), ds.Name, warnings: null);
             var optionalForScript = _store?.OptionalParameterNames(ds.Project);
             return ApplyPostProcessing(ApplyComputedColumns(scripted, ds, parameters, types), ds, parameters, types,
-                optionalForScript);
+                optionalForScript, Role);
         }
 
         var table = new TableData { Name = ds.Name };
@@ -197,7 +204,7 @@ public sealed class XlsxService
         table.Warnings.AddRange(warnings);
 
         var optional = _store?.OptionalParameterNames(ds.Project);
-        return ApplyPostProcessing(ApplyComputedColumns(table, ds, parameters, types), ds, parameters, types, optional);
+        return ApplyPostProcessing(ApplyComputedColumns(table, ds, parameters, types), ds, parameters, types, optional, Role);
     }
 
 
@@ -445,15 +452,19 @@ public sealed class XlsxService
     {
         // XlsxService is scoped to one request/render, so this cache only avoids
         // querying the same database source once per report job.
-        var key = "db|" + JsonSerializer.Serialize(ds) + "|P:" + ParameterKey(parameters);
+        // The role is part of the key: a member's row-security filtered dataset must never be
+        // served to an owner (or to a system render) from the shared cache.
+        var key = "db|" + JsonSerializer.Serialize(ds) + "|R:" + (Role ?? "") + "|P:" + ParameterKey(parameters);
         if (_databaseCache.TryGetValue(key, out var cached)) return cached;
 
         _loadedFiles.TryAdd($"{ds.Type}:{ds.Name}", 0);
         var types = _store?.ParameterTypes(ds.Project);
         var optional = _store?.OptionalParameterNames(ds.Project);
-        var table = _database.Read(ds, parameters, types, optional);
+        // Push the row-security clauses down as well, so a filtered tenant never ships the other
+        // rows out of the database in the first place.
+        var table = _database.Read(ds, parameters, types, optional, Security.RowSecurity.Clauses(ds, Role));
         table = ApplyComputedColumns(table, ds, parameters, types);
-        table = ApplyPostProcessing(table, ds, parameters, types, optional);
+        table = ApplyPostProcessing(table, ds, parameters, types, optional, Role);
 
         // Pre-aggregation collapses the detail rows, so say so: a count metric would otherwise
         // silently return the number of groups instead of the number of rows.
@@ -866,8 +877,17 @@ public sealed class XlsxService
     private static TableData ApplyPostProcessing(TableData table, DataSourceDefinition ds,
         IReadOnlyDictionary<string, string>? parameters = null,
         IReadOnlyDictionary<string, string>? types = null,
-        IReadOnlySet<string>? optional = null)
+        IReadOnlySet<string>? optional = null,
+        string? role = null)
     {
+        // 0) Row-level security — before column selection, because a clause may reference a column
+        // that the reader is not showing.
+        var clauses = Security.RowSecurity.Clauses(ds, role);
+        if (clauses.Count > 0)
+        {
+            table = ApplyRowFilterSql(table, "(" + string.Join(") AND (", clauses) + ")");
+        }
+
         // 1) Column selection
         if (ds.SelectedColumns != null && ds.SelectedColumns.Count > 0)
         {
