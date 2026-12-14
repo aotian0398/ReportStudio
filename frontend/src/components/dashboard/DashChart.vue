@@ -94,6 +94,139 @@
           </rect>
         </template>
 
+        <template v-else-if="isWaterfall">
+          <line
+            v-for="(line, i) in waterfallGrid"
+            :key="'wg' + i"
+            :x1="plot.left"
+            :y1="line.y"
+            :x2="plot.left + plot.w"
+            :y2="line.y"
+            stroke="#e5e7eb"
+            stroke-width="1"
+          />
+          <text
+            v-for="(line, i) in waterfallGrid"
+            :key="'wt' + i"
+            :x="plot.left - 6"
+            :y="line.y + 4"
+            class="axis"
+            text-anchor="end"
+          >{{ line.label }}</text>
+          <line
+            v-for="link in waterfallLinks"
+            :key="'wl' + link.i"
+            :x1="link.x1"
+            :y1="link.y"
+            :x2="link.x2"
+            :y2="link.y"
+            stroke="#cbd5e1"
+            stroke-width="1"
+            stroke-dasharray="3 3"
+          />
+          <rect
+            v-for="bar in waterfallBars"
+            :key="'wb' + bar.i"
+            :x="bar.x"
+            :y="bar.y"
+            :width="bar.w"
+            :height="bar.h"
+            rx="2"
+            :fill="bar.negative ? '#ef4444' : color"
+          >
+            <title>{{ bar.title }}</title>
+          </rect>
+          <text
+            v-for="label in xLabels"
+            :key="'wx' + label.i"
+            :x="label.x"
+            :y="plot.top + plot.h + 16"
+            class="axis"
+            text-anchor="middle"
+          >{{ label.text }}</text>
+        </template>
+
+        <template v-else-if="isFunnel">
+          <polygon
+            v-for="step in funnelSteps"
+            :key="'fn' + step.i"
+            :points="step.points"
+            :fill="step.color"
+          >
+            <title>{{ step.title }}</title>
+          </polygon>
+          <text
+            v-for="step in funnelSteps"
+            v-show="step.showText"
+            :key="'ft' + step.i"
+            :x="plot.left + plot.w / 2"
+            :y="step.textY"
+            class="value"
+            fill="#ffffff"
+            text-anchor="middle"
+          >{{ step.text }}</text>
+        </template>
+
+        <template v-else-if="isGauge">
+          <path :d="gaugeTrack" fill="none" stroke="#e2e8f0" stroke-width="14" stroke-linecap="round" />
+          <path
+            v-if="gaugeRatio > 0"
+            :d="gaugeArc"
+            fill="none"
+            :stroke="color"
+            stroke-width="14"
+            stroke-linecap="round"
+          />
+          <line
+            :x1="gauge.cx"
+            :y1="gauge.cy"
+            :x2="gauge.needleX"
+            :y2="gauge.needleY"
+            :stroke="color"
+            stroke-width="3"
+            stroke-linecap="round"
+          />
+          <circle :cx="gauge.cx" :cy="gauge.cy" r="5" :fill="color" />
+          <text
+            :x="gauge.cx"
+            :y="gauge.valueY"
+            class="value"
+            :fill="color"
+            text-anchor="middle"
+            style="font-size: 18px"
+          >{{ gaugeText }}</text>
+          <text :x="gauge.cx - gauge.radius" :y="gauge.cy + 18" class="axis" text-anchor="middle">0</text>
+          <text :x="gauge.cx + gauge.radius" :y="gauge.cy + 18" class="axis" text-anchor="middle">
+            {{ compact(gaugeMax) }}
+          </text>
+        </template>
+
+        <template v-else-if="isTreemap">
+          <g v-for="cell in treemapCells" :key="'tm' + cell.i">
+            <rect
+              :x="cell.x"
+              :y="cell.y"
+              :width="cell.w"
+              :height="cell.h"
+              rx="2"
+              :fill="cell.color"
+            >
+              <title>{{ cell.title }}</title>
+            </rect>
+            <template v-if="cell.w > 46 && cell.h > 24">
+              <text :x="cell.x + 5" :y="cell.y + 15" class="value" fill="#ffffff">{{ cell.name }}</text>
+              <text
+                v-if="cell.h > 38"
+                :x="cell.x + 5"
+                :y="cell.y + 29"
+                class="axis"
+                fill="#ffffff"
+                opacity="0.85"
+              >{{ cell.label }}</text>
+            </template>
+          </g>
+        </template>
+
         <template v-else>
           <polygon v-if="chartType === 'area'" :points="areaPoints" :fill="color" fill-opacity="0.18" />
           <polyline
@@ -188,6 +321,10 @@ const color = computed(() => props.color || palette[0])
 const showLegend = computed(() => props.showLegend !== false)
 const showValues = computed(() => !!props.showValues)
 const isPie = computed(() => chartType.value === 'pie' || chartType.value === 'donut')
+const isWaterfall = computed(() => chartType.value === 'waterfall')
+const isFunnel = computed(() => chartType.value === 'funnel')
+const isGauge = computed(() => chartType.value === 'gauge')
+const isTreemap = computed(() => chartType.value === 'treemap')
 const isPoint = computed(() => chartType.value === 'scatter' || chartType.value === 'bubble')
 const pointsData = computed(() => props.points || [])
 const hasData = computed(() => (isPoint.value ? pointsData.value.length > 0 : values.value.length > 0))
@@ -464,6 +601,211 @@ const legendItems = computed(() => {
 function point(cx: number, cy: number, radius: number, angle: number) {
   return { x: cx + radius * Math.cos(angle), y: cy + radius * Math.sin(angle) }
 }
+
+// ---------------------------------------------------------------- waterfall / funnel / gauge / treemap
+
+const waterfallTotals = computed(() => {
+  const totals: number[] = [0]
+  for (const value of values.value) totals.push(totals[totals.length - 1] + value)
+  return totals
+})
+
+const waterfallRange = computed(() => {
+  const totals = waterfallTotals.value
+  const max = Math.max(0, ...totals)
+  const min = Math.min(0, ...totals)
+  return { min, span: max - min > 0 ? max - min : 1 }
+})
+
+const waterfallY = (value: number) => {
+  const { min, span } = waterfallRange.value
+  return plot.value.top + plot.value.h - ((value - min) / span) * plot.value.h
+}
+
+const waterfallGrid = computed(() =>
+  [0, 1, 2, 3, 4].map((i) => {
+    const { min, span } = waterfallRange.value
+    const value = min + (span * (4 - i)) / 4
+    return { y: plot.value.top + (plot.value.h * i) / 4, label: compact(value) }
+  }),
+)
+
+const waterfallBars = computed(() => {
+  const n = Math.max(1, values.value.length)
+  const slot = plot.value.w / n
+  const barWidth = Math.max(2, slot * 0.58)
+  const totals = waterfallTotals.value
+  return values.value.map((value, i) => {
+    const from = totals[i]
+    const to = totals[i + 1]
+    const top = Math.min(waterfallY(from), waterfallY(to))
+    const height = Math.max(1, Math.abs(waterfallY(from) - waterfallY(to)))
+    return {
+      i,
+      x: plot.value.left + slot * i + (slot - barWidth) / 2,
+      y: top,
+      w: barWidth,
+      h: height,
+      negative: value < 0,
+      title: `${categories.value[i] ?? ''}：${value >= 0 ? '+' : ''}${labels.value[i] ?? value} → ${compact(to)}`,
+    }
+  })
+})
+
+const waterfallLinks = computed(() => {
+  const n = Math.max(1, values.value.length)
+  const slot = plot.value.w / n
+  const barWidth = Math.max(2, slot * 0.58)
+  const totals = waterfallTotals.value
+  return values.value.map((_, i) => {
+    if (i === 0) return null
+    const x = plot.value.left + slot * i + (slot - barWidth) / 2
+    return {
+      i,
+      x1: x - (slot - barWidth) / 2,
+      x2: x,
+      y: waterfallY(totals[i]),
+    }
+  }).filter(Boolean) as { i: number; x1: number; x2: number; y: number }[]
+})
+
+const funnelSteps = computed(() => {
+  const list = values.value
+  const max = Math.max(1, ...list)
+  const total = list.reduce((sum, value) => sum + Math.max(value, 0), 0)
+  const n = Math.max(1, list.length)
+  const rowHeight = plot.value.h / n
+  const cx = plot.value.left + plot.value.w / 2
+  return list.map((value, i) => {
+    const topWidth = Math.max(6, (Math.max(value, 0) / max) * plot.value.w)
+    const next = i + 1 < n ? list[i + 1] : value * 0.92
+    const bottomWidth = Math.max(6, (Math.max(next, 0) / max) * plot.value.w)
+    const y1 = plot.value.top + rowHeight * i
+    const y2 = y1 + rowHeight - 2
+    const pct = total > 0 ? ((Math.max(value, 0) / total) * 100).toFixed(1) + '%' : '0%'
+    const name = categories.value[i] ?? ''
+    const label = labels.value[i] ?? String(value)
+    return {
+      i,
+      points: [
+        [cx - topWidth / 2, y1],
+        [cx + topWidth / 2, y1],
+        [cx + bottomWidth / 2, y2],
+        [cx - bottomWidth / 2, y2],
+      ].map(([x, y]) => `${x.toFixed(2)},${y.toFixed(2)}`).join(' '),
+      color: palette[i % palette.length],
+      title: `${name}：${label} · ${pct}`,
+      showText: rowHeight >= 18,
+      textY: y1 + rowHeight / 2 + 4,
+      text: `${name.slice(0, 10)} ${label}`,
+    }
+  })
+})
+
+function niceCeil(value: number): number {
+  if (value <= 0) return 1
+  const magnitude = Math.pow(10, Math.floor(Math.log10(value)))
+  const normalized = value / magnitude
+  const step = normalized <= 1 ? 1 : normalized <= 2 ? 2 : normalized <= 5 ? 5 : 10
+  return step * magnitude
+}
+
+const gaugeMax = computed(() => niceCeil(Math.max(1, ...values.value, values.value[0] ?? 0)))
+
+const gaugeRatio = computed(() => Math.min(1, Math.max(0, (values.value[0] ?? 0) / gaugeMax.value)))
+
+const gaugeText = computed(() => labels.value[0] ?? compact(values.value[0] ?? 0))
+
+const gauge = computed(() => {
+  const cx = w.value / 2
+  const cy = h.value * 0.68
+  const radius = Math.min(w.value * 0.38, cy * 0.92)
+  const angle = Math.PI * (180 - 180 * gaugeRatio.value) / 180
+  return {
+    cx,
+    cy,
+    radius,
+    needleX: cx + radius * 0.86 * Math.cos(angle),
+    needleY: cy - radius * 0.86 * Math.sin(angle),
+    valueY: cy - radius * 0.28,
+  }
+})
+
+function arcPath(fromDeg: number, toDeg: number, radius: number): string {
+  const cx = gauge.value.cx
+  const cy = gauge.value.cy
+  const point = (deg: number) => {
+    const a = (Math.PI * (180 - deg)) / 180
+    return [cx + radius * Math.cos(a), cy - radius * Math.sin(a)]
+  }
+  const [x1, y1] = point(fromDeg)
+  const [x2, y2] = point(toDeg)
+  const large = Math.abs(toDeg - fromDeg) > 180 ? 1 : 0
+  return `M ${x1.toFixed(2)} ${y1.toFixed(2)} A ${radius.toFixed(2)} ${radius.toFixed(2)} 0 ${large} 1 ${x2.toFixed(2)} ${y2.toFixed(2)}`
+}
+
+const gaugeTrack = computed(() => arcPath(0, 180, gauge.value.radius))
+const gaugeArc = computed(() => arcPath(0, 180 * gaugeRatio.value, gauge.value.radius))
+
+const treemapCells = computed(() => {
+  const items = values.value
+    .map((value, index) => ({ value: Math.max(value, 0), index }))
+    .sort((a, b) => b.value - a.value)
+  const total = items.reduce((sum, item) => sum + item.value, 0)
+  if (total <= 0) return []
+
+  const cells: { i: number; x: number; y: number; w: number; h: number }[] = []
+  const split = (
+    slice: { value: number; index: number }[],
+    x: number,
+    y: number,
+    width: number,
+    height: number,
+    vertical: boolean,
+    depth: number,
+  ) => {
+    if (!slice.length) return
+    if (slice.length === 1) {
+      cells.push({ i: slice[0].index, x, y, w: width, h: height })
+      return
+    }
+    const sum = slice.reduce((acc, item) => acc + item.value, 0)
+    const half = sum / 2
+    let cut = 1
+    let running = 0
+    for (let i = 0; i < slice.length - 1; i += 1) {
+      running += slice[i].value
+      cut = i + 1
+      if (running >= half) break
+    }
+    const first = slice.slice(0, cut)
+    const second = slice.slice(cut)
+    const firstShare = sum <= 0 ? 0.5 : first.reduce((acc, item) => acc + item.value, 0) / sum
+    if (vertical) {
+      const firstHeight = height * firstShare
+      split(first, x, y, width, firstHeight, depth % 2 === 0, depth + 1)
+      split(second, x, y + firstHeight, width, height - firstHeight, depth % 2 === 0, depth + 1)
+    } else {
+      const firstWidth = width * firstShare
+      split(first, x, y, firstWidth, height, depth % 2 === 0, depth + 1)
+      split(second, x + firstWidth, y, width - firstWidth, height, depth % 2 === 0, depth + 1)
+    }
+  }
+
+  split(items, plot.value.left, plot.value.top, plot.value.w, plot.value.h, true, 0)
+
+  return cells.map((cell) => ({
+    i: cell.i,
+    x: cell.x + 1,
+    y: cell.y + 1,
+    w: Math.max(cell.w - 2, 1),
+    h: Math.max(cell.h - 2, 1),
+    color: palette[cell.i % palette.length],
+    name: (categories.value[cell.i] ?? '').slice(0, 8),
+    label: (labels.value[cell.i] ?? '').slice(0, 8),
+    title: `${categories.value[cell.i] ?? ''}：${labels.value[cell.i] ?? ''}`,
+  }))
+})
 </script>
 
 <style scoped>

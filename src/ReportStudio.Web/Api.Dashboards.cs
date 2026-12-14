@@ -29,7 +29,11 @@ public static class DashboardApi
     private static readonly Regex IdPattern = new("^[A-Za-z0-9_-]{1,64}$", RegexOptions.Compiled);
     private static readonly Regex FileNamePattern = new("^[A-Za-z0-9_.-]{1,100}$", RegexOptions.Compiled);
     private static readonly string[] CardTypes = { "metric", "chart", "table", "text", "image", "param" };
-    private static readonly string[] ChartTypes = { "bar", "barh", "line", "area", "pie", "donut", "scatter", "bubble" };
+    private static readonly string[] ChartTypes =
+    {
+        "bar", "barh", "line", "area", "pie", "donut", "scatter", "bubble",
+        "waterfall", "funnel", "gauge", "treemap"
+    };
     private static readonly Regex PlaceholderKey = new("^[A-Za-z0-9_.-]{1,40}$", RegexOptions.Compiled);
 
     public static void MapDashboardApi(this WebApplication app)

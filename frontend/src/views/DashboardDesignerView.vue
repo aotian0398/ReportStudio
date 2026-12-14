@@ -624,6 +624,10 @@ const chartTypeOptions = [
   { title: '环形图', value: 'donut' },
   { title: '散点图', value: 'scatter' },
   { title: '气泡图', value: 'bubble' },
+  { title: '瀑布图', value: 'waterfall' },
+  { title: '漏斗图', value: 'funnel' },
+  { title: '仪表盘', value: 'gauge' },
+  { title: '矩形树图', value: 'treemap' },
 ]
 const alignOptions = [
   { title: '左对齐', value: 'left' },

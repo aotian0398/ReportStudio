@@ -262,6 +262,10 @@ public static class DashboardHtmlRenderer
             "barh" => BarHSvg(card, data, width, height),
             "scatter" => PointSvg(card, data, width, height, false),
             "bubble" => PointSvg(card, data, width, height, true),
+            "waterfall" => WaterfallSvg(card, data, width, height),
+            "funnel" => FunnelSvg(card, data, width, height),
+            "gauge" => GaugeSvg(card, data, width, height),
+            "treemap" => TreemapSvg(card, data, width, height),
             _ => BarSvg(card, data, width, height)
         };
     }
@@ -581,12 +585,13 @@ public static class DashboardHtmlRenderer
         return sb.ToString();
     }
 
-    private static void AppendGrid(StringBuilder sb, double left, double top, double plotW, double plotH, double max)
+    private static void AppendGrid(StringBuilder sb, double left, double top, double plotW, double plotH,
+        double max, double min = 0)
     {
         for (var i = 0; i <= 4; i++)
         {
             var y = top + plotH * i / 4;
-            var value = max * (4 - i) / 4;
+            var value = min + (max - min) * (4 - i) / 4;
             sb.Append("<line x1=\"").Append(N(left)).Append("\" y1=\"").Append(N(y))
                 .Append("\" x2=\"").Append(N(left + plotW)).Append("\" y2=\"").Append(N(y))
                 .Append("\" stroke=\"#e5e7eb\" stroke-width=\"1\"></line>");
@@ -637,6 +642,274 @@ public static class DashboardHtmlRenderer
         if (abs >= 100_000_000) return (value / 100_000_000).ToString("0.##", CultureInfo.InvariantCulture) + "亿";
         if (abs >= 10_000) return (value / 10_000).ToString("0.##", CultureInfo.InvariantCulture) + "万";
         return ValueFormatter.Format(value, "#,##0.##");
+    }
+
+    // ---------------------------------------------------------------- extra chart types
+
+    /// <summary>
+    /// Waterfall: every value is a delta on the running total. Increases use the card colour,
+    /// decreases red, and thin connectors show how one column leads into the next.
+    /// </summary>
+    private static string WaterfallSvg(DashboardCard card, DashboardMetricData data, double width, double height)
+    {
+        var (left, top, plotW, plotH) = PlotArea(width, height);
+        if (plotW <= 10 || plotH <= 10) return "";
+
+        var values = data.Values;
+        var cumulative = new List<double> { 0 };
+        foreach (var value in values) cumulative.Add(cumulative[^1] + value);
+
+        var max = Math.Max(cumulative.Max(), 0);
+        var min = Math.Min(cumulative.Min(), 0);
+        var span = max - min;
+        if (span <= 0) span = 1;
+
+        double Y(double value) => top + plotH - (value - min) / span * plotH;
+
+        var sb = new StringBuilder();
+        sb.Append("<svg class=\"chart\" viewBox=\"0 0 ").Append(N(width)).Append(' ').Append(N(height))
+            .Append("\" preserveAspectRatio=\"none\" xmlns=\"http://www.w3.org/2000/svg\">");
+
+        AppendGrid(sb, left, top, plotW, plotH, max, min);
+
+        var n = values.Count;
+        var slot = plotW / n;
+        var barWidth = Math.Max(2, slot * 0.58);
+        var up = ChartColor(card);
+        var down = Palette.Length > 3 ? Palette[3] : "#ef4444";
+
+        for (var i = 0; i < n; i++)
+        {
+            var from = cumulative[i];
+            var to = cumulative[i + 1];
+            var x = left + slot * i + (slot - barWidth) / 2;
+            var yTop = Y(Math.Max(from, to));
+            var barHeight = Math.Max(1, Math.Abs(Y(from) - Y(to)));
+
+            sb.Append("<rect x=\"").Append(N(x)).Append("\" y=\"").Append(N(yTop))
+                .Append("\" width=\"").Append(N(barWidth)).Append("\" height=\"").Append(N(barHeight))
+                .Append("\" rx=\"2\" fill=\"").Append(values[i] >= 0 ? up : down).Append("\"><title>")
+                .Append(E(data.Categories.ElementAtOrDefault(i))).Append(": ")
+                .Append(values[i] >= 0 ? "+" : "").Append(E(data.ValueLabels.ElementAtOrDefault(i)))
+                .Append(" → ").Append(E(FormatValue(to))).Append("</title></rect>");
+
+            if (i > 0)
+            {
+                var linkY = Y(cumulative[i]);
+                sb.Append("<line x1=\"").Append(N(x - (slot - barWidth) / 2)).Append("\" y1=\"").Append(N(linkY))
+                    .Append("\" x2=\"").Append(N(x)).Append("\" y2=\"").Append(N(linkY))
+                    .Append("\" stroke=\"#cbd5e1\" stroke-dasharray=\"3 3\" stroke-width=\"1\"/>");
+            }
+        }
+
+        AppendXLabels(sb, data.Categories, left, top + plotH + 18, plotW, n);
+        sb.Append("</svg>");
+        return sb.ToString();
+    }
+
+    /// <summary>Funnel: widths follow the value, top to bottom in the given order.</summary>
+    private static string FunnelSvg(DashboardCard card, DashboardMetricData data, double width, double height)
+    {
+        var (left, top, plotW, plotH) = PlotArea(width, height);
+        if (plotW <= 10 || plotH <= 10) return "";
+
+        var values = data.Values;
+        var max = Math.Max(values.Max(), 1);
+        var total = values.Sum();
+        var n = values.Count;
+        var rowHeight = plotH / n;
+
+        var sb = new StringBuilder();
+        sb.Append("<svg class=\"chart\" viewBox=\"0 0 ").Append(N(width)).Append(' ').Append(N(height))
+            .Append("\" preserveAspectRatio=\"none\" xmlns=\"http://www.w3.org/2000/svg\">");
+
+        var centerX = left + plotW / 2;
+        for (var i = 0; i < n; i++)
+        {
+            var topWidth = Math.Max(6, values[i] / max * plotW);
+            var next = i + 1 < n ? values[i + 1] : values[i] * 0.92;
+            var bottomWidth = Math.Max(6, next / max * plotW);
+            var y1 = top + rowHeight * i;
+            var y2 = y1 + rowHeight - 2;
+
+            sb.Append("<polygon points=\"")
+                .Append(N(centerX - topWidth / 2)).Append(',').Append(N(y1)).Append(' ')
+                .Append(N(centerX + topWidth / 2)).Append(',').Append(N(y1)).Append(' ')
+                .Append(N(centerX + bottomWidth / 2)).Append(',').Append(N(y2)).Append(' ')
+                .Append(N(centerX - bottomWidth / 2)).Append(',').Append(N(y2))
+                .Append("\" fill=\"").Append(Palette[i % Palette.Length]).Append("\"><title>")
+                .Append(E(data.Categories.ElementAtOrDefault(i))).Append(": ")
+                .Append(E(data.ValueLabels.ElementAtOrDefault(i))).Append(" · ")
+                .Append(Pct(values[i], total)).Append("</title></polygon>");
+
+            if (rowHeight >= 18)
+            {
+                sb.Append("<text x=\"").Append(N(centerX)).Append("\" y=\"").Append(N(y1 + rowHeight / 2 + 4))
+                    .Append("\" class=\"chart-value\" text-anchor=\"middle\" fill=\"#ffffff\">")
+                    .Append(E(Trim(data.Categories.ElementAtOrDefault(i) ?? "", 10))).Append(" ")
+                    .Append(E(Trim(data.ValueLabels.ElementAtOrDefault(i) ?? "", 10)))
+                    .Append("</text>");
+            }
+        }
+
+        sb.Append("</svg>");
+        return sb.ToString();
+    }
+
+    /// <summary>
+    /// Gauge: a semi-circular dial for the first value of the series. The dial max is the largest
+    /// value rounded up to a readable step (at least 100), so a 0–86 metric fills most of the arc.
+    /// </summary>
+    private static string GaugeSvg(DashboardCard card, DashboardMetricData data, double width, double height)
+    {
+        var value = data.Values.Count > 0 ? data.Values[0] : 0;
+        var max = Math.Max(Math.Max(data.Values.Max(), value), 1);
+        max = NiceCeil(max);
+        var ratio = Math.Clamp(value / max, 0, 1);
+
+        var cx = width / 2;
+        var cy = height * 0.68;
+        var radius = Math.Min(width * 0.38, cy * 0.92);
+        if (radius < 20) return "";
+
+        static (double X, double Y) OnArc(double cx, double cy, double r, double degrees)
+        {
+            var angle = Math.PI * (180 - degrees) / 180;
+            return (cx + r * Math.Cos(angle), cy - r * Math.Sin(angle));
+        }
+
+        string Arc(double fromDeg, double toDeg, double r, string stroke, double strokeWidth)
+        {
+            var start = OnArc(cx, cy, r, fromDeg);
+            var end = OnArc(cx, cy, r, toDeg);
+            var large = Math.Abs(toDeg - fromDeg) > 180 ? 1 : 0;
+            return "<path d=\"M " + N(start.X) + " " + N(start.Y) + " A " + N(r) + " " + N(r) + " 0 " + large +
+                   " 1 " + N(end.X) + " " + N(end.Y) + "\" fill=\"none\" stroke=\"" + stroke +
+                   "\" stroke-width=\"" + N(strokeWidth) + "\" stroke-linecap=\"round\"/>";
+        }
+
+        var color = ChartColor(card);
+        var sb = new StringBuilder();
+        sb.Append("<svg class=\"chart\" viewBox=\"0 0 ").Append(N(width)).Append(' ').Append(N(height))
+            .Append("\" preserveAspectRatio=\"none\" xmlns=\"http://www.w3.org/2000/svg\">");
+
+        sb.Append(Arc(0, 180, radius, "#e2e8f0", 14));
+        if (ratio > 0) sb.Append(Arc(0, 180 * ratio, radius, color, 14));
+
+        var needle = OnArc(cx, cy, radius * 0.86, 180 * ratio);
+        sb.Append("<line x1=\"").Append(N(cx)).Append("\" y1=\"").Append(N(cy))
+            .Append("\" x2=\"").Append(N(needle.X)).Append("\" y2=\"").Append(N(needle.Y))
+            .Append("\" stroke=\"").Append(color).Append("\" stroke-width=\"3\" stroke-linecap=\"round\"/>");
+        sb.Append("<circle cx=\"").Append(N(cx)).Append("\" cy=\"").Append(N(cy))
+            .Append("\" r=\"5\" fill=\"").Append(color).Append("\"/>");
+
+        sb.Append("<text x=\"").Append(N(cx)).Append("\" y=\"").Append(N(cy - radius * 0.28))
+            .Append("\" class=\"chart-gauge-value\" text-anchor=\"middle\" fill=\"").Append(color).Append("\">")
+            .Append(E(Trim(data.ValueLabels.ElementAtOrDefault(0) ?? FormatValue(value), 12)))
+            .Append("</text>");
+        sb.Append("<text x=\"").Append(N(cx - radius)).Append("\" y=\"").Append(N(cy + 18))
+            .Append("\" class=\"chart-axis\" text-anchor=\"middle\">0</text>");
+        sb.Append("<text x=\"").Append(N(cx + radius)).Append("\" y=\"").Append(N(cy + 18))
+            .Append("\" class=\"chart-axis\" text-anchor=\"middle\">").Append(E(FormatValue(max))).Append("</text>");
+        sb.Append("</svg>");
+        return sb.ToString();
+    }
+
+    /// <summary>Treemap: rectangles proportional to the value, laid out by recursive bisection.</summary>
+    private static string TreemapSvg(DashboardCard card, DashboardMetricData data, double width, double height)
+    {
+        var (left, top, plotW, plotH) = PlotArea(width, height);
+        if (plotW <= 10 || plotH <= 10) return "";
+
+        var items = data.Values
+            .Select((value, index) => (Value: Math.Max(value, 0), Index: index))
+            .OrderByDescending(item => item.Value)
+            .ToList();
+        var total = items.Sum(item => item.Value);
+        if (total <= 0) return "";
+
+        var sb = new StringBuilder();
+        sb.Append("<svg class=\"chart\" viewBox=\"0 0 ").Append(N(width)).Append(' ').Append(N(height))
+            .Append("\" preserveAspectRatio=\"none\" xmlns=\"http://www.w3.org/2000/svg\">");
+
+        var cells = new List<(double X, double Y, double W, double H, int Index)>();
+        void Split(List<(double Value, int Index)> slice, double x, double y, double w, double h, bool vertical,
+            int depth)
+        {
+            if (slice.Count == 0) return;
+            if (slice.Count == 1)
+            {
+                cells.Add((x, y, w, h, slice[0].Index));
+                return;
+            }
+
+            var sum = slice.Sum(item => item.Value);
+            var half = sum / 2;
+            var cut = 0;
+            var running = 0d;
+            for (var i = 0; i < slice.Count - 1; i++)
+            {
+                running += slice[i].Value;
+                cut = i + 1;
+                if (running >= half) break;
+            }
+
+            var first = slice.Take(cut).ToList();
+            var second = slice.Skip(cut).ToList();
+            var firstShare = sum <= 0 ? 0.5 : first.Sum(item => item.Value) / sum;
+
+            if (vertical)
+            {
+                var firstHeight = h * firstShare;
+                Split(first, x, y, w, firstHeight, depth % 2 == 0, depth + 1);
+                Split(second, x, y + firstHeight, w, h - firstHeight, depth % 2 == 0, depth + 1);
+            }
+            else
+            {
+                var firstWidth = w * firstShare;
+                Split(first, x, y, firstWidth, h, depth % 2 == 0, depth + 1);
+                Split(second, x + firstWidth, y, w - firstWidth, h, depth % 2 == 0, depth + 1);
+            }
+        }
+
+        Split(items, left, top, plotW, plotH, vertical: true, depth: 0);
+
+        foreach (var cell in cells)
+        {
+            var color = Palette[cell.Index % Palette.Length];
+            sb.Append("<rect x=\"").Append(N(cell.X + 1)).Append("\" y=\"").Append(N(cell.Y + 1))
+                .Append("\" width=\"").Append(N(Math.Max(cell.W - 2, 1)))
+                .Append("\" height=\"").Append(N(Math.Max(cell.H - 2, 1)))
+                .Append("\" rx=\"2\" fill=\"").Append(color).Append("\"><title>")
+                .Append(E(data.Categories.ElementAtOrDefault(cell.Index))).Append(": ")
+                .Append(E(data.ValueLabels.ElementAtOrDefault(cell.Index))).Append("</title></rect>");
+
+            if (cell.W > 46 && cell.H > 24)
+            {
+                sb.Append("<text x=\"").Append(N(cell.X + 5)).Append("\" y=\"").Append(N(cell.Y + 15))
+                    .Append("\" class=\"chart-value\" fill=\"#ffffff\">")
+                    .Append(E(Trim(data.Categories.ElementAtOrDefault(cell.Index) ?? "", 8)))
+                    .Append("</text>");
+                if (cell.H > 38)
+                    sb.Append("<text x=\"").Append(N(cell.X + 5)).Append("\" y=\"").Append(N(cell.Y + 29))
+                        .Append("\" class=\"chart-axis\" fill=\"#ffffff\" opacity=\"0.85\">")
+                        .Append(E(Trim(data.ValueLabels.ElementAtOrDefault(cell.Index) ?? "", 8)))
+                        .Append("</text>");
+            }
+        }
+
+        sb.Append("</svg>");
+        return sb.ToString();
+    }
+
+    /// <summary>Rounds a dial maximum up to 1 / 2 / 5 × 10^n so the labels stay readable.</summary>
+    private static double NiceCeil(double value)
+    {
+        if (value <= 0) return 1;
+        var magnitude = Math.Pow(10, Math.Floor(Math.Log10(value)));
+        var normalized = value / magnitude;
+        var step = normalized <= 1 ? 1 : normalized <= 2 ? 2 : normalized <= 5 ? 5 : 10;
+        return step * magnitude;
     }
 
     // ---------------------------------------------------------------- helpers
@@ -826,6 +1099,7 @@ public static class DashboardHtmlRenderer
             font-family: inherit;
         }
         .chart-value { font-size: 10px; fill: #475569; font-family: inherit; }
+        .chart-gauge-value { font-size: 22px; font-weight: 600; font-family: inherit; }
         @media print {
             body { background: #fff; }
             .stage { padding: 0; display: block; }
