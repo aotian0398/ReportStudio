@@ -25,6 +25,15 @@
 可选      dev.to 英文版     ← 前 3 篇，主要为 GitHub star
 ```
 
+## 英文版（dev.to / Medium）
+
+`en/` 下有两篇英译，选的是「中文也好、英文也好都查不到答案」的那两篇：
+
+- [A Word chart keeps two copies of its data](en/04-word-native-charts.md)
+- [Why setting `w:color` does not change text colour in Word](en/05-word-text-colour-textfill.md)
+
+英文配图单独出了一份（`images/fig-*-en.png`），避免中英混排。
+
 ## 每篇的固定结构
 
 1. **现象**：先说读者遇到的问题（标题里的症状）；
@@ -36,7 +45,8 @@
 
 ## 写作约定
 
-- 首图用 GIF（10–20 秒：模板 → 生成 → 出报告），比文字有说服力；
+- 每篇首图是**问题示意**（`images/fig-*.png`，SVG 源文件同目录，改文字后可用无头浏览器重新栅格化）；
+- 有条件的话再加一张 GIF（10–20 秒：模板 → 生成 → 出报告），比文字有说服力；
 - 代码片段来自真实实现（`src/ReportStudio.Core/Docx/`），可直接粘贴运行；
 - 文末固定区块：仓库链接 + 一句话定位 + 联系方式；
 - **正文不推销**，转化放文末。
