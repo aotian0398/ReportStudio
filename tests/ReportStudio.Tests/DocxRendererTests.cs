@@ -73,6 +73,45 @@ public class DocxRendererTests
     }
 
     [Fact]
+    public void A_template_row_with_a_fixed_height_grows_for_data_rows()
+    {
+        using var env = new TestEnv();
+        var template = env.PathOf("fixed-height.docx");
+
+        // The template author pinned the row to 1 cm with hRule="exact".
+        using (var document = WordprocessingDocument.Create(template, WordprocessingDocumentType.Document))
+        {
+            var main = document.AddMainDocumentPart();
+            var body = new Body();
+            var row = new TableRow(
+                new TableRowProperties(new TableRowHeight { Val = 567, HeightType = HeightRuleValues.Exact }),
+                Cell("{{#t:ds_test}}{{t:ds_test.__index}}"),
+                Cell("{{t:ds_test.名称}}"));
+            body.Append(new Table(new TableProperties(), row));
+            main.Document = new Document(body);
+            main.Document.Save();
+        }
+
+        var warnings = new List<string>();
+        var bytes = Renderer(env).Render(template, null, warnings);
+        Assert.Empty(warnings);
+
+        using var stream = new MemoryStream(bytes);
+        using var rendered = WordprocessingDocument.Open(stream, false);
+        var rows = rendered.MainDocumentPart!.Document.Body!.Descendants<TableRow>().ToList();
+        Assert.Equal(3, rows.Count);
+
+        // Data rows keep the minimum height but are allowed to grow.
+        Assert.All(rows, row =>
+        {
+            var height = row.TableRowProperties?.GetFirstChild<TableRowHeight>();
+            Assert.NotNull(height);
+            Assert.Equal(HeightRuleValues.AtLeast, height!.HeightType!.Value);
+            Assert.Equal(567u, height.Val!.Value);
+        });
+    }
+
+    [Fact]
     public void Removes_the_template_row_when_every_data_row_is_hidden()
     {
         using var env = new TestEnv();

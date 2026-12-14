@@ -138,6 +138,7 @@ public sealed class DocxRenderer
                     var clone = (TableRow)row.CloneNode(true);
                     FillRow(clone, keys, data, i, warnings, series, columnColors);
                     if (i == data.SummaryRowIndex && data.SummaryRowBold) MakeRowBold(clone);
+                    RelaxRowHeight(clone);
                     PreventRowSplit(clone);
                     row.InsertBeforeSelf(clone);
                 }
@@ -228,6 +229,18 @@ public sealed class DocxRenderer
             run.RunProperties ??= new RunProperties();
             run.RunProperties.Bold = new Bold();
         }
+    }
+
+    /// <summary>
+    /// A template row often pins an exact height (trHeight with hRule="exact"); cloning it would
+    /// clip the text as soon as a cell needs more lines. Data rows grow instead.
+    /// </summary>
+    private static void RelaxRowHeight(TableRow row)
+    {
+        var height = row.GetFirstChild<TableRowProperties>()?.GetFirstChild<TableRowHeight>();
+        if (height is null) return;
+        if (height.HeightType is not null && height.HeightType.Value == HeightRuleValues.AtLeast) return;
+        height.HeightType = HeightRuleValues.AtLeast;
     }
 
     /// <summary>Keeps a data row on one page instead of splitting its cells across a page break.</summary>
