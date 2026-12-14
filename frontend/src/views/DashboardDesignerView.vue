@@ -200,6 +200,20 @@
                   <v-text-field v-model="selectedCard.prefix" label="前缀" density="compact" variant="outlined" hide-details @update:model-value="markDirty" />
                   <v-text-field v-model="selectedCard.suffix" label="后缀" density="compact" variant="outlined" hide-details @update:model-value="markDirty" />
                 </div>
+                <v-combobox
+                  v-model="selectedCard.filterColumn"
+                  :items="metricColumnOptions"
+                  label="响应联动字段（可选）"
+                  density="compact"
+                  variant="outlined"
+                  hide-details
+                  clearable
+                  class="prop-field"
+                  @update:model-value="markDirty"
+                />
+                <div class="panel-hint">
+                  填了字段后，点击其它图表上的该分类时，这张数字卡会只统计该分类的数据。
+                </div>
                 <v-text-field v-model.number="selectedCard.valueSize" type="number" label="数值字号" density="compact" variant="outlined" hide-details class="prop-field" @update:model-value="markDirty" />
                 <div class="prop-grid">
                   <v-text-field v-model="selectedCard.color" type="color" label="数值颜色" density="compact" variant="outlined" hide-details @update:model-value="markDirty" />
@@ -731,6 +745,17 @@ function onChartSourceChange(value: string) {
   markDirty()
   touchCardData()
 }
+
+/// Columns of the datasource behind the card's scalar metric — used by 响应联动字段.
+const metricColumnOptions = computed(() => {
+  const metricId = String(selectedCard.value?.metricId || '').trim()
+  if (!metricId) return []
+  const metric = (state.value?.metrics || []).find((item: any) =>
+    item.id === metricId || item.name === metricId)
+  if (!metric?.sourceId) return []
+  const source = (state.value?.datasources || []).find((item: any) => item.id === metric.sourceId)
+  return (source?.columns || []).map((column: any) => column?.name).filter(Boolean)
+})
 
 /// Columns offered for X / Y / size / label — the selected table's configured columns.
 const pointColumnOptions = computed(() => {

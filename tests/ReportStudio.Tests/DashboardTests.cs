@@ -146,6 +146,88 @@ public class DashboardTests
     }
 
     [Fact]
+    public void A_scalar_card_reacts_when_it_declares_the_filter_column()
+    {
+        using var env = new TestEnv();
+        var canvas = new DashboardCanvas
+        {
+            Id = "canvas_scf",
+            Name = "页",
+            IsStart = true,
+            Cards =
+            {
+                new DashboardCard { Id = "card_src", Type = "chart", ChartType = "bar", MetricId = "m_by_cat" },
+                new DashboardCard
+                {
+                    Id = "card_kpi", Type = "metric", MetricId = "m_qty", FilterColumn = "类别"
+                }
+            }
+        };
+        var dashboard = new DashboardDefinition { Id = "dash_scf", Width = 1200, Height = 700 };
+        dashboard.Canvases.Add(canvas);
+
+        using var db = new DuckDbSession();
+        var data = Evaluator(env).Evaluate(dashboard, canvas, db, null, false,
+            new DashboardCrossFilter("card_src", "类别", "甲"));
+
+        // 甲 rows are 1 + 3; without the pick the card would show 6.
+        Assert.Equal(4d, data["card_kpi"].Metric!.Value);
+    }
+
+    [Fact]
+    public void A_scalar_card_ignores_picks_on_another_column()
+    {
+        using var env = new TestEnv();
+        var canvas = new DashboardCanvas
+        {
+            Id = "canvas_scf2",
+            Name = "页",
+            IsStart = true,
+            Cards =
+            {
+                new DashboardCard { Id = "card_src", Type = "chart", ChartType = "bar", MetricId = "m_by_cat" },
+                new DashboardCard
+                {
+                    Id = "card_kpi", Type = "metric", MetricId = "m_qty", FilterColumn = "名称"
+                }
+            }
+        };
+        var dashboard = new DashboardDefinition { Id = "dash_scf2", Width = 1200, Height = 700 };
+        dashboard.Canvases.Add(canvas);
+
+        using var db = new DuckDbSession();
+        var data = Evaluator(env).Evaluate(dashboard, canvas, db, null, false,
+            new DashboardCrossFilter("card_src", "类别", "甲"));
+
+        Assert.Equal(6d, data["card_kpi"].Metric!.Value);
+    }
+
+    [Fact]
+    public void A_scalar_card_without_a_filter_column_stays_unfiltered()
+    {
+        using var env = new TestEnv();
+        var canvas = new DashboardCanvas
+        {
+            Id = "canvas_scf3",
+            Name = "页",
+            IsStart = true,
+            Cards =
+            {
+                new DashboardCard { Id = "card_src", Type = "chart", ChartType = "bar", MetricId = "m_by_cat" },
+                new DashboardCard { Id = "card_kpi", Type = "metric", MetricId = "m_qty" }
+            }
+        };
+        var dashboard = new DashboardDefinition { Id = "dash_scf3", Width = 1200, Height = 700 };
+        dashboard.Canvases.Add(canvas);
+
+        using var db = new DuckDbSession();
+        var data = Evaluator(env).Evaluate(dashboard, canvas, db, null, false,
+            new DashboardCrossFilter("card_src", "类别", "甲"));
+
+        Assert.Equal(6d, data["card_kpi"].Metric!.Value);
+    }
+
+    [Fact]
     public void A_cross_filter_on_an_unknown_column_changes_nothing()
     {
         using var env = new TestEnv();

@@ -103,6 +103,12 @@ public sealed class DashboardCard
     // bar / line / pie cards can also read a category + value column from a table
     public string? CategoryColumn { get; set; }
 
+    /// <summary>
+    /// Column a cross-filter must target for this card to react. Scalar metric cards have no
+    /// dimension of their own, so they only narrow when the picked field matches this column.
+    /// </summary>
+    public string? FilterColumn { get; set; }
+
     /// <summary>Second dimension column (heatmap rows / series).</summary>
     public string? SeriesColumn { get; set; }
     public string? ValueColumn { get; set; }

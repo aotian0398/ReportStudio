@@ -229,7 +229,39 @@ public sealed class DashboardEvaluator
             string.Equals(m.Name, id, StringComparison.OrdinalIgnoreCase))
             ?? throw new InvalidOperationException($"度量值不存在：{id}");
 
-        var result = _metrics.EvaluateDefinition(metric, db, parameters);
+        // A scalar card can still react to a pick made on another card when it declares which
+        // column the cross-filter targets.
+        var metricForCard = metric;
+        if (crossFilter is not null &&
+            !string.IsNullOrWhiteSpace(card.FilterColumn) &&
+            string.Equals(card.FilterColumn.Trim(), crossFilter.Field, StringComparison.OrdinalIgnoreCase) &&
+            !metric.IsDerived && !metric.IsSql)
+        {
+            metricForCard = new MetricDefinition
+            {
+                Id = metric.Id,
+                Name = metric.Name,
+                Project = metric.Project,
+                Description = metric.Description,
+                SourceId = metric.SourceId,
+                SourceIds = metric.SourceIds,
+                Field = metric.Field,
+                Agg = metric.Agg,
+                GroupBy = metric.GroupBy,
+                OrderBy = metric.OrderBy,
+                Descending = metric.Descending,
+                Format = metric.Format,
+                Unit = metric.Unit,
+                Filters = (metric.Filters ?? new List<FilterDefinition>())
+                    .Concat(new[]
+                    {
+                        new FilterDefinition { Field = crossFilter.Field, Operator = "=", Value = crossFilter.Value }
+                    })
+                    .ToList()
+            };
+        }
+
+        var result = _metrics.EvaluateDefinition(metricForCard, db, parameters);
         var format = string.IsNullOrWhiteSpace(card.Format) ? metric.Format : card.Format.Trim();
 
         if (requireSeries && !result.IsSeries)
