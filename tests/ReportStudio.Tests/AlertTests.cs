@@ -151,6 +151,110 @@ public class AlertTests
         Assert.StartsWith("【恢复】", AlertEvaluator.Subject(alert, new AlertOutcome(false, 1, "记录数", "")));
     }
 
+    // ---------------------------------------------------------------- comparison
+
+    private static ReportStudio.Tenancy.SnapshotStore Snapshots(TestEnv env) =>
+        new(env.Paths.DataDir);
+
+    private static void SaveSnapshot(TestEnv env, string periodKey, DateTime start, DateTime end,
+        string metricId, double value)
+    {
+        Snapshots(env).Save(new ReportStudio.Tenancy.ReportSnapshot
+        {
+            Id = "snap_" + Guid.NewGuid().ToString("N")[..8],
+            TemplateId = "tpl_any",
+            TemplateName = "任意模板",
+            Period = new ReportStudio.Tenancy.PeriodInfo
+            {
+                Key = periodKey, Start = start, End = end, Granularity = "week"
+            },
+            Metrics = new Dictionary<string, ReportStudio.Tenancy.SnapshotMetric>(StringComparer.OrdinalIgnoreCase)
+            {
+                [metricId] = new() { Name = "记录数", Value = value, Display = value.ToString("0") }
+            }
+        });
+    }
+
+    [Fact]
+    public void The_message_compares_with_the_previous_snapshot()
+    {
+        using var env = new TestEnv();
+        var (xlsx, metrics) = Services(env);
+
+        // The alert reports the previous week (2026-W48); the snapshot before it is 2026-W47.
+        SaveSnapshot(env, "2026-W47", new DateTime(2026, 11, 16), new DateTime(2026, 11, 22), "m_count", 2);
+
+        var alert = Alert("m_count", ">", 2);
+        alert.PeriodMode = "previous-week";
+        alert.CompareMode = "prev";
+
+        var outcome = AlertEvaluator.Evaluate(alert, env.Store, xlsx, metrics,
+            new DateTime(2026, 12, 2, 9, 0, 0), Snapshots(env));
+
+        Assert.Contains("较上期 +50.0%（2）", outcome.Message);
+    }
+
+    [Fact]
+    public void Without_a_snapshot_the_message_says_so()
+    {
+        using var env = new TestEnv();
+        var (xlsx, metrics) = Services(env);
+
+        var alert = Alert("m_count", ">", 2);
+        alert.PeriodMode = "previous-week";
+        alert.CompareMode = "prev";
+
+        var outcome = AlertEvaluator.Evaluate(alert, env.Store, xlsx, metrics,
+            new DateTime(2026, 12, 2, 9, 0, 0), Snapshots(env));
+
+        Assert.Contains("较上期无数据", outcome.Message);
+    }
+
+    [Fact]
+    public void Without_a_period_the_comparison_is_skipped_with_a_note()
+    {
+        using var env = new TestEnv();
+        var (xlsx, metrics) = Services(env);
+
+        var alert = Alert("m_count", ">", 2);
+        alert.CompareMode = "prev";
+
+        var outcome = AlertEvaluator.Evaluate(alert, env.Store, xlsx, metrics, DateTime.Now, Snapshots(env));
+
+        Assert.Contains("未设置报告期", outcome.Message);
+    }
+
+    [Fact]
+    public void No_comparison_configured_keeps_the_plain_message()
+    {
+        using var env = new TestEnv();
+        var (xlsx, metrics) = Services(env);
+
+        var outcome = AlertEvaluator.Evaluate(Alert("m_count", ">", 2), env.Store, xlsx, metrics, DateTime.Now);
+
+        Assert.DoesNotContain("较", outcome.Message);
+        Assert.EndsWith("成立。", outcome.Message);
+    }
+
+    [Fact]
+    public void Year_over_year_reads_the_last_year_snapshot()
+    {
+        using var env = new TestEnv();
+        var (xlsx, metrics) = Services(env);
+
+        // Same week one year earlier.
+        SaveSnapshot(env, "2025-W49", new DateTime(2025, 12, 1), new DateTime(2025, 12, 7), "m_count", 1);
+
+        var alert = Alert("m_count", ">", 2);
+        alert.PeriodMode = "current-week";
+        alert.CompareMode = "yoy";
+
+        var outcome = AlertEvaluator.Evaluate(alert, env.Store, xlsx, metrics,
+            new DateTime(2026, 12, 2, 9, 0, 0), Snapshots(env));
+
+        Assert.Contains("较去年同期 +200.0%（1）", outcome.Message);
+    }
+
     // ---------------------------------------------------------------- storage
 
     [Fact]

@@ -2,8 +2,10 @@ using System.Globalization;
 using ReportStudio.Data;
 using ReportStudio.Metrics;
 using ReportStudio.Models;
+using ReportStudio.Rendering;
 using ReportStudio.Schedules;
 using ReportStudio.Storage;
+using ReportStudio.Tenancy;
 
 namespace ReportStudio.Alerts;
 
@@ -51,7 +53,7 @@ public static class AlertEvaluator
     }
 
     public static AlertOutcome Evaluate(AlertDefinition alert, ReportStore store, XlsxService xlsx,
-        MetricEngine metrics, DateTime now)
+        MetricEngine metrics, DateTime now, SnapshotStore? snapshots = null)
     {
         var metric = store.Metrics.FirstOrDefault(item =>
             string.Equals(item.Id, alert.MetricId, StringComparison.OrdinalIgnoreCase) ||
@@ -70,9 +72,10 @@ public static class AlertEvaluator
             var op = NormalizeOperator(alert.Operator);
             var firing = Matches(value.Value, op, alert.Threshold);
             var threshold = FormatValue(alert.Threshold);
-            var message = firing
-                ? $"指标「{metric.Name}」当前值 {FormatValue(value.Value)}，条件 {op} {threshold} 成立。"
-                : $"指标「{metric.Name}」当前值 {FormatValue(value.Value)}，条件 {op} {threshold} 未触发。";
+            var message = (firing
+                    ? $"指标「{metric.Name}」当前值 {FormatValue(value.Value)}，条件 {op} {threshold} 成立"
+                    : $"指标「{metric.Name}」当前值 {FormatValue(value.Value)}，条件 {op} {threshold} 未触发")
+                + Compare(alert, metric.Id, value.Value, now, snapshots) + "。";
 
             return new AlertOutcome(firing, value, metric.Name, message);
         }
@@ -94,6 +97,43 @@ public static class AlertEvaluator
         return outcome.Firing
             ? !string.Equals(previousStatus, "firing", StringComparison.OrdinalIgnoreCase)
             : string.Equals(previousStatus, "firing", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// Appends the previous / last-year value taken from the render snapshots (the same history the
+    /// Word report uses). Returns "" when no comparison is configured, and a short note when the
+    /// period is unknown or the snapshot has no value for this metric.
+    /// </summary>
+    private static string Compare(AlertDefinition alert, string metricId, double value, DateTime now,
+        SnapshotStore? snapshots)
+    {
+        var mode = (alert.CompareMode ?? "none").Trim().ToLowerInvariant();
+        if (mode is not ("prev" or "yoy")) return "";
+        if (snapshots is null) return "";
+
+        var parameters = Parameters(alert, now);
+        if (!parameters.TryGetValue("period", out var periodKey) || string.IsNullOrWhiteSpace(periodKey))
+            return "，未设置报告期，无法对比";
+
+        var label = mode == "prev" ? "较上期" : "较去年同期";
+        var period = PeriodParser.Parse(periodKey);
+        var entries = snapshots.List();
+        var candidate = mode == "prev"
+            ? SnapshotResolver.FindPrevious(entries, period)
+            : SnapshotResolver.FindLastYear(entries, period);
+        if (candidate is null) return $"，{label}无数据";
+
+        var snapshot = snapshots.Get(candidate.Id);
+        if (snapshot is null || !snapshot.Metrics.TryGetValue(metricId, out var stored))
+            return $"，{label}无数据";
+
+        if (ColorSpec.ToNumber(stored.Value) is not { } previous) return $"，{label}无数据";
+
+        if (Math.Abs(previous) < 1e-12) return $"，{label} {FormatValue(0)}";
+
+        var change = (value - previous) / Math.Abs(previous) * 100;
+        var sign = change > 0 ? "+" : "";
+        return $"，{label} {sign}{change.ToString("0.0", CultureInfo.InvariantCulture)}%（{FormatValue(previous)}）";
     }
 
     public static string Subject(AlertDefinition alert, AlertOutcome outcome) =>

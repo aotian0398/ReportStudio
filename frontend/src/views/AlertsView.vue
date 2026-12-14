@@ -125,6 +125,9 @@
           </div>
           <div class="text-caption rs-muted mb-3">
             当「指标 {{ form.operator }} {{ formatNumber(form.threshold) }}」成立时告警。
+            <span v-if="form.compareMode !== 'none'">
+              消息里会带上{{ form.compareMode === 'prev' ? '上期' : '去年同期' }}的数值与变化率（取渲染快照，需要先设置报告期）。
+            </span>
           </div>
 
           <div class="d-flex ga-2 flex-wrap align-center mb-2">
@@ -162,6 +165,14 @@
               item-value="value"
               label="报告期"
               style="max-width: 200px"
+            />
+            <v-select
+              v-model="form.compareMode"
+              :items="compareOptions"
+              item-title="title"
+              item-value="value"
+              label="消息对比"
+              style="max-width: 190px"
             />
           </div>
 
@@ -261,6 +272,7 @@ const form = ref({
   dayOfMonth: 1,
   time: '08:30',
   periodMode: 'none',
+  compareMode: 'none',
   paramsText: '{}',
   emailsText: '',
   wecomText: '',
@@ -277,6 +289,11 @@ const frequencyOptions = [
 const weekdayOptions = [
   { title: '周一', value: 1 }, { title: '周二', value: 2 }, { title: '周三', value: 3 },
   { title: '周四', value: 4 }, { title: '周五', value: 5 }, { title: '周六', value: 6 }, { title: '周日', value: 7 },
+]
+const compareOptions = [
+  { title: '不对比', value: 'none' },
+  { title: '环比（较上期）', value: 'prev' },
+  { title: '同比（较去年同期）', value: 'yoy' },
 ]
 const periodOptions = [
   { title: '不指定（用参数里的 period）', value: 'none' },
@@ -347,6 +364,7 @@ function resetForm() {
     dayOfMonth: 1,
     time: '08:30',
     periodMode: 'none',
+    compareMode: 'none',
     paramsText: '{}',
     emailsText: '',
     wecomText: '',
@@ -374,6 +392,7 @@ function openEdit(item: Alert) {
     dayOfMonth: item.dayOfMonth || 1,
     time: item.time || '08:30',
     periodMode: item.periodMode || 'none',
+    compareMode: (item as any).compareMode || 'none',
     paramsText: JSON.stringify((item as any).params || {}, null, 2),
     emailsText: (item.emails || []).join('\n'),
     wecomText: (item.weComWebhooks || []).join('\n'),
@@ -423,6 +442,7 @@ async function save() {
         dayOfMonth: form.value.dayOfMonth,
         time: form.value.time,
         periodMode: form.value.periodMode,
+        compareMode: form.value.compareMode,
         params,
         emails: splitList(form.value.emailsText),
         weComWebhooks: splitList(form.value.wecomText),

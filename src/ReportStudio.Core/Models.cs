@@ -551,6 +551,9 @@ public sealed class AlertDefinition : IDefinition
 
     public Dictionary<string, string> Params { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>none | prev | yoy — append the previous / last-year snapshot value to the message.</summary>
+    public string CompareMode { get; set; } = "none";
+
     public List<string> Emails { get; set; } = new();
     public List<string> WeComWebhooks { get; set; } = new();
 

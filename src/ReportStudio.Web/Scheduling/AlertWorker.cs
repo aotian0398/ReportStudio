@@ -78,7 +78,7 @@ public sealed class AlertWorker : BackgroundService
                     continue;
 
                 var previousStatus = alert.LastStatus;
-                var outcome = AlertEvaluator.Evaluate(alert, store, xlsx, metrics, now);
+                var outcome = AlertEvaluator.Evaluate(alert, store, xlsx, metrics, now, context.Snapshots);
                 var failed = outcome.Value is null && outcome.MetricName.Length == 0;
 
                 alert.LastRunAt = now;

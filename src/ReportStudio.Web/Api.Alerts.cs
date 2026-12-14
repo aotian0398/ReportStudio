@@ -63,7 +63,7 @@ public static class AlertApi
             if (alert is null) return Results.NotFound(new { error = "告警不存在" });
 
             var previous = alert.LastStatus;
-            var outcome = AlertEvaluator.Evaluate(alert, context.Store, xlsx, metrics, DateTime.Now);
+            var outcome = AlertEvaluator.Evaluate(alert, context.Store, xlsx, metrics, DateTime.Now, context.Snapshots);
             var failed = outcome.Value is null && outcome.MetricName.Length == 0;
 
             alert.LastRunAt = DateTime.Now;
@@ -130,6 +130,9 @@ public static class AlertApi
         input.PeriodMode = (input.PeriodMode ?? "").Trim().ToLowerInvariant();
         if (!ScheduledJobFactory.PeriodModes.Contains(input.PeriodMode)) input.PeriodMode = "none";
 
+        input.CompareMode = (input.CompareMode ?? "").Trim().ToLowerInvariant();
+        if (input.CompareMode is not ("prev" or "yoy")) input.CompareMode = "none";
+
         input.Emails = (input.Emails ?? new List<string>())
             .Select(email => (email ?? "").Trim())
             .Where(email => email.Length > 0)
@@ -173,6 +176,7 @@ public static class AlertApi
         alert.DayOfMonth,
         alert.Time,
         alert.PeriodMode,
+        alert.CompareMode,
         alert.Params,
         alert.Emails,
         alert.WeComWebhooks,
