@@ -94,6 +94,12 @@ public sealed class DashboardTableData
     public List<string> Columns { get; set; } = new();
     public List<List<string>> Rows { get; set; } = new();
 
+    /// <summary>Optional column widths in pixels, parallel to <see cref="Columns"/>.</summary>
+    public List<int?> Widths { get; set; } = new();
+
+    /// <summary>How many leading columns are frozen (0 = none).</summary>
+    public int FreezeColumns { get; set; }
+
     /// <summary>Per-cell font colour (hex, no '#'), parallel to <see cref="Rows"/>; null = default.</summary>
     public List<List<string?>> Colors { get; set; } = new();
 
@@ -742,6 +748,10 @@ public sealed class DashboardEvaluator
         {
             Columns = table.Columns.Select(c => c.Name).ToList(),
             Rows = rows.Select(row => row.Select((cell, i) => TableFormatting.FormatCell(table, i, cell)).ToList()).ToList(),
+            Widths = table.Columns.Select(column => (definition.Columns ?? new List<TableColumn>())
+                .FirstOrDefault(item => item is not null &&
+                    string.Equals((item.Name ?? "").Trim(), column.Name, StringComparison.OrdinalIgnoreCase))?.Width).ToList(),
+            FreezeColumns = Math.Clamp(card.FreezeColumns, 0, 5),
             Colors = TableCellColors(definition, table, rows),
             TotalRows = table.Rows.Count,
             Truncated = table.Rows.Count > maxRows,

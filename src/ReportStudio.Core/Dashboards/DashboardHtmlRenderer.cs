@@ -219,8 +219,22 @@ public static class DashboardHtmlRenderer
         if (data is null || data.Columns.Count == 0) return "<div class=\"card-empty\">暂无数据</div>";
         var sb = new StringBuilder();
         sb.Append("<div class=\"table-wrap\"><table style=\"font-size:").Append(Px(Math.Clamp(card.FontSize, 9, 24))).Append("\">");
+
+        // Column widths (per table definition) let a wide table stay readable.
+        if (data.Widths.Count > 0 && data.Widths.Any(width => width is > 0))
+        {
+            sb.Append("<colgroup>");
+            foreach (var width in data.Widths)
+                sb.Append("<col").Append(width is > 0 ? $" style=\"width:{width.Value}px\"" : "").Append(" />");
+            sb.Append("</colgroup>");
+        }
+
         sb.Append("<thead><tr>");
-        foreach (var column in data.Columns) sb.Append("<th>").Append(E(column)).Append("</th>");
+        for (var c = 0; c < data.Columns.Count; c++)
+        {
+            var sticky = c < data.FreezeColumns ? FrozenCellStyle(data, c, "th") : "";
+            sb.Append("<th").Append(sticky).Append('>').Append(E(data.Columns[c])).Append("</th>");
+        }
         sb.Append("</tr></thead><tbody>");
         for (var r = 0; r < data.Rows.Count; r++)
         {
@@ -231,7 +245,16 @@ public static class DashboardHtmlRenderer
             {
                 var color = colors is not null && c < colors.Count ? colors[c] : null;
                 sb.Append("<td");
-                if (!string.IsNullOrWhiteSpace(color)) sb.Append(" style=\"color:#").Append(E(color)).Append('"');
+                var styles = new List<string>();
+                if (!string.IsNullOrWhiteSpace(color)) styles.Add("color:#" + E(color));
+                if (c < data.FreezeColumns)
+                {
+                    styles.Add("position:sticky");
+                    styles.Add("left:" + N(FrozenOffset(data, c)) + "px");
+                    styles.Add("z-index:2");
+                    styles.Add("background:#fff");
+                }
+                if (styles.Count > 0) sb.Append(" style=\"").Append(string.Join(';', styles)).Append('"');
                 sb.Append('>').Append(E(row[c])).Append("</td>");
             }
             sb.Append("</tr>");
@@ -990,6 +1013,22 @@ public static class DashboardHtmlRenderer
 
     private static string N(double value) =>
         Math.Round(value, 2).ToString("0.##", CultureInfo.InvariantCulture);
+
+    /// <summary>Left offset of a frozen column: the sum of the widths before it (default 120 px).</summary>
+    private static double FrozenOffset(DashboardTableData data, int column)
+    {
+        var offset = 0d;
+        for (var i = 0; i < column; i++)
+            offset += data.Widths.ElementAtOrDefault(i) is > 0 ? data.Widths[i]!.Value : 120;
+        return offset;
+    }
+
+    private static string FrozenCellStyle(DashboardTableData data, int column, string kind)
+    {
+        var offset = FrozenOffset(data, column);
+        var background = "#f8fafc";
+        return $" style=\"position:sticky;left:{N(offset)}px;z-index:{3};background:{background}\"";
+    }
 
     private static string E(string? text) => WebUtility.HtmlEncode(text ?? "");
 

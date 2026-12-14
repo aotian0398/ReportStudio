@@ -38,14 +38,17 @@
         <template v-else-if="card.type === 'table'">
           <div v-if="table && table.columns?.length" class="table-wrap">
             <table :style="{ fontSize: (card.fontSize || 12) + 'px' }">
+              <colgroup v-if="(table.widths || []).some((w: number | null) => !!w)">
+                <col v-for="(width, i) in table.widths" :key="'cw' + i" :style="width ? { width: width + 'px' } : undefined" />
+              </colgroup>
               <thead>
                 <tr>
-                  <th v-for="(column, i) in table.columns" :key="i">{{ column }}</th>
+                  <th v-for="(column, i) in table.columns" :key="i" :style="frozenStyle(i, true)">{{ column }}</th>
                 </tr>
               </thead>
               <tbody>
                 <tr v-for="(row, ri) in table.rows || []" :key="ri">
-                  <td v-for="(cell, ci) in row" :key="ci" :style="cellStyle(ri, ci)">{{ cell }}</td>
+                  <td v-for="(cell, ci) in row" :key="ci" :style="[cellStyle(ri, ci), frozenStyle(ci, false)]">{{ cell }}</td>
                 </tr>
               </tbody>
             </table>
@@ -163,6 +166,22 @@ const hasData = computed(() => {
   return !!(data && (data.metric || data.table || data.placeholders || data.paramValue !== undefined))
 })
 const table = computed(() => props.data?.table)
+
+/// Frozen columns: the first N stick to the left while the rest scrolls.
+function frozenOffset(column: number) {
+  const widths = table.value?.widths || []
+  let offset = 0
+  for (let i = 0; i < column; i += 1) offset += widths[i] || 120
+  return offset
+}
+
+/// Returns a style string (Vue accepts it for :style) or undefined when the column is not frozen.
+function frozenStyle(column: number, header: boolean): string | undefined {
+  const freeze = Number(table.value?.freezeColumns || 0)
+  if (column >= freeze) return undefined
+  const background = header ? '#f8fafc' : '#ffffff'
+  return `position:sticky;left:${frozenOffset(column)}px;z-index:${header ? 3 : 2};background:${background}`
+}
 
 /// Column-level colour presets arrive as a parallel hex grid (null = keep the default colour).
 function cellStyle(row: number, column: number) {

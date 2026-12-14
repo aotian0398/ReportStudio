@@ -180,12 +180,12 @@ public static class DashboardApi
             if (dashboard is null) return Results.NotFound(new { error = "看板不存在" });
 
             var kind = (format ?? "html").Trim().ToLowerInvariant();
-            if (kind is not ("html" or "pdf"))
-                return Results.BadRequest(new { error = "只支持 html / pdf" });
+            if (kind is not ("html" or "pdf" or "png"))
+                return Results.BadRequest(new { error = "只支持 html / pdf / png" });
 
             var exportAll = all is not null && (all == "1" || all.Equals("true", StringComparison.OrdinalIgnoreCase));
-            if (exportAll && kind == "pdf")
-                return Results.BadRequest(new { error = "PDF 一次导出一张画布，请先选择画布或关闭「全部画布」" });
+            if (exportAll && kind is "pdf" or "png")
+                return Results.BadRequest(new { error = "PDF / 图片一次导出一张画布，请先选择画布或关闭「全部画布」" });
 
             var allCanvases = dashboard.Canvases ?? new List<DashboardCanvas>();
             var canvases = exportAll
@@ -224,6 +224,19 @@ public static class DashboardApi
                 File.WriteAllText(temp, html, new UTF8Encoding(false));
 
                 var timeout = configuration.GetValue("Pdf:TimeoutSeconds", 120);
+
+                if (kind == "png")
+                {
+                    var png = HtmlPdfConverter.ToPng(temp,
+                        (int)Math.Round(dashboard.Width <= 0 ? 1280 : dashboard.Width),
+                        (int)Math.Round(dashboard.Height <= 0 ? 720 : dashboard.Height),
+                        timeout, out var pngError);
+                    if (png.Length == 0)
+                        return Results.Json(new { error = pngError ?? "导出图片失败" },
+                            statusCode: StatusCodes.Status503ServiceUnavailable);
+                    return Results.File(png, "image/png", $"{baseName}.png");
+                }
+
                 var bytes = HtmlPdfConverter.ToPdf(temp, timeout, out var error);
                 if (bytes.Length == 0)
                     return Results.Json(new

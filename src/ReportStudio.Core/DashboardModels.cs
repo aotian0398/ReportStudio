@@ -109,6 +109,9 @@ public sealed class DashboardCard
     /// </summary>
     public string? FilterColumn { get; set; }
 
+    /// <summary>How many leading columns stay visible when the table card scrolls sideways.</summary>
+    public int FreezeColumns { get; set; }
+
     /// <summary>Second dimension column (heatmap rows / series).</summary>
     public string? SeriesColumn { get; set; }
     public string? ValueColumn { get; set; }

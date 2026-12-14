@@ -83,6 +83,78 @@ public static class HtmlPdfConverter
         yield return "/snap/bin/chromium";
     }
 
+    /// <summary>
+    /// Renders the HTML at exactly <paramref name="width"/> × <paramref name="height"/> and captures
+    /// it as a PNG — used by the dashboard "导出图片" action.
+    /// </summary>
+    public static byte[] ToPng(string htmlPath, int width, int height, int timeoutSeconds, out string? error)
+    {
+        error = null;
+        var chromium = FindChromium();
+        if (chromium is null)
+        {
+            error = "未找到 Chromium / Edge / Chrome。导出图片需要 Chromium（可配置 Pdf:ChromiumPath），也可以先导出 HTML。";
+            return Array.Empty<byte>();
+        }
+
+        var workDir = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(htmlPath)) ?? Path.GetTempPath(),
+            "png_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(workDir);
+        var output = Path.Combine(workDir, "dashboard.png");
+        var profile = Path.Combine(workDir, "profile");
+        try
+        {
+            var startInfo = new ProcessStartInfo
+            {
+                FileName = chromium,
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                CreateNoWindow = true
+            };
+            startInfo.ArgumentList.Add("--headless=new");
+            startInfo.ArgumentList.Add("--disable-gpu");
+            startInfo.ArgumentList.Add("--no-sandbox");
+            startInfo.ArgumentList.Add("--hide-scrollbars");
+            startInfo.ArgumentList.Add("--force-device-scale-factor=2");
+            startInfo.ArgumentList.Add($"--window-size={Math.Clamp(width, 200, 6000)},{Math.Clamp(height, 200, 6000)}");
+            startInfo.ArgumentList.Add("--virtual-time-budget=2500");
+            startInfo.ArgumentList.Add("--user-data-dir=" + profile);
+            startInfo.ArgumentList.Add("--screenshot=" + output);
+            startInfo.ArgumentList.Add(new Uri(Path.GetFullPath(htmlPath)).AbsoluteUri);
+
+            using var process = Process.Start(startInfo);
+            if (process is null)
+            {
+                error = "无法启动 Chromium 进程。";
+                return Array.Empty<byte>();
+            }
+
+            var stdout = process.StandardOutput.ReadToEndAsync();
+            var stderr = process.StandardError.ReadToEndAsync();
+            if (!process.WaitForExit(TimeSpan.FromSeconds(Math.Clamp(timeoutSeconds, 15, 300))))
+            {
+                try { process.Kill(true); } catch { }
+                error = $"Chromium 导出图片超时（{timeoutSeconds} 秒）。";
+                return Array.Empty<byte>();
+            }
+
+            string log;
+            try { log = stdout.Result + stderr.Result; } catch { log = ""; }
+            if (!File.Exists(output))
+            {
+                error = "Chromium 没有生成图片。" + (log.Length > 0 ? " " + log.Trim() : "");
+                return Array.Empty<byte>();
+            }
+
+            return File.ReadAllBytes(output);
+        }
+        finally
+        {
+            try { Directory.Delete(workDir, true); } catch { }
+        }
+    }
+
     public static byte[] ToPdf(string htmlPath, int timeoutSeconds, out string? error)
     {
         error = null;

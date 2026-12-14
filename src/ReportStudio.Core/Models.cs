@@ -359,6 +359,9 @@ public sealed class TableColumn
     /// <summary>Optional conditional colouring applied by the Word renderer.</summary>
     public TableColorRule? ColorRule { get; set; }
 
+    /// <summary>Optional column width in pixels (dashboard table cards / HTML export).</summary>
+    public int? Width { get; set; }
+
     /// <summary>Expression over other column names, e.g. [合格数] / [送检数].</summary>
     public string? Expression { get; set; }
 

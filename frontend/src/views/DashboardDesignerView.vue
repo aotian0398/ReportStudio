@@ -83,9 +83,13 @@
               <v-list-item-title>全部画布 · HTML</v-list-item-title>
               <v-list-item-subtitle>带画布导航的多页文件</v-list-item-subtitle>
             </v-list-item>
+            <v-list-item @click="exportFile('png', false)">
+              <v-list-item-title>当前画布 · 图片（PNG）</v-list-item-title>
+              <v-list-item-subtitle>2 倍分辨率，需要服务器有 Chromium / Edge</v-list-item-subtitle>
+            </v-list-item>
             <v-list-item @click="exportFile('pdf', false)">
               <v-list-item-title>当前画布 · PDF</v-list-item-title>
-              <v-list-item-subtitle>需要服务器有 Word 或 LibreOffice</v-list-item-subtitle>
+              <v-list-item-subtitle>需要服务器有 Chromium / Edge</v-list-item-subtitle>
             </v-list-item>
           </v-list>
         </v-menu>
@@ -390,6 +394,17 @@
                   <v-text-field v-model.number="selectedCard.maxRows" type="number" label="最大行数" density="compact" variant="outlined" hide-details @update:model-value="touchCardData" />
                   <v-text-field v-model.number="selectedCard.fontSize" type="number" label="字号" density="compact" variant="outlined" hide-details @update:model-value="markDirty" />
                 </div>
+                <v-select
+                  v-model="selectedCard.freezeColumns"
+                  :items="freezeOptions"
+                  label="冻结前几列"
+                  density="compact"
+                  variant="outlined"
+                  hide-details
+                  class="prop-field"
+                  @update:model-value="markDirty"
+                />
+                <div class="panel-hint">宽表向右滚动时，前 N 列保持可见；列宽在表格定义里设置。</div>
               </template>
 
               <template v-else-if="selectedCard.type === 'text'">
@@ -675,6 +690,14 @@ const chartTypeOptions = [
   { title: '仪表盘', value: 'gauge' },
   { title: '矩形树图', value: 'treemap' },
   { title: '热力图', value: 'heatmap' },
+]
+const freezeOptions = [
+  { title: '不冻结', value: 0 },
+  { title: '冻结第 1 列', value: 1 },
+  { title: '冻结前 2 列', value: 2 },
+  { title: '冻结前 3 列', value: 3 },
+  { title: '冻结前 4 列', value: 4 },
+  { title: '冻结前 5 列', value: 5 },
 ]
 const alignOptions = [
   { title: '左对齐', value: 'left' },
@@ -1106,7 +1129,7 @@ async function save(silent = false) {
   }
 }
 
-async function exportFile(format: 'html' | 'pdf', all: boolean) {
+async function exportFile(format: 'html' | 'pdf' | 'png', all: boolean) {
   if (dirty.value && !(await save(true))) return
   exporting.value = true
   try {

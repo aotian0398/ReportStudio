@@ -146,6 +146,85 @@ public class DashboardTests
     }
 
     [Fact]
+    public void Table_cards_carry_column_widths_and_frozen_columns()
+    {
+        using var env = new TestEnv();
+        env.Store.Tables.Add(new TableDefinition
+        {
+            Id = "tbl_wide",
+            Name = "宽表",
+            SourceId = TestEnv.SourceId,
+            Columns =
+            {
+                new TableColumn { Name = "名称", Kind = "field", Field = "名称", Width = 180 },
+                new TableColumn { Name = "类别", Kind = "field", Field = "类别" }
+            }
+        });
+
+        var dashboard = new DashboardDefinition { Id = "dash_wide", Width = 1200, Height = 700 };
+        var canvas = new DashboardCanvas
+        {
+            Id = "canvas_wide",
+            Name = "页",
+            IsStart = true,
+            Cards =
+            {
+                new DashboardCard
+                {
+                    Id = "card_wide", Type = "table", TableId = "tbl_wide", FreezeColumns = 1
+                }
+            }
+        };
+        dashboard.Canvases.Add(canvas);
+
+        using var db = new DuckDbSession();
+        var table = Evaluator(env).Evaluate(dashboard, canvas, db)["card_wide"].Table!;
+
+        Assert.Equal(1, table.FreezeColumns);
+        Assert.Equal(2, table.Widths.Count);
+        Assert.Equal(180, table.Widths[table.Columns.IndexOf("名称")]);
+        Assert.Null(table.Widths[table.Columns.IndexOf("类别")]);
+    }
+
+    [Fact]
+    public void Html_export_emits_colgroup_and_sticky_cells()
+    {
+        var dashboard = new DashboardDefinition { Id = "dash_wide2", Width = 800, Height = 400 };
+        var canvas = new DashboardCanvas
+        {
+            Id = "canvas_wide2",
+            Name = "页",
+            IsStart = true,
+            Cards = { new DashboardCard { Id = "card_wide2", Type = "table", TableId = "tbl_x" } }
+        };
+        dashboard.Canvases.Add(canvas);
+
+        var data = new Dictionary<string, DashboardCardData>
+        {
+            ["card_wide2"] = new()
+            {
+                Table = new DashboardTableData
+                {
+                    Columns = { "名称", "类别", "数量" },
+                    Widths = { 180, 120, null },
+                    FreezeColumns = 2,
+                    Rows = { new List<string> { "A", "甲", "1" } },
+                    TotalRows = 1
+                }
+            }
+        };
+
+        var html = DashboardHtmlRenderer.Render(dashboard, dashboard.Canvases,
+            (_, card) => data.TryGetValue(card.Id, out var value) ? value : null,
+            new Dictionary<string, string>(), navigation: false);
+
+        Assert.Contains("<colgroup>", html);
+        Assert.Contains("width:180px", html);
+        Assert.Contains("position:sticky", html);
+        Assert.Contains("left:180px", html);   // the second frozen column starts after the first
+    }
+
+    [Fact]
     public void Several_picks_are_unioned_in_table_cards()
     {
         using var env = new TestEnv();

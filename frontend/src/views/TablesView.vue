@@ -267,6 +267,16 @@
                   clearable
                   style="max-width: 190px"
                 />
+                <v-text-field
+                  v-model.number="col.width"
+                  type="number"
+                  label="列宽(px)"
+                  density="compact"
+                  variant="outlined"
+                  hide-details
+                  clearable
+                  style="max-width: 110px"
+                />
                 <v-btn
                   size="small"
                   variant="text"
