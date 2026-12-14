@@ -102,6 +102,9 @@ public sealed class DashboardCard
 
     // bar / line / pie cards can also read a category + value column from a table
     public string? CategoryColumn { get; set; }
+
+    /// <summary>Second dimension column (heatmap rows / series).</summary>
+    public string? SeriesColumn { get; set; }
     public string? ValueColumn { get; set; }
 
     // scatter / bubble cards read points from a table

@@ -1,3 +1,4 @@
+using System.Globalization;
 using ReportStudio.Data;
 using ReportStudio.Parameters;
 using ReportStudio.Rendering;
@@ -47,9 +48,23 @@ public sealed class DashboardMetricData
     public List<string> ValueLabels { get; set; } = new();
     /// <summary>Scatter / bubble points (table-driven charts).</summary>
     public List<DashboardPointData> Points { get; set; } = new();
+
+    /// <summary>Heatmap row labels (Y axis); <see cref="Categories"/> holds the column labels.</summary>
+    public List<string> RowCategories { get; set; } = new();
+
+    /// <summary>Heatmap cells: X/Y are indexes into Categories / RowCategories.</summary>
+    public List<DashboardHeatCell> HeatCells { get; set; } = new();
     public string? XAxis { get; set; }
     public string? YAxis { get; set; }
     public string? SizeAxis { get; set; }
+}
+
+public sealed class DashboardHeatCell
+{
+    public int X { get; set; }
+    public int Y { get; set; }
+    public double Value { get; set; }
+    public string Label { get; set; } = "";
 }
 
 public sealed class DashboardTableData
@@ -132,7 +147,12 @@ public sealed class DashboardEvaluator
                     data.Metric = EvaluateMetric(card, parameters, db, requireSeries: false);
                     break;
                 case "chart":
-                    if (IsPointChart(card.ChartType))
+                    if (IsHeatmapChart(card.ChartType))
+                    {
+                        data.Metric = EvaluateHeatmap(card, parameters, db, out var tableInfo);
+                        data.Table = tableInfo;
+                    }
+                    else if (IsPointChart(card.ChartType))
                     {
                         data.Metric = EvaluatePoints(card, parameters, db, out var tableInfo);
                         data.Table = tableInfo;
@@ -245,6 +265,109 @@ public sealed class DashboardEvaluator
         (string.IsNullOrWhiteSpace(card.MetricId) ||
          !string.IsNullOrWhiteSpace(card.CategoryColumn) ||
          !string.IsNullOrWhiteSpace(card.ValueColumn));
+
+    private static bool IsHeatmapChart(string? chartType) =>
+        string.Equals((chartType ?? "").Trim(), "heatmap", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Heatmap: three columns of a table — X label, Y (row) label and the value. Rows sharing the
+    /// same X/Y pair are summed, and every cell of the grid is emitted so gaps stay visible.
+    /// </summary>
+    private DashboardMetricData EvaluateHeatmap(DashboardCard card, IReadOnlyDictionary<string, string>? parameters,
+        DuckDbSession db, out DashboardTableData tableInfo)
+    {
+        var id = (card.TableId ?? "").Trim();
+        if (id.Length == 0) throw new InvalidOperationException("热力图需要选择一个数据表格。");
+
+        var definition = _store.Tables.FirstOrDefault(t =>
+            string.Equals(t.Id, id, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(t.Name, id, StringComparison.OrdinalIgnoreCase))
+            ?? throw new InvalidOperationException($"表格不存在：{id}");
+
+        var table = _tables.Build(definition, db, parameters);
+        tableInfo = new DashboardTableData
+        {
+            Columns = table.Columns.Select(column => column.Name).ToList(),
+            TotalRows = table.Rows.Count
+        };
+
+        var numeric = new List<int>();
+        var text = new List<int>();
+        for (var i = 0; i < table.Columns.Count; i++)
+        {
+            if (string.Equals(table.Columns[i].Type, "Number", StringComparison.OrdinalIgnoreCase)) numeric.Add(i);
+            else text.Add(i);
+        }
+
+        var xIndex = ColumnIndex(table, card.CategoryColumn);
+        if (xIndex < 0) xIndex = text.FirstOrDefault(-1);
+        if (xIndex < 0) xIndex = 0;
+
+        var yIndex = ColumnIndex(table, card.SeriesColumn);
+        if (yIndex < 0) yIndex = text.FirstOrDefault(index => index != xIndex, -1);
+        if (yIndex < 0)
+            throw new InvalidOperationException(
+                $"表格「{definition.Name}」没有第二个文本列可用于热力图的行：请先在卡片属性里指定「行 / 系列列」。");
+
+        var valueIndex = ColumnIndex(table, card.ValueColumn);
+        if (valueIndex < 0) valueIndex = numeric.FirstOrDefault(index => index != xIndex && index != yIndex, -1);
+        if (valueIndex < 0)
+            throw new InvalidOperationException($"表格「{definition.Name}」没有可用的数值列，热力图无法绘制。");
+
+        var format = !string.IsNullOrWhiteSpace(card.Format)
+            ? card.Format!.Trim()
+            : (string.IsNullOrWhiteSpace(table.Columns[valueIndex].Format) ? "#,##0.##" : table.Columns[valueIndex].Format!);
+
+        var xLabels = new List<string>();
+        var yLabels = new List<string>();
+        var totals = new Dictionary<(int X, int Y), double>();
+
+        for (var row = 0; row < table.Rows.Count; row++)
+        {
+            if (row == table.SummaryRowIndex) continue;
+
+            var x = Convert.ToString(table.Rows[row].ElementAtOrDefault(xIndex), CultureInfo.InvariantCulture) ?? "";
+            var y = Convert.ToString(table.Rows[row].ElementAtOrDefault(yIndex), CultureInfo.InvariantCulture) ?? "";
+            if (x.Length == 0 || y.Length == 0) continue;
+
+            var xAt = xLabels.IndexOf(x);
+            if (xAt < 0) { xLabels.Add(x); xAt = xLabels.Count - 1; }
+            var yAt = yLabels.IndexOf(y);
+            if (yAt < 0) { yLabels.Add(y); yAt = yLabels.Count - 1; }
+
+            if (ColorSpec.ToNumber(table.Rows[row].ElementAtOrDefault(valueIndex)) is not { } value) continue;
+            totals[(xAt, yAt)] = totals.TryGetValue((xAt, yAt), out var current) ? current + value : value;
+        }
+
+        if (xLabels.Count == 0 || yLabels.Count == 0)
+            throw new InvalidOperationException($"表格「{definition.Name}」没有可用于热力图的数据行。");
+
+        var cells = new List<DashboardHeatCell>();
+        for (var y = 0; y < yLabels.Count; y++)
+        {
+            for (var x = 0; x < xLabels.Count; x++)
+            {
+                var value = totals.TryGetValue((x, y), out var cellValue) ? cellValue : 0;
+                cells.Add(new DashboardHeatCell
+                {
+                    X = x,
+                    Y = y,
+                    Value = value,
+                    Label = ValueFormatter.Format(value, format)
+                });
+            }
+        }
+
+        return new DashboardMetricData
+        {
+            IsSeries = true,
+            Categories = xLabels,
+            RowCategories = yLabels,
+            Values = cells.Select(cell => cell.Value).ToList(),
+            ValueLabels = cells.Select(cell => cell.Label).ToList(),
+            HeatCells = cells
+        };
+    }
 
     /// <summary>
     /// Bar / line / pie charts can plot a table column instead of a metric series: one category

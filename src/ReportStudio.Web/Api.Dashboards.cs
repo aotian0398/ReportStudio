@@ -32,7 +32,7 @@ public static class DashboardApi
     private static readonly string[] ChartTypes =
     {
         "bar", "barh", "line", "area", "pie", "donut", "scatter", "bubble",
-        "waterfall", "funnel", "gauge", "treemap"
+        "waterfall", "funnel", "gauge", "treemap", "heatmap"
     };
     private static readonly Regex PlaceholderKey = new("^[A-Za-z0-9_.-]{1,40}$", RegexOptions.Compiled);
 

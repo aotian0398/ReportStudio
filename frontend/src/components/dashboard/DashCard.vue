@@ -23,6 +23,8 @@
             :values="metric?.values || []"
             :labels="metric?.valueLabels || []"
             :points="metric?.points || []"
+            :row-categories="metric?.rowCategories || []"
+            :heat-cells="metric?.heatCells || []"
             :x-axis="metric?.xAxis"
             :y-axis="metric?.yAxis"
             :size-axis="metric?.sizeAxis"

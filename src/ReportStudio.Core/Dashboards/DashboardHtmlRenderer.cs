@@ -266,6 +266,7 @@ public static class DashboardHtmlRenderer
             "funnel" => FunnelSvg(card, data, width, height),
             "gauge" => GaugeSvg(card, data, width, height),
             "treemap" => TreemapSvg(card, data, width, height),
+            "heatmap" => HeatmapSvg(card, data, width, height),
             _ => BarSvg(card, data, width, height)
         };
     }
@@ -896,6 +897,74 @@ public static class DashboardHtmlRenderer
                         .Append(E(Trim(data.ValueLabels.ElementAtOrDefault(cell.Index) ?? "", 8)))
                         .Append("</text>");
             }
+        }
+
+        sb.Append("</svg>");
+        return sb.ToString();
+    }
+
+    /// <summary>
+    /// Heatmap: a grid of X × Y cells coloured by the value (darker = larger). Gap cells keep the
+    /// lightest shade so a missing combination is visible instead of looking like zero.
+    /// </summary>
+    private static string HeatmapSvg(DashboardCard card, DashboardMetricData data, double width, double height)
+    {
+        var xLabels = data.Categories;
+        var yLabels = data.RowCategories;
+        if (xLabels.Count == 0 || yLabels.Count == 0 || data.HeatCells.Count == 0) return "";
+
+        const double left = 74;
+        const double right = 12;
+        const double top = 8;
+        const double bottom = 34;
+        var plotW = width - left - right;
+        var plotH = height - top - bottom;
+        if (plotW <= 20 || plotH <= 20) return "";
+
+        var max = Math.Max(data.HeatCells.Max(cell => cell.Value), 1);
+        var cellW = plotW / xLabels.Count;
+        var cellH = plotH / yLabels.Count;
+        var color = ChartColor(card);
+
+        var sb = new StringBuilder();
+        sb.Append("<svg class=\"chart\" viewBox=\"0 0 ").Append(N(width)).Append(' ').Append(N(height))
+            .Append("\" preserveAspectRatio=\"none\" xmlns=\"http://www.w3.org/2000/svg\">");
+
+        foreach (var cell in data.HeatCells)
+        {
+            var ratio = Math.Clamp(cell.Value / max, 0, 1);
+            var opacity = 0.08 + 0.87 * ratio;
+            var x = left + cellW * cell.X;
+            var y = top + cellH * cell.Y;
+
+            sb.Append("<rect x=\"").Append(N(x + 1)).Append("\" y=\"").Append(N(y + 1))
+                .Append("\" width=\"").Append(N(Math.Max(cellW - 2, 1)))
+                .Append("\" height=\"").Append(N(Math.Max(cellH - 2, 1)))
+                .Append("\" rx=\"2\" fill=\"").Append(color).Append("\" fill-opacity=\"")
+                .Append(N(opacity)).Append("\"><title>")
+                .Append(E(xLabels.ElementAtOrDefault(cell.X))).Append(" · ")
+                .Append(E(yLabels.ElementAtOrDefault(cell.Y))).Append(": ")
+                .Append(E(cell.Label)).Append("</title></rect>");
+
+            if (cellW >= 44 && cellH >= 22)
+                sb.Append("<text x=\"").Append(N(x + cellW / 2)).Append("\" y=\"").Append(N(y + cellH / 2 + 4))
+                    .Append("\" class=\"chart-value\" text-anchor=\"middle\" fill=\"")
+                    .Append(ratio > 0.55 ? "#ffffff" : "#334155").Append("\">")
+                    .Append(E(Trim(cell.Label, 9))).Append("</text>");
+        }
+
+        for (var x = 0; x < xLabels.Count; x++)
+        {
+            sb.Append("<text x=\"").Append(N(left + cellW * x + cellW / 2)).Append("\" y=\"")
+                .Append(N(top + plotH + 16)).Append("\" class=\"chart-axis\" text-anchor=\"middle\">")
+                .Append(E(Trim(xLabels[x], 8))).Append("</text>");
+        }
+
+        for (var y = 0; y < yLabels.Count; y++)
+        {
+            sb.Append("<text x=\"").Append(N(left - 6)).Append("\" y=\"")
+                .Append(N(top + cellH * y + cellH / 2 + 4)).Append("\" class=\"chart-axis\" text-anchor=\"end\">")
+                .Append(E(Trim(yLabels[y], 10))).Append("</text>");
         }
 
         sb.Append("</svg>");

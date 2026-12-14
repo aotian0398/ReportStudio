@@ -201,6 +201,46 @@
           </text>
         </template>
 
+        <template v-else-if="isHeatmap">
+          <g v-for="cell in heatCells" :key="'hc' + cell.key">
+            <rect
+              :x="cell.x"
+              :y="cell.y"
+              :width="cell.w"
+              :height="cell.h"
+              rx="2"
+              :fill="color"
+              :fill-opacity="cell.opacity"
+            >
+              <title>{{ cell.title }}</title>
+            </rect>
+            <text
+              v-if="cell.showText"
+              :x="cell.x + cell.w / 2"
+              :y="cell.y + cell.h / 2 + 4"
+              class="value"
+              :fill="cell.opacity > 0.55 ? '#ffffff' : '#334155'"
+              text-anchor="middle"
+            >{{ cell.label }}</text>
+          </g>
+          <text
+            v-for="label in heatXLabels"
+            :key="'hx' + label.i"
+            :x="label.x"
+            :y="plot.top + plot.h + 16"
+            class="axis"
+            text-anchor="middle"
+          >{{ label.text }}</text>
+          <text
+            v-for="label in heatYLabels"
+            :key="'hy' + label.i"
+            :x="heatLeft - 6"
+            :y="label.y"
+            class="axis"
+            text-anchor="end"
+          >{{ label.text }}</text>
+        </template>
+
         <template v-else-if="isTreemap">
           <g v-for="cell in treemapCells" :key="'tm' + cell.i">
             <rect
@@ -285,6 +325,8 @@ const props = defineProps<{
   values?: number[]
   labels?: string[]
   points?: { label: string; x: number; y: number; size: number }[]
+  rowCategories?: string[]
+  heatCells?: { x: number; y: number; value: number; label: string }[]
   xAxis?: string
   yAxis?: string
   sizeAxis?: string
@@ -325,6 +367,7 @@ const isWaterfall = computed(() => chartType.value === 'waterfall')
 const isFunnel = computed(() => chartType.value === 'funnel')
 const isGauge = computed(() => chartType.value === 'gauge')
 const isTreemap = computed(() => chartType.value === 'treemap')
+const isHeatmap = computed(() => chartType.value === 'heatmap')
 const isPoint = computed(() => chartType.value === 'scatter' || chartType.value === 'bubble')
 const pointsData = computed(() => props.points || [])
 const hasData = computed(() => (isPoint.value ? pointsData.value.length > 0 : values.value.length > 0))
@@ -804,6 +847,62 @@ const treemapCells = computed(() => {
     name: (categories.value[cell.i] ?? '').slice(0, 8),
     label: (labels.value[cell.i] ?? '').slice(0, 8),
     title: `${categories.value[cell.i] ?? ''}：${labels.value[cell.i] ?? ''}`,
+  }))
+})
+
+// ---------------------------------------------------------------- heatmap
+
+const heatLeft = 74
+const heatTop = 8
+const heatW = computed(() => Math.max(1, w.value - heatLeft - 12))
+const heatH = computed(() => Math.max(1, h.value - heatTop - 40))
+
+const heatRowCategories = computed(() => props.rowCategories || [])
+const heatCellsRaw = computed(() => props.heatCells || [])
+
+const heatCells = computed(() => {
+  const cells = heatCellsRaw.value
+  if (!cells.length) return []
+  const rowLabels = heatRowCategories.value
+  const colCount = categories.value.length || 1
+  const rowCount = rowLabels.length || 1
+  const cellW = heatW.value / colCount
+  const cellH = heatH.value / rowCount
+  const max = Math.max(1, ...cells.map((cell) => Number(cell.value) || 0))
+  return cells.map((cell) => {
+    const ratio = Math.min(1, Math.max(0, (Number(cell.value) || 0) / max))
+    const opacity = 0.08 + 0.87 * ratio
+    return {
+      key: `${cell.x}-${cell.y}`,
+      x: heatLeft + cellW * cell.x + 1,
+      y: heatTop + cellH * cell.y + 1,
+      w: Math.max(cellW - 2, 1),
+      h: Math.max(cellH - 2, 1),
+      opacity,
+      showText: cellW >= 44 && cellH >= 22,
+      label: String(cell.label ?? '').slice(0, 9),
+      title: `${categories.value[cell.x] ?? ''} · ${rowLabels[cell.y] ?? ''}：${cell.label ?? ''}`,
+    }
+  })
+})
+
+const heatXLabels = computed(() => {
+  const count = categories.value.length || 1
+  const cellW = heatW.value / count
+  return categories.value.map((text, i) => ({
+    i,
+    x: heatLeft + cellW * i + cellW / 2,
+    text: String(text ?? '').slice(0, 8),
+  }))
+})
+
+const heatYLabels = computed(() => {
+  const count = heatRowCategories.value.length || 1
+  const cellH = heatH.value / count
+  return heatRowCategories.value.map((text, i) => ({
+    i,
+    y: heatTop + cellH * i + cellH / 2 + 4,
+    text: String(text ?? '').slice(0, 10),
   }))
 })
 </script>

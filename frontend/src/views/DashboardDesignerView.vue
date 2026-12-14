@@ -258,6 +258,7 @@
 
                 <template v-else>
                   <v-btn-toggle
+                    v-if="!isHeatmapChart"
                     v-model="chartSource"
                     mandatory
                     divided
@@ -293,6 +294,18 @@
                       class="prop-field"
                       @update:model-value="touchCardData"
                     />
+                    <div v-if="isHeatmapChart" class="prop-grid">
+                      <v-combobox
+                        v-model="selectedCard.seriesColumn"
+                        :items="pointColumnOptions"
+                        label="行 / 系列列（Y 轴）"
+                        density="compact"
+                        variant="outlined"
+                        hide-details
+                        clearable
+                        @update:model-value="touchCardData"
+                      />
+                    </div>
                     <div class="prop-grid">
                       <v-combobox
                         v-model="selectedCard.categoryColumn"
@@ -317,6 +330,9 @@
                     </div>
                     <div class="panel-hint">
                       不选列时自动取表格第一个文本列作分类、第一个数值列作数值；数值列必须是数字类型。
+                    </div>
+                    <div v-if="isHeatmapChart" class="panel-hint">
+                      热力图需要三列：分类列（横轴）、行 / 系列列（纵轴）、数值列；同一组「行 × 列」会求和。
                     </div>
                   </template>
                 </template>
@@ -628,6 +644,7 @@ const chartTypeOptions = [
   { title: '漏斗图', value: 'funnel' },
   { title: '仪表盘', value: 'gauge' },
   { title: '矩形树图', value: 'treemap' },
+  { title: '热力图', value: 'heatmap' },
 ]
 const alignOptions = [
   { title: '左对齐', value: 'left' },
@@ -671,12 +688,18 @@ const isPointChart = computed(() => {
 })
 
 const isBubbleChart = computed(() => isPointChart.value && selectedCard.value?.chartType === 'bubble')
+const isHeatmapChart = computed(() => selectedCard.value?.chartType === 'heatmap')
 
 /// Bar / line / pie cards can plot a metric series or a table column.
 const chartSource = ref<'metric' | 'table'>('metric')
 
 watch(selectedCard, (card: any) => {
   if (!card || card.type !== 'chart') return
+  // A heatmap always reads from a table: it needs X / row / value columns.
+  if (isHeatmapChart.value) {
+    chartSource.value = 'table'
+    return
+  }
   chartSource.value =
     card.tableId && (!card.metricId || card.categoryColumn || card.valueColumn) ? 'table' : 'metric'
 })
@@ -690,6 +713,7 @@ function onChartSourceChange(value: string) {
     card.tableId = null
     card.categoryColumn = null
     card.valueColumn = null
+    card.seriesColumn = null
   }
   markDirty()
   touchCardData()
