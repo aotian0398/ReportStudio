@@ -74,6 +74,7 @@ public static class FolderApi
         "dashboard" or "dashboards" => DefinitionKind.Dashboard,
         "parameter" or "parameters" => DefinitionKind.Parameter,
         "schedule" or "schedules" => DefinitionKind.Schedule,
+        "alert" or "alerts" => DefinitionKind.Alert,
         _ => null
     };
 }

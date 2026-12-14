@@ -74,6 +74,56 @@ public sealed class NotificationService
         }
     }
 
+    /// <summary>
+    /// Sends a plain alert message (no attachments) through every configured channel.
+    /// Failures are logged and never bubble up: a broken mailbox must not stop the alert loop.
+    /// </summary>
+    public async Task SendAlertAsync(string subject, string body, IReadOnlyList<string> emails,
+        IReadOnlyList<string> webhooks)
+    {
+        if (!_options.Enabled) return;
+
+        if (emails.Count > 0 && _options.SmtpConfigured)
+        {
+            try
+            {
+                using var message = new MailMessage { From = new MailAddress(_options.From!), Subject = subject };
+                foreach (var email in emails) message.To.Add(email);
+                message.Body = body;
+
+                using var client = new SmtpClient(_options.Host!, _options.Port)
+                {
+                    EnableSsl = _options.EnableSsl,
+                    DeliveryMethod = SmtpDeliveryMethod.Network
+                };
+                if (!string.IsNullOrWhiteSpace(_options.User))
+                    client.Credentials = new NetworkCredential(_options.User, _options.Password);
+                await client.SendMailAsync(message);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Alert mail delivery failed: {Subject}", subject);
+            }
+        }
+
+        foreach (var webhook in webhooks)
+        {
+            try
+            {
+                var content = $"**{subject}**\n> {body.Replace("\n", "\n> ")}";
+                var payload = JsonSerializer.Serialize(new { msgtype = "markdown", markdown = new { content } });
+                using var response = await Http.PostAsync(webhook,
+                    new StringContent(payload, Encoding.UTF8, "application/json"));
+                if (!response.IsSuccessStatusCode)
+                    _logger.LogWarning("Alert WeCom delivery failed: {Status}", (int)response.StatusCode);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Alert WeCom delivery failed");
+            }
+        }
+    }
+
     private async Task SendEmailAsync(RenderJob job, List<(string File, string Label)> files)
     {
         using var message = new MailMessage { From = new MailAddress(_options.From!), Subject = Subject(job) };

@@ -513,6 +513,61 @@ public sealed class MetricDefinition : IDefinition
     public bool IsDerived => !IsSql && !string.IsNullOrWhiteSpace(Expression);
 }
 
+/// <summary>
+/// A metric threshold alert: evaluate one scalar metric on a daily/weekly/monthly rhythm and
+/// notify when it crosses the threshold. Reuses the schedule clock and the notification channels.
+/// </summary>
+public sealed class AlertDefinition : IDefinition
+{
+    public string Id { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string Project { get; set; } = ProjectDefaults.DefaultName;
+
+    /// <summary>Folder inside the project; null / empty means 未分类.</summary>
+    public string? Folder { get; set; }
+
+    /// <summary>Scalar metric to watch.</summary>
+    public string MetricId { get; set; } = "";
+
+    /// <summary>&gt; | &gt;= | &lt; | &lt;= | = | !=</summary>
+    public string Operator { get; set; } = ">";
+
+    public double Threshold { get; set; }
+
+    /// <summary>daily | weekly | monthly</summary>
+    public string Frequency { get; set; } = "daily";
+
+    public int DayOfWeek { get; set; } = 1;
+    public int DayOfMonth { get; set; } = 1;
+
+    /// <summary>Local time of day, HH:mm.</summary>
+    public string Time { get; set; } = "08:30";
+
+    /// <summary>none | current-day | previous-day | current-week | previous-week | current-month | previous-month</summary>
+    public string PeriodMode { get; set; } = "none";
+
+    public Dictionary<string, string> Params { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
+    public List<string> Emails { get; set; } = new();
+    public List<string> WeComWebhooks { get; set; } = new();
+
+    /// <summary>Notify only when the state changes (ok → firing, firing → ok) instead of every run.</summary>
+    public bool NotifyOnChangeOnly { get; set; } = true;
+
+    public bool Enabled { get; set; } = true;
+
+    public DateTime? LastRunAt { get; set; }
+
+    /// <summary>ok | firing | failed</summary>
+    public string? LastStatus { get; set; }
+    public double? LastValue { get; set; }
+    public string? LastMessage { get; set; }
+    public DateTime? LastNotifiedAt { get; set; }
+
+    public int Version { get; set; }
+    public DateTime UpdatedAt { get; set; } = DateTime.Now;
+}
+
 /// <summary>A scheduled report: generate a template on a daily/weekly/monthly rhythm and push it out.</summary>
 public sealed class ScheduleDefinition : IDefinition
 {

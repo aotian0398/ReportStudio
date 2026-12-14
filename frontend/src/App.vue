@@ -338,6 +338,7 @@ type ProjectNode = {
   dashboards: number
   parameters: number
   schedules: number
+  alerts: number
   isDefault: boolean
 }
 
@@ -376,6 +377,7 @@ const projectKinds: { key: keyof ProjectNode; title: string; path: string; icon:
   { key: 'dashboards', title: '看板', path: '/dashboards', icon: 'mdi-monitor-dashboard' },
   { key: 'parameters', title: '参数', path: '/parameters', icon: 'mdi-tune-variant' },
   { key: 'schedules', title: '定时任务', path: '/schedules', icon: 'mdi-clock-outline' },
+  { key: 'alerts', title: '告警', path: '/alerts', icon: 'mdi-bell-alert-outline' },
 ]
 
 async function loadProjectTree() {
@@ -408,6 +410,7 @@ function kindFolderKey(key: string) {
     dashboards: 'dashboard',
     parameters: 'parameter',
     schedules: 'schedule',
+    alerts: 'alert',
   }
   return map[key] || key
 }
@@ -429,6 +432,7 @@ const allSections: NavSection[] = [
       { title: '看板', to: '/dashboards', icon: 'mdi-monitor-dashboard' },
       { title: '生成报告', to: '/generate', icon: 'mdi-play-circle-outline' },
       { title: '定时任务', to: '/schedules', icon: 'mdi-clock-outline' },
+      { title: '告警', to: '/alerts', icon: 'mdi-bell-alert-outline' },
     ],
   },
   {

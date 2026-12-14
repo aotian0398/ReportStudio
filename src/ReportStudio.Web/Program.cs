@@ -76,6 +76,7 @@ builder.Services.AddHostedService(sp => sp.GetRequiredService<RenderWorker>());
 builder.Services.AddHostedService<CleanupService>();
 builder.Services.AddHostedService<QueueMonitorService>();
 builder.Services.AddHostedService<ReportStudio.Scheduling.ScheduleWorker>();
+builder.Services.AddHostedService<ReportStudio.Scheduling.AlertWorker>();
 
 builder.Services.AddScoped<TenantContext>();
 builder.Services.AddScoped(sp => sp.GetRequiredService<TenantContext>().Paths);
@@ -183,6 +184,7 @@ app.MapTenantApi();
 app.MapDashboardApi();
 app.MapScheduleApi();
 app.MapFolderApi();
+app.MapAlertApi();
 app.MapGet("/api/health", (IJobQueue queue, RenderWorker worker) =>
 {
     IReadOnlyDictionary<string, long>? counts = null;

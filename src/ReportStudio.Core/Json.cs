@@ -65,6 +65,7 @@ public sealed class ReportStore
     public List<ProjectDefinition> Projects { get; private set; } = new();
     public List<ParameterDefinition> Parameters { get; private set; } = new();
     public List<ScheduleDefinition> Schedules { get; private set; } = new();
+    public List<AlertDefinition> Alerts { get; private set; } = new();
 
     /// <summary>Reloads every definition from the repository, replacing the in-memory lists.</summary>
     public void Reload()
@@ -80,6 +81,7 @@ public sealed class ReportStore
             Projects = Materialize<ProjectDefinition>(documents, DefinitionKind.Project);
             Parameters = Materialize<ParameterDefinition>(documents, DefinitionKind.Parameter);
             Schedules = Materialize<ScheduleDefinition>(documents, DefinitionKind.Schedule);
+            Alerts = Materialize<AlertDefinition>(documents, DefinitionKind.Alert);
 
             // Existing data only carries a project *name*; register one project per name so the
             // sidebar can list them without rewriting any definition.
@@ -113,6 +115,11 @@ public sealed class ReportStore
         SaveCore(DefinitionKind.Schedule, definition, Schedules);
 
     public bool DeleteSchedule(string id) => DeleteCore(DefinitionKind.Schedule, Schedules, id);
+
+    public AlertDefinition Save(AlertDefinition definition) =>
+        SaveCore(DefinitionKind.Alert, definition, Alerts);
+
+    public bool DeleteAlert(string id) => DeleteCore(DefinitionKind.Alert, Alerts, id);
 
     public bool DeleteDataSource(string id) => DeleteCore(DefinitionKind.DataSource, DataSources, id);
 
@@ -151,6 +158,7 @@ public sealed class ReportStore
             Collect("dashboard", Dashboards);
             Collect("parameter", Parameters);
             Collect("schedule", Schedules);
+            Collect("alert", Alerts);
         }
         return result;
     }
@@ -177,6 +185,8 @@ public sealed class ReportStore
                     return Move(Parameters, id, target, Save);
                 case DefinitionKind.Schedule:
                     return Move(Schedules, id, target, Save);
+                case DefinitionKind.Alert:
+                    return Move(Alerts, id, target, Save);
                 default:
                     return false;
             }
@@ -212,6 +222,7 @@ public sealed class ReportStore
                 DefinitionKind.Dashboard => Rename(Dashboards, Save),
                 DefinitionKind.Parameter => Rename(Parameters, Save),
                 DefinitionKind.Schedule => Rename(Schedules, Save),
+                DefinitionKind.Alert => Rename(Alerts, Save),
                 _ => 0
             };
         }
@@ -294,7 +305,7 @@ public sealed class ReportStore
     public sealed record ProjectSummary(
         string Id, string Name, string? Description, bool IsDefault, int Total,
         int Datasources, int Metrics, int Tables, int Templates, int Dashboards, int Parameters,
-        int Schedules, DateTime UpdatedAt);
+        int Schedules, int Alerts, DateTime UpdatedAt);
 
     public List<ProjectSummary> ProjectSummaries()
     {
@@ -308,11 +319,13 @@ public sealed class ReportStore
             var dashboards = Dashboards.Count(item => SameProject(item.Project, project.Id));
             var parameters = Parameters.Count(item => SameProject(item.Project, project.Id));
             var schedules = Schedules.Count(item => SameProject(item.Project, project.Id));
+            var alerts = Alerts.Count(item => SameProject(item.Project, project.Id));
             summaries.Add(new ProjectSummary(
                 project.Id, project.Name, project.Description,
                 string.Equals(project.Id, ProjectDefaults.DefaultName, StringComparison.OrdinalIgnoreCase),
-                datasources + metrics + tables + templates + dashboards + parameters + schedules,
-                datasources, metrics, tables, templates, dashboards, parameters, schedules, project.UpdatedAt));
+                datasources + metrics + tables + templates + dashboards + parameters + schedules + alerts,
+                datasources, metrics, tables, templates, dashboards, parameters, schedules, alerts,
+                project.UpdatedAt));
         }
         return summaries
             .OrderByDescending(project => string.Equals(project.Id, ProjectDefaults.DefaultName, StringComparison.Ordinal))
@@ -433,6 +446,8 @@ public sealed class ReportStore
             Reassign(DefinitionKind.Parameter, item, to);
         foreach (var item in Schedules.Where(item => SameProject(item.Project, from)))
             Reassign(DefinitionKind.Schedule, item, to);
+        foreach (var item in Alerts.Where(item => SameProject(item.Project, from)))
+            Reassign(DefinitionKind.Alert, item, to);
     }
 
     private void Reassign<T>(DefinitionKind kind, T definition, string project) where T : class, IDefinition

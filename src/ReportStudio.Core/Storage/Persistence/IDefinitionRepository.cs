@@ -13,7 +13,8 @@ public enum DefinitionKind
     Dashboard,
     Project,
     Parameter,
-    Schedule
+    Schedule,
+    Alert
 }
 
 /// <summary>

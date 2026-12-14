@@ -480,9 +480,25 @@
           </v-card-text>
         </v-card>
 
+        <!-- 告警 -->
+        <v-card id="alerts" class="help-section" variant="outlined">
+          <v-card-title>11. 指标告警</v-card-title>
+          <v-card-text>
+            <p>入口：左侧「告警」。按天 / 周 / 月检查一个标量指标是否越过阈值，异常时通知。</p>
+            <ul class="help-list">
+              <li>条件支持 <code>&gt;</code> <code>&gt;=</code> <code>&lt;</code> <code>&lt;=</code> <code>=</code> <code>!=</code>；
+                  序列度量（带分组字段）不能用于告警。</li>
+              <li>频率与报告期和定时任务一致，报告期会写入 <code>period</code> 参数。</li>
+              <li>默认「仅在状态变化时通知」：正常→告警发一次、告警→恢复发一次；关闭后每次触发都通知。</li>
+              <li>列表显示上次结果（告警 / 正常 / 失败）和当前值，可随时「立即检测」。</li>
+              <li>通知走邮件和企业微信群机器人；未配置邮件时仍会评估并记录状态。</li>
+            </ul>
+          </v-card-text>
+        </v-card>
+
         <!-- 租户与成员 -->
         <v-card id="tenants" class="help-section" variant="outlined">
-          <v-card-title>11. 租户与成员</v-card-title>
+          <v-card-title>12. 租户与成员</v-card-title>
           <v-card-text>
             <p>每个客户是一个独立租户，数据源、度量值、表格、模板、看板、任务和快照都互相隔离。</p>
 
@@ -515,7 +531,7 @@
 
         <!-- FAQ -->
         <v-card id="faq" class="help-section" variant="outlined">
-          <v-card-title>12. 常见问题</v-card-title>
+          <v-card-title>13. 常见问题</v-card-title>
           <v-card-text>
             <h3>新账号为什么会看到设备巡检样例？</h3>
             <p>
@@ -570,7 +586,7 @@
 
         <!-- 联系 -->
         <v-card id="contact" class="help-section" variant="outlined">
-          <v-card-title>13. 联系支持</v-card-title>
+          <v-card-title>14. 联系支持</v-card-title>
           <v-card-text>
             <p>遇到问题请联系平台管理员：</p>
             <p class="help-contact">
@@ -599,6 +615,7 @@ const toc = [
   { id: 'parameters', title: '项目与参数' },
   { id: 'dashboards', title: '看板设计' },
   { id: 'schedules', title: '定时任务与推送' },
+  { id: 'alerts', title: '指标告警' },
   { id: 'tenants', title: '租户与成员' },
   { id: 'faq', title: '常见问题' },
   { id: 'contact', title: '联系支持' },
