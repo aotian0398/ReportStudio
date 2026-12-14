@@ -41,6 +41,13 @@ public sealed class XlsxService
     /// <summary>Row-security role of the current caller (null for API keys / scheduled renders).</summary>
     private string? Role => _security?.Role;
 
+    /// <summary>Row-security clauses that apply to the current caller for a datasource.</summary>
+    public IReadOnlyList<string> RowSecurityClauses(DataSourceDefinition source) =>
+        Security.RowSecurity.Clauses(source, Role);
+
+    /// <summary>Runs an aggregate query on a database datasource (metric push-down path).</summary>
+    public TableData QueryDatabase(DataSourceDefinition source, string sql) => _database.Query(source, sql);
+
     public WorkbookInfo Inspect(string reference)
     {
         using var lease = _files.Lease(reference);

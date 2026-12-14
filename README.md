@@ -199,6 +199,24 @@ DataSourceProviders.Register(new SqlServerProvider());
 注册后自动生效：类型规范化（`mssql` → `sqlserver`）、前端下拉（`GET /api/datasources/providers`）、
 筛选/预聚合下推、表清单、列类型映射都会走新方言。
 
+### 指标聚合下推
+
+数据源是数据库、且指标足够简单时，聚合会**直接在数据库里算**，不再把整表读进内存：
+
+```sql
+-- 指标「数量合计 = sum(qty)」实际发给数据库的查询
+SELECT SUM(CAST("qty" AS DOUBLE)) AS val
+FROM (SELECT * FROM (SELECT * FROM "sales") AS __rs_src
+      WHERE "company" = '浦东') AS __rs_agg
+```
+
+- 适用：`sum / count / countdistinct / avg / min / max`，可带指标筛选与分组（分组指标返回分类序列）；
+- 指标的筛选条件会合并进数据源的过滤条件，参数、多选 `IN`、可选参数「全部」都沿用同一套翻译；
+- 行级安全（RLS）的规则同样会被带上；
+- **不适用时自动回退**到原来的「读取后在 DuckDB 里聚合」：数据源配了计算列、WHERE 片段、自定义 SQL、
+  预聚合，或指标配置了自定义排序、用了 `concat` 等非简单聚合——行为与结果不变，只是慢一些；
+- 结果与回退路径一致（有对比测试覆盖）。
+
 ### 读取与安全
 
 - 数据库数据会读入内存中的 DuckDB，之后的列选择、行过滤、度量和表格计算与 Excel 数据源完全一致。

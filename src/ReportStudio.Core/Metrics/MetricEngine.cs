@@ -168,6 +168,9 @@ public sealed class MetricEngine
             throw new InvalidOperationException($"度量值「{metric.Name}」没有选择数据源。");
         var source = _store.DataSources.FirstOrDefault(d => d.Id == metric.SourceId)
                      ?? throw new InvalidOperationException($"数据源不存在：{metric.SourceId}");
+        // Fast path: aggregate inside the database instead of materialising every row.
+        if (TryPushed(metric, source, parameters, out var pushed)) return pushed;
+
         var table = _xlsx.Read(source, parameters);
         var tableName = db.EnsureTable(source.Id, table);
 
@@ -215,6 +218,63 @@ public sealed class MetricEngine
             Value = raw,
             Display = ValueFormatter.Format(raw, metric.Format)
         };
+    }
+
+    /// <summary>
+    /// Runs the aggregated query on the source database when the metric is simple enough; returns
+    /// false (and the caller falls back to the in-memory aggregation) otherwise.
+    /// </summary>
+    private bool TryPushed(MetricDefinition metric, DataSourceDefinition source,
+        IReadOnlyDictionary<string, string>? parameters, out MetricResult? result)
+    {
+        result = null;
+        var sql = MetricSqlPushdown.TryBuild(source, metric, parameters, _store.ParameterTypes(metric.Project),
+            _store.OptionalParameterNames(metric.Project), _xlsx.RowSecurityClauses(source), out _);
+        if (sql is null) return false;
+
+        var rows = _xlsx.QueryDatabase(source, sql);
+        if (rows.Rows.Count == 0)
+        {
+            result = metric.IsSeries
+                ? new MetricResult
+                {
+                    Id = metric.Id, Name = metric.Name, IsSeries = true, Value = 0,
+                    Display = "0 个分类", Series = new MetricSeries { Name = metric.Name }
+                }
+                : new MetricResult
+                {
+                    Id = metric.Id, Name = metric.Name, Value = 0d,
+                    Display = ValueFormatter.Format(0d, metric.Format)
+                };
+            return true;
+        }
+
+        if (metric.IsSeries)
+        {
+            var categories = rows.Rows.Select(row => Convert.ToString(row[0], CultureInfo.InvariantCulture) ?? "").ToList();
+            var values = rows.Rows.Select(row => ToNumber(row[1], metric.Name)).ToList();
+            result = new MetricResult
+            {
+                Id = metric.Id,
+                Name = metric.Name,
+                IsSeries = true,
+                Value = values.Count,
+                Display = $"{categories.Count} 个分类",
+                Series = new MetricSeries { Name = metric.Name, Categories = categories, Values = values }
+            };
+            return true;
+        }
+
+        var scalar = rows.Rows[0][0];
+        var number = scalar is null ? 0d : Convert.ToDouble(scalar, CultureInfo.InvariantCulture);
+        result = new MetricResult
+        {
+            Id = metric.Id,
+            Name = metric.Name,
+            Value = number,
+            Display = ValueFormatter.Format(number, metric.Format)
+        };
+        return true;
     }
 
     private static string ValueSql(string agg, string? field) => agg.ToLowerInvariant() switch

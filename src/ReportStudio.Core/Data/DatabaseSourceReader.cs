@@ -224,12 +224,45 @@ public sealed class DatabaseSourceReader
     /// </summary>
     public static string DescribePushDown(DataSourceDefinition source,
         IReadOnlyDictionary<string, string>? parameters = null,
-        IReadOnlyDictionary<string, string>? types = null, IReadOnlySet<string>? optional = null)
+        IReadOnlyDictionary<string, string>? types = null, IReadOnlySet<string>? optional = null,
+        IReadOnlyList<string>? rowSecurity = null)
     {
         var baseSql = string.IsNullOrWhiteSpace(source.DbSql)
             ? $"SELECT * FROM {QuoteTable(source, source.Table ?? "t")}"
             : source.DbSql!;
-        return PushDown(source, baseSql, parameters, types, optional);
+        return PushDown(source, baseSql, parameters, types, optional, rowSecurity);
+    }
+
+    /// <summary>
+    /// Runs an arbitrary (already validated) aggregate query against the source and returns the
+    /// rows. Used by the metric push-down path so a big table never has to be materialised.
+    /// </summary>
+    public TableData Query(DataSourceDefinition source, string sql)
+    {
+        using var connection = CreateConnection(source);
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        command.CommandTimeout = 60;
+
+        using var reader = command.ExecuteReader(CommandBehavior.SequentialAccess);
+        var table = new TableData { Name = source.Name };
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        for (var i = 0; i < reader.FieldCount; i++)
+            table.Columns.Add(new ColumnInfo
+            {
+                Name = MakeUnique(reader.GetName(i), seen),
+                Type = MapType(reader.GetFieldType(i))
+            });
+
+        while (reader.Read())
+        {
+            var row = new object?[reader.FieldCount];
+            for (var i = 0; i < reader.FieldCount; i++)
+                row[i] = ConvertValue(reader.IsDBNull(i) ? null : reader.GetValue(i), table.Columns[i].Type);
+            table.Rows.Add(row);
+        }
+        return table;
     }
 
     private static string NormalizeOperator(string op) => op == "<>" ? "!=" : op;
