@@ -1,5 +1,10 @@
 # 报告工坊 · ReportStudio
 
+[English](README.en.md) | 简体中文
+
+[![CI](https://github.com/lt/ReportStudio/actions/workflows/ci.yml/badge.svg)](https://github.com/lt/ReportStudio/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+
 面向政企 / 电力 / 集团的**报表交付自动化平台**。它把「每周、每月那份固定版式的报告」从人工填数变成自动生成：
 
 - 把 Excel / 数据库里的口径固化成**定义**（数据源 → 度量值 → 表格），改一次全局生效；
@@ -95,7 +100,7 @@
 - [看板](#看板) · [图表类型](#图表类型) · [图表联动（交叉筛选）](#图表联动交叉筛选)
 - [定时任务与推送](#定时任务与推送) · [指标告警](#指标告警)
 - [行级安全（RLS）](#行级安全rls) · [多租户与部署形态](#多租户与部署形态) · [存储后端（JSON / PostgreSQL）](#存储后端json--postgresql)
-- [部署说明](#部署说明) · [API](#api) · [项目结构](#项目结构) · [已知限制](#已知限制) · [测试](#测试)
+- [部署说明](#部署说明) · [API](#api) · [项目结构](#项目结构) · [已知限制](#已知限制) · [测试](#测试) · [许可证](#许可证)
 
 ## 核心概念
 
@@ -265,7 +270,7 @@ flowchart TB
 启动后端：
 
 ```powershell
-cd D:\work\ReportStudio
+cd ReportStudio
 dotnet build
 dotnet run --project src\ReportStudio.Web
 ```
@@ -1690,8 +1695,7 @@ After=network.target
 
 [Service]
 WorkingDirectory=/opt/reportstudio
-ExecStart=/usr/bin/dotnet /opt/reportstudio/ReportStudio.Web.dll
-Environment=ASPNETCORE_URLS=http://127.0.0.1:5080
+ExecStart=/usr/bin/dotnet /opt/reportstudio/ReportStudio.Web.dll --urls http://127.0.0.1:5080
 Environment=DataDir=/var/lib/reportstudio
 Environment=TZ=Asia/Shanghai
 Environment=Auth__AdminToken=change-me
@@ -1721,6 +1725,7 @@ server {
 
 注意事项：
 
+- 监听地址用命令行的 `--urls` 传入（见上面的 `ExecStart`）。`appsettings.json` 里的 `Urls` 优先于环境变量 `ASPNETCORE_URLS`，只设置 `Environment=ASPNETCORE_URLS=…` 不会生效，服务仍会监听 5188；
 - `DataDir` 必须显式设为绝对路径（默认值 `../../data` 是相对项目目录的），并保证运行账号可读写；`data/system/` 里是租户表和签名密钥，必须备份。
 - 时区建议设为 `TZ=Asia/Shanghai`，否则报告里的“生成时间”和快照时间会是 UTC。
 - 从 Windows 迁移 `data/` 时：数据源文件路径现在同时接受 `\` 和 `/`，新写入的相对路径统一用 `/`；上传的 xlsx 文件本身要一起复制到对应租户的 `data/uploads/` 下。
@@ -1810,3 +1815,7 @@ yarn build                       # 或 npm run build
 
 - 如果 `yarn dev` / `yarn build` 报 `Cannot find module ...\node_modules\vite\bin\vite.js`（或 `vue-tsc\bin\vue-tsc.js`），说明 `node_modules` 是从别处拷来的、丢了各依赖包的 `bin/` 目录。`yarn install --frozen-lockfile` 会认为"已是最新"而不修复，执行 **`yarn install --force`** 即可（本仓库已用该命令修复过一次）。
 - `vite` 默认绑定 `localhost`（本机解析为 IPv6 `::1`），用 <http://localhost:5173> 访问；想用 `127.0.0.1` 访问需加参数：`yarn dev --host 127.0.0.1`。
+
+## 许可证
+
+本项目基于 [MIT 许可证](LICENSE) 开源：可自由使用、修改、分发（含商业用途），须在副本中保留版权声明与许可声明。

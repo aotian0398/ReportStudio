@@ -1,0 +1,303 @@
+# ReportStudio
+
+[English](README.en.md) | [简体中文](README.md)
+
+[![CI](https://github.com/lt/ReportStudio/actions/workflows/ci.yml/badge.svg)](https://github.com/lt/ReportStudio/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+
+**ReportStudio** (报告工坊) is a self-hosted platform that automates recurring report delivery for enterprises, utilities and government organizations. It turns "that weekly or monthly report with the fixed layout" from manual number-crunching into an automatic job:
+
+- Definitions are captured once (data source → metric → table) and reused everywhere. Change a definition and every report that uses it follows.
+- "Last period" and "same period last year" become repeatable snapshot comparisons.
+- Deliverables are templates (Word, PowerPoint, HTML). The layout is preserved; only the numbers change.
+- Reports are generated and delivered automatically on a daily, weekly or monthly schedule, and a metric that crosses a threshold raises an alert.
+
+It is deliberately not an exploratory BI tool. It focuses on metric governance, auditability, layout fidelity and periodic delivery.
+
+> The full reference documentation is written in Chinese — see [README.md](README.md). This page is an English overview of the same project. The web interface is in Chinese.
+
+## At a glance
+
+**30-second demo: pick a template → fill in the parameters → submit → download**
+
+![Generating a report](docs/images/demo-generate.gif)
+
+| Data sources | Metrics (with folders and colour rules) |
+| --- | --- |
+| ![Data sources](docs/images/datasources.png) | ![Metrics](docs/images/metrics.png) |
+
+| Dashboard designer (number, chart, table and text cards) | Exported offline HTML |
+| --- | --- |
+| ![Dashboard designer](docs/images/dashboard-designer.png) | ![Dashboard export](docs/images/dashboard-export.png) |
+
+**A generated Word report (first page)**
+
+![Word report](docs/images/word-report.png)
+
+The report above was generated from the bundled sample template (DOCX → PDF → screenshot). The report number and the reporting period come from parameters, the figures in the body ("186 台 / 153 台 / 82.26%") come from metrics, and the detail table is expanded by a `{{#t:…}}` loop.
+
+## Feature overview
+
+| Module | Capabilities |
+| --- | --- |
+| Data access | Excel (`.xlsx` / `.xlsm`, multi-file merge), MySQL / MariaDB, PostgreSQL, SQLite, derived SQL data sources, hand-typed tables |
+| Data preparation | Column type overrides, computed columns, column selection, row filters, WHERE fragments, custom SQL, filter / pre-aggregation / metric pushdown |
+| Metrics | Sum, count, distinct count, average, min / max, concat, first / last; filters, grouping into series, derived expressions (27+ functions), SQL metrics |
+| Tables | Detail and grouped summary tables, multi-source joins, tables built on other tables, SQL mode, expression columns, totals rows, previous-period / year-on-year comparison columns, column widths and order, conditional colouring |
+| Report delivery | Word tags, table loops and native charts; HTML; PPTX; conditional prefixes and suffixes, conditional font colour, snapshot comparison |
+| Dashboards | Multiple canvases, 6 card types, 13 chart types, parameter input cards, cross-chart filtering (multi-select, across canvases), offline HTML / PDF / PNG export |
+| Automation | Schedules (daily / weekly / monthly: generate a report and deliver it by email or WeCom), metric threshold alerts (including period comparisons) |
+| Enterprise | Multi-tenancy, projects and folders, project-level parameters, row-level security, platform users and API keys, rate limiting, job and snapshot history |
+| Interface | Vue 3 + Vuetify, light / dark / system themes, accent colours, optional "liquid glass" skin |
+
+## Core concepts
+
+```
+Project (optionally organised in folders)
+  ├─ Parameters   Project-level variables, referenced in SQL as {{p:Name}}
+  ├─ Data source  Excel / database / derived SQL / hand-typed → one typed table
+  ├─ Metric       An aggregation over a data source: sum / count / avg / …, with filters, grouping or expressions
+  ├─ Table        A detail or grouped result set; templates and dashboards share the same definition
+  ├─ Template     Word / PPTX / HTML; tags reference metrics, tables, parameters and snapshots
+  ├─ Dashboard    Cards on one or more canvases; exported as HTML / PDF / PNG
+  ├─ Schedule     Generate and deliver a report on a daily / weekly / monthly rhythm
+  └─ Alert        Watch one scalar metric and notify when it crosses a threshold
+```
+
+Generating a report = choose a template + fill in the parameters + choose a reporting period → render job → compute metrics and tables → replace the template tags → write a snapshot → produce the files.
+
+## Architecture
+
+```mermaid
+flowchart LR
+  UI["Browser<br/>Vue 3 + Vuetify"] --> API["ASP.NET Core 9<br/>Minimal API, auth, rate limiting"]
+  API --> CORE["ReportStudio.Core<br/>data sources, metrics, tables, rendering, snapshots"]
+  SCHED["Schedule and alert workers"] --> CORE
+  CORE --> DB[("MySQL / PostgreSQL / SQLite<br/>Excel files")]
+  CORE --> STORE[("Definitions, jobs, snapshots<br/>JSON or PostgreSQL")]
+  CORE --> FILES[("Templates, reports, uploads<br/>local file store")]
+  CORE --> NOTIFY["Email / WeCom notifications"]
+```
+
+- **The engine layer has no HTTP dependency.** The same `MetricEngine` and `TableEngine` serve previews, dashboards, template rendering and alerts, so the numbers in a preview and in a report cannot diverge.
+- **One process.** The API, the render worker, the scheduler and the alert workers run in a single ASP.NET Core process.
+- **One in-memory DuckDB session per request or render.** User-written SQL runs there, with external access disabled.
+- **Two storage backends.** JSON files (the default, for a single instance) or PostgreSQL (definitions, jobs and snapshots shared across instances; render jobs are claimed with `FOR UPDATE SKIP LOCKED`).
+
+## Quick start
+
+### Requirements
+
+- Windows 10/11, Linux or macOS. PDF output needs Microsoft Word or LibreOffice. Regenerating the sample template needs Windows and Word.
+- .NET 9 SDK or later. The project targets `net9.0` and sets `RollForward=LatestMajor`, so it also runs on newer runtimes.
+- Node.js 20 or later, only if you change the frontend. The compiled frontend is committed in `src/ReportStudio.Web/wwwroot`.
+
+### Run
+
+```bash
+cd ReportStudio
+dotnet build
+dotnet run --project src/ReportStudio.Web
+```
+
+Open <http://localhost:5188>:
+
+1. Click **立即注册** (Register) to create an account. **The first registered account becomes the platform administrator.**
+2. Later sign-ins use email and password. The session is kept in an HttpOnly cookie.
+3. Scripts use an API key (`Authorization: Bearer <key>`). The key of the default tenant is written to `data/system/bootstrap.api-key` on first start.
+
+The port comes from `Urls` in `src/ReportStudio.Web/appsettings.json` and can be overridden:
+
+```bash
+dotnet run --project src/ReportStudio.Web --urls http://localhost:8080
+```
+
+On first start a `data/` directory is created:
+
+```
+data/
+  system/
+    tenants.json          tenants, members and key hashes
+    platform-users.json   platform accounts
+    bootstrap.api-key     API key of the default tenant (written once)
+    signing.key           secret used to sign download links
+  tenants/default/
+    data/
+      datasources.json    definitions (metrics, tables, templates, dashboards …)
+      snapshots/          report snapshots, by template and period
+      templates/          uploaded templates (docx / html / pptx)
+      uploads/            uploaded xlsx / sqlite files
+      reports/            generated reports
+    samples/              sample data
+```
+
+### Frontend development
+
+```bash
+cd frontend
+yarn install --frozen-lockfile
+yarn dev      # Vite dev server on http://localhost:5173, proxies /api to :5188
+yarn build    # writes src/ReportStudio.Web/wwwroot — commit the result
+```
+
+> `wwwroot` is committed and served by the backend. After changing `frontend/`, rebuild and commit `wwwroot` as well.
+
+## Using it
+
+1. **Data source.** Upload an `.xlsx` file (or connect a database, write SQL over other data sources, or type a small table by hand), choose the sheet and header row, and preview the data.
+2. **Metric.** Choose a data source and an aggregation, with optional filters. For ratios, use a derived metric such as `[m_pass] / [m_total]`.
+3. **Table** (optional). Build a filtered detail list or a grouped summary that several templates can reuse.
+4. **Template.** Prepare a Word, HTML or PowerPoint file with tags, upload it, and run **扫描** (Scan) to check that every tag resolves.
+5. **Generate.** Pick a template, choose the output formats (DOCX / PDF / PPTX / HTML), fill in the parameters and submit. Reports render in the background; previews and downloads use signed links that expire.
+
+Data sources, metrics, tables and templates are grouped by **project**.
+
+## Data sources
+
+| Type | ID | How it is read |
+| --- | --- | --- |
+| Excel | `excel` | Uploaded or workspace file: multiple sheets, multi-level headers, merged cells, total-row handling, multi-file merge, column type overrides |
+| MySQL / MariaDB | `mysql` | Connection string: pick a table or write a read-only query |
+| PostgreSQL | `postgres` | Connection string: same as MySQL |
+| SQLite | `sqlite` | Uploaded `.db` file or connection string |
+| Derived | `derived` | SQL over one or more other data sources, executed in DuckDB |
+| Hand-typed | `inline` | Columns and rows typed in the UI |
+
+Adding a database type means implementing `IDatabaseProvider` and `ISqlDialect` and registering the provider; the reader, the API and the frontend pick it up automatically.
+
+**Pushdown.** For database sources, row filters, row-level security rules and optional pre-aggregation (`GROUP BY`) are translated into SQL, so only the rows that are needed leave the database. Simple metrics (`sum`, `count`, `countDistinct`, `avg`, `min`, `max`) are aggregated inside the database; anything more complex falls back to in-memory aggregation with the same results.
+
+## Template tags (Word)
+
+| Tag | Where | Purpose |
+| --- | --- | --- |
+| `{{m:ID}}` | Body, header, footer | Inline metric |
+| `{{m:ID\|format}}` | Body, header, footer | Inline metric with a format override, e.g. `{{m:m_rate\|0.00%}}` |
+| `{{m:ID\|>0:up\|<0:down\|0.00}}` | Body | Conditional prefix; `pre:` and `post:` add fixed text |
+| `{{p:name}}` | Anywhere | Template parameter |
+| `{{now\|yyyy-MM-dd}}` | Anywhere | Current date and time |
+| `{{#t:ID}}` | Template row of a table | Marks the row that is repeated for every data row |
+| `{{t:ID.field}}` | Template row | Value of the current row |
+| `{{t:ID.__index}}` | Template row | Row number, starting at 1 |
+| `{{prev:ID}}` / `{{yoy:ID}}` | Body | Value in the previous period / in the same period last year |
+| `{{prevDiff:ID}}` / `{{yoyDiff:ID}}` | Body | Difference to the previous period / to last year |
+| `{{prevPct:ID}}` / `{{yoyPct:ID}}` | Body | Rate of change (default format `0.00%`) |
+| `{{m:ID}}` | Chart series name or chart title | Binds a series metric to a native chart |
+
+- Word often splits one tag across several runs. The renderer recognises tags across runs and keeps the surrounding formatting.
+- Tags can be placed in body text, table cells, headers and footers, but not inside text boxes or content controls.
+- A table loop expands one template row per data row; nested loops are not supported.
+- Conditional font colour: `{{t:table.defects|color:>100=red,<50=green|#,##0}}`, or `rank:top3=red,bottom3=green` to colour the top and bottom rows of a column.
+- Native charts keep their type, colours and legend; only the categories, the values and the embedded workbook are replaced.
+
+**HTML and PPTX templates** use `{{params.name}}`, `{{metric.ID}}` and `{{table.ID}}`. In a PPTX template, a shape that contains only `{{table.ID}}` is replaced by a real table.
+
+## Snapshots and comparisons
+
+Every successful render stores the metrics and tables it used as a snapshot, filed by reporting period (day, week, month, quarter, year or a custom range). Later reports can refer to earlier periods with `{{prev:…}}` and `{{yoy:…}}` tags even after the source files have been replaced, and table definitions can append `_上期` and `_同比` comparison columns. When no matching snapshot exists, the tag renders empty and the job reports a warning instead of inventing a number.
+
+## Dashboards
+
+A dashboard is a free canvas of number, chart, table, text, image and parameter-input cards, with several canvases linked by card clicks. Chart types: bar, horizontal bar, line, area, pie, donut, scatter, bubble, waterfall, funnel, gauge, treemap and heatmap. Charts are drawn as static SVG without a browser-side chart library, so the offline HTML, PDF and PNG exports match what is on screen. Clicking a bar, a pie slice or a heatmap cell filters the other cards on the canvas.
+
+## Schedules and alerts
+
+- **Schedules** generate a template daily, weekly or monthly and deliver it by email (SMTP) or to a WeCom (企业微信) group robot. The reporting period is passed to the template as the `period` parameter.
+- **Alerts** evaluate one scalar metric on the same rhythm and notify when it crosses a threshold — by default only when the state changes. The message can include the previous-period or year-on-year value taken from the snapshots.
+
+## Security and multi-tenancy
+
+- **Tenants.** Each tenant has its own data directory, API key and definitions. Accounts are email and password (hashed with PBKDF2); the first account is the platform administrator. The roles inside a tenant are `Owner` and `Member`.
+- **Authentication.** The console uses an HttpOnly session cookie; scripts use an API key (`Authorization: Bearer rsk_…` or `X-Api-Key`). Only a salted hash of the key is stored.
+- **Row-level security.** A data source can carry role-scoped `WHERE` rules, for example "branch A only sees its own rows". For database sources these rules are pushed down into SQL.
+- **SQL guard rails.** Hand-written SQL must be a single `SELECT` / `WITH` statement (data-source scripts may also use a whitelist of statement types), and DuckDB runs with external access disabled. Use a read-only database account for database sources; connection strings are stored in the tenant's configuration.
+- **Downloads** use HMAC-signed links that expire (after 60 minutes by default).
+- **Rate limits** are 300 requests and 30 render jobs per tenant per minute by default.
+- **Retention** removes reports after 30 days, uploads after 7 days and temporary files after 24 hours (cleaned hourly). Uploads that are still referenced by a data source are kept.
+
+## Configuration
+
+Key settings in `src/ReportStudio.Web/appsettings.json`. Any of them can be overridden with environment variables, for example `Storage__Provider`:
+
+```jsonc
+{
+  "DataDir": "../../data",
+  "Urls": "http://localhost:5188",
+  "Storage": {
+    "Provider": "json",              // json | postgres
+    "Postgres": { "ConnectionString": "", "AutoMigrate": true }
+  },
+  "Auth": { "AdminToken": "" },      // token for /api/admin — or sign in as a platform administrator
+  "Files": { "UrlTtlMinutes": 60 },
+  "Limits": { "RequestsPerMinute": 300, "JobsPerMinute": 30 },
+  "Retention": { "ReportDays": 30, "UploadDays": 7, "JobDays": 30, "TempHours": 24 },
+  "Schedules": { "WorkerEnabled": true, "PollSeconds": 30 },
+  "Alerts": { "WorkerEnabled": true, "PollSeconds": 30 },
+  "Notify": { "Enabled": true, "Smtp": { "Host": "", "Port": 587 } },
+  "Snapshots": { "Enabled": true, "MaxTableRows": 20000, "KeepPerTemplate": 60, "KeepMonths": 24 },
+  "Pdf": { "LibreOfficePath": "", "ChromiumPath": "", "TimeoutSeconds": 120 },
+  "Tenancy": { "SelfSignupCreatesTenant": true, "SeedNewTenants": false }
+}
+```
+
+## Deployment
+
+- Set `DataDir` to an absolute path on persistent storage, and back up `data/system/` (tenants and the signing key) together with the tenant directories.
+- Terminate TLS at a reverse proxy, and set `Auth__AdminToken` to a long random value before exposing the admin API.
+- Pass the listen address on the command line, for example `dotnet ReportStudio.Web.dll --urls http://127.0.0.1:5080`. `Urls` in `appsettings.json` takes precedence over the `ASPNETCORE_URLS` environment variable, so setting that variable alone has no effect and the service keeps listening on port 5188.
+- **PDF**: Microsoft Word (on Windows, through COM) is used when it is available, otherwise LibreOffice in headless mode (`soffice --convert-to pdf`) on Windows, Linux and macOS. Dashboard PDF and PNG export uses headless Chromium, Edge or Chrome.
+- **Several instances**: switch to `Storage:Provider=postgres` so that definitions, jobs and snapshots are shared. Templates, uploads and generated files still need a shared directory that is mounted at the same path on every instance.
+- Set the time zone (for example `TZ=Asia/Shanghai`) so that the timestamps in reports are not written in UTC.
+
+```bash
+# Publish (Linux example)
+cd frontend && yarn install --frozen-lockfile && yarn build && cd ..
+dotnet publish src/ReportStudio.Web -c Release -r linux-x64 --self-contained false -o /opt/reportstudio
+```
+
+If Nginx serves the frontend directly, keep `try_files $uri $uri/ /index.html;` for the single-page-app routes, and proxy `/api` without changing the path prefix.
+
+## Project layout
+
+```
+ReportStudio/
+  src/ReportStudio.Core/     Engine layer: data, metrics, tables, dashboards, docx, rendering, storage, tenancy
+  src/ReportStudio.Web/      ASP.NET Core host: Minimal APIs, auth, render worker, scheduling, notifications
+  frontend/                  Vue 3 + Vuetify single-page app (builds into wwwroot)
+  tests/ReportStudio.Tests/  xUnit tests; they run in temp directories and need no database or Word
+  tools/TemplateSeed/        Regenerates the sample Word template (needs Word)
+  tools/StorageMigrate/      Migrates tenant metadata from JSON to PostgreSQL
+  samples/                   Sample workbook and template
+  docs/articles/             Implementation notes (Chinese; two of them are also available in English)
+```
+
+## Known limitations
+
+- Table loops expand by row. Nested loops, merged template rows and conditional rows are not supported.
+- Charts are data-only: the chart type and its formatting come from the template.
+- Tags must sit in normal paragraphs or table cells — not in text boxes, header images or content controls.
+- Very large tables (multi-source joins, expression columns, totals rows) are still materialised in memory. Narrow them down with filters or pre-aggregation first.
+- HTML templates are placeholder-level (no conditionals or loops), and PPTX support is minimal.
+- PDF conversion is serialised per process, which limits throughput.
+
+## Development
+
+```bash
+dotnet build      # build everything
+dotnet test       # run the test suite
+```
+
+Set `RS_TEST_PG` to a PostgreSQL connection string to also run the storage and queue tests against a real database. Point it at a scratch database, not a production one.
+
+A GitHub Actions workflow (`.github/workflows/ci.yml`) builds the solution and runs the tests on every push and pull request.
+
+## Articles
+
+Implementation notes (Chinese): [docs/articles](docs/articles/README.md). Two of them are also available in English:
+
+- [A Word chart keeps two copies of its data](docs/articles/en/04-word-native-charts.md)
+- [Why setting `w:color` does not change text colour in Word](docs/articles/en/05-word-text-colour-textfill.md)
+
+## License
+
+Released under the [MIT License](LICENSE).
