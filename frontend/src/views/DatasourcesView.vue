@@ -2126,7 +2126,7 @@ onMounted(load)
 
 .inline-grid th,
 .inline-grid td {
-  border-bottom: 1px solid rgba(128, 128, 128, 0.25);
+  border-bottom: 1px solid rgba(var(--rs-neutral-rgb), 0.25);
   padding: 2px 6px;
   text-align: left;
   white-space: nowrap;
@@ -2161,15 +2161,15 @@ onMounted(load)
 
 .column-type-card {
   min-width: 0;
-  border: 1px solid #e5e7eb;
+  border: 1px solid var(--rs-line-200);
   border-radius: 8px;
-  background: #fafafa;
+  background: var(--rs-surface-subtle);
   padding: 6px 8px;
 }
 
 .column-type-name {
   font-size: 12px;
-  color: #374151;
+  color: var(--rs-ink-750);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

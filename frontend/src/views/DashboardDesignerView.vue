@@ -76,19 +76,19 @@
           </template>
           <v-list density="compact">
             <v-list-item @click="exportFile('html', false)">
-              <v-list-item-title>当前画布 · HTML</v-list-item-title>
+              <v-list-item-title>当前画布（HTML）</v-list-item-title>
               <v-list-item-subtitle>单页离线查看</v-list-item-subtitle>
             </v-list-item>
             <v-list-item @click="exportFile('html', true)">
-              <v-list-item-title>全部画布 · HTML</v-list-item-title>
+              <v-list-item-title>全部画布（HTML）</v-list-item-title>
               <v-list-item-subtitle>带画布导航的多页文件</v-list-item-subtitle>
             </v-list-item>
             <v-list-item @click="exportFile('png', false)">
-              <v-list-item-title>当前画布 · 图片（PNG）</v-list-item-title>
+              <v-list-item-title>当前画布（PNG）</v-list-item-title>
               <v-list-item-subtitle>2 倍分辨率，需要服务器有 Chromium / Edge</v-list-item-subtitle>
             </v-list-item>
             <v-list-item @click="exportFile('pdf', false)">
-              <v-list-item-title>当前画布 · PDF</v-list-item-title>
+              <v-list-item-title>当前画布（PDF）</v-list-item-title>
               <v-list-item-subtitle>需要服务器有 Chromium / Edge</v-list-item-subtitle>
             </v-list-item>
           </v-list>
@@ -1478,7 +1478,7 @@ onBeforeUnmount(() => {
   flex-direction: column;
   height: 100vh;
   overflow: hidden;
-  background: #f4f6f9;
+  background: var(--rs-canvas);
 }
 
 .designer-loading {
@@ -1494,8 +1494,8 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 10px;
   padding: 8px 14px;
-  background: #fff;
-  border-bottom: 1px solid #e5e7eb;
+  background: var(--rs-white);
+  border-bottom: 1px solid var(--rs-line-200);
   min-height: 58px;
   flex-wrap: wrap;
 }
@@ -1524,7 +1524,7 @@ onBeforeUnmount(() => {
 }
 
 .preview-edge:hover::after {
-  background: linear-gradient(to bottom, rgba(13, 148, 136, 0.28), rgba(13, 148, 136, 0));
+  background: linear-gradient(to bottom, rgba(var(--rs-teal-600-rgb), 0.28), rgba(var(--rs-teal-600-rgb), 0));
 }
 
 .designer-title {
@@ -1549,7 +1549,7 @@ onBeforeUnmount(() => {
 
 .designer-sub {
   font-size: 12px;
-  color: #94a3b8;
+  color: var(--rs-ink-400);
 }
 
 .canvas-tabs {
@@ -1562,26 +1562,26 @@ onBeforeUnmount(() => {
 }
 
 .canvas-tab {
-  border: 1px solid #e2e8f0;
-  background: #fff;
+  border: 1px solid var(--rs-ink-200);
+  background: var(--rs-white);
   border-radius: 8px;
   padding: 5px 12px;
   font-size: 13px;
-  color: #475569;
+  color: var(--rs-ink-600);
   cursor: pointer;
   white-space: nowrap;
-  transition: all 0.15s ease;
+  transition: border-color 0.15s ease, color 0.15s ease, background-color 0.15s ease;
 }
 
 .canvas-tab:hover {
-  border-color: #0d9488;
-  color: #0d9488;
+  border-color: var(--rs-primary-deep-2);
+  color: var(--rs-primary-deep-2);
 }
 
 .canvas-tab.active {
-  background: #0d9488;
-  border-color: #0d9488;
-  color: #fff;
+  background: var(--rs-primary-deep-2);
+  border-color: var(--rs-primary-deep-2);
+  color: var(--rs-white);
 }
 
 .canvas-tab.add {
@@ -1604,8 +1604,8 @@ onBeforeUnmount(() => {
 .pa-panel {
   width: 176px;
   flex: 0 0 176px;
-  background: #fff;
-  border-right: 1px solid #e5e7eb;
+  background: var(--rs-white);
+  border-right: 1px solid var(--rs-line-200);
   padding: 14px;
   overflow-y: auto;
 }
@@ -1613,7 +1613,7 @@ onBeforeUnmount(() => {
 .panel-title {
   font-size: 13px;
   font-weight: 600;
-  color: #334155;
+  color: var(--rs-ink-700);
   margin: 4px 0 10px;
 }
 
@@ -1624,27 +1624,27 @@ onBeforeUnmount(() => {
   gap: 10px;
   padding: 10px 12px;
   margin-bottom: 8px;
-  border: 1px solid #e2e8f0;
+  border: 1px solid var(--rs-ink-200);
   border-radius: 10px;
-  background: #fff;
-  color: #334155;
+  background: var(--rs-white);
+  color: var(--rs-ink-700);
   font-size: 13px;
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: border-color 0.15s ease, color 0.15s ease, background-color 0.15s ease;
   text-align: left;
 }
 
 .palette-btn:hover {
-  border-color: #0d9488;
-  color: #0d9488;
-  background: #f0fdfa;
+  border-color: var(--rs-primary-active);
+  color: var(--rs-primary-active);
+  background: var(--rs-teal-50);
 }
 
 .panel-hint {
   margin-top: 12px;
   font-size: 12px;
   line-height: 1.7;
-  color: #94a3b8;
+  color: var(--rs-ink-400);
 }
 
 .designer-workspace {
@@ -1656,7 +1656,7 @@ onBeforeUnmount(() => {
   align-items: flex-start;
   justify-content: center;
   position: relative;
-  background-image: radial-gradient(#cbd5e1 1px, transparent 1px);
+  background-image: radial-gradient(var(--rs-ink-300) 1px, transparent 1px);
   background-size: 18px 18px;
 }
 
@@ -1669,7 +1669,7 @@ onBeforeUnmount(() => {
   position: relative;
   overflow: hidden;
   border-radius: 12px;
-  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.12);
+  box-shadow: 0 12px 32px rgba(var(--rs-ink-900-rgb), 0.12);
 }
 
 .canvas-card {
@@ -1682,7 +1682,7 @@ onBeforeUnmount(() => {
 }
 
 .canvas-card.selected {
-  outline: 2px solid #0d9488;
+  outline: 2px solid var(--rs-teal-600);
   outline-offset: 1px;
   border-radius: 8px;
 }
@@ -1701,8 +1701,8 @@ onBeforeUnmount(() => {
   position: absolute;
   width: 10px;
   height: 10px;
-  border: 1.5px solid #0d9488;
-  background: #fff;
+  border: 1.5px solid var(--rs-teal-600);
+  background: var(--rs-white);
   border-radius: 3px;
   pointer-events: auto;
 }
@@ -1721,7 +1721,7 @@ onBeforeUnmount(() => {
   top: 50%;
   left: 50%;
   transform: translate(-50%, -50%);
-  color: #94a3b8;
+  color: var(--rs-ink-400);
   font-size: 14px;
   pointer-events: none;
 }
@@ -1729,8 +1729,8 @@ onBeforeUnmount(() => {
 .props-panel {
   width: 300px;
   flex: 0 0 300px;
-  background: #fff;
-  border-left: 1px solid #e5e7eb;
+  background: var(--rs-white);
+  border-left: 1px solid var(--rs-line-200);
   min-height: 0;
 }
 
@@ -1743,8 +1743,8 @@ onBeforeUnmount(() => {
 .prop-type {
   display: inline-block;
   font-size: 12px;
-  color: #0d9488;
-  background: #f0fdfa;
+  color: var(--rs-primary-active);
+  background: var(--rs-teal-50);
   border-radius: 999px;
   padding: 2px 10px;
   margin-bottom: 12px;
@@ -1772,10 +1772,10 @@ onBeforeUnmount(() => {
 .prop-title {
   font-size: 12px;
   font-weight: 600;
-  color: #64748b;
+  color: var(--rs-ink-500);
   margin: 16px 0 8px;
   padding-top: 10px;
-  border-top: 1px solid #f1f5f9;
+  border-top: 1px solid var(--rs-ink-100);
 }
 
 .prop-actions {
@@ -1784,18 +1784,18 @@ onBeforeUnmount(() => {
   gap: 2px;
   margin-top: 16px;
   padding-top: 10px;
-  border-top: 1px solid #f1f5f9;
+  border-top: 1px solid var(--rs-ink-100);
 }
 
 .image-preview {
   height: 120px;
-  border: 1px dashed #cbd5e1;
+  border: 1px dashed var(--rs-ink-300);
   border-radius: 8px;
   overflow: hidden;
   display: flex;
   align-items: center;
   justify-content: center;
-  background: #f8fafc;
+  background: var(--rs-ink-50);
 }
 
 .image-preview img {
@@ -1806,21 +1806,21 @@ onBeforeUnmount(() => {
 
 .image-empty {
   font-size: 12px;
-  color: #94a3b8;
+  color: var(--rs-ink-400);
 }
 
 .export-mask {
   position: fixed;
   inset: 0;
   z-index: 100;
-  background: rgba(15, 23, 42, 0.32);
+  background: rgba(var(--rs-ink-900-rgb), 0.32);
   display: flex;
   align-items: center;
   justify-content: center;
 }
 
 .export-box {
-  background: #fff;
+  background: var(--rs-white);
   border-radius: 14px;
   padding: 24px 32px;
   display: flex;
@@ -1828,8 +1828,8 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 12px;
   font-size: 14px;
-  color: #334155;
-  box-shadow: 0 20px 50px rgba(15, 23, 42, 0.25);
+  color: var(--rs-ink-700);
+  box-shadow: 0 20px 50px rgba(var(--rs-ink-900-rgb), 0.25);
 }
 
 .is-preview .designer-workspace {
@@ -1837,7 +1837,7 @@ onBeforeUnmount(() => {
 }
 
 .is-preview .canvas {
-  box-shadow: 0 18px 44px rgba(15, 23, 42, 0.16);
+  box-shadow: 0 18px 44px rgba(var(--rs-ink-900-rgb), 0.16);
 }
 
 @media (max-width: 1100px) {

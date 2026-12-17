@@ -138,10 +138,10 @@
                   </div>
                 </template>
                 <span v-else-if="valuesLoading" class="text-caption rs-muted">计算中…</span>
-                <span v-else class="text-caption rs-muted">—</span>
+                <span v-else class="text-caption rs-muted">暂无</span>
               </td>
               <td class="text-medium-emphasis">
-                {{ m.groupBy || '—' }}
+                {{ m.groupBy || '暂无' }}
                 <span v-if="m.format" class="d-block text-caption">{{ m.format }}</span>
               </td>
               <td>
@@ -662,7 +662,7 @@ function metricIconClass(m: any) {
 
 function metricValueFull(item: MetricValue): string {
   if (item.isSeries) return item.display || `${item.seriesCount} 个分类`
-  const text = item.display || (item.value === null || item.value === undefined ? '—' : String(item.value))
+  const text = item.display || (item.value === null || item.value === undefined ? '暂无' : String(item.value))
   return item.unit ? `${text} ${item.unit}` : text
 }
 

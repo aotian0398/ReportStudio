@@ -522,7 +522,7 @@ const pointItems = computed(() => {
       const range = Math.max(b.maxSize - b.minSize, 1e-9)
       r = (p.size || 0) <= 0 ? 4 : 5 + 15 * Math.sqrt(((p.size || 0) - b.minSize) / range)
     }
-    let title = `${p.label} — ${props.xAxis || 'X'}：${compact(p.x)}，${props.yAxis || 'Y'}：${compact(p.y)}`
+    let title = `${p.label}，${props.xAxis || 'X'}：${compact(p.x)}，${props.yAxis || 'Y'}：${compact(p.y)}`
     if (chartType.value === 'bubble' && props.sizeAxis) title += `，${props.sizeAxis}：${compact(p.size || 0)}`
     return { i, x, y, r, title }
   })
@@ -955,11 +955,11 @@ const heatYLabels = computed(() => {
 }
 
 .axis {
-  fill: #94a3b8;
+  fill: var(--rs-ink-400);
 }
 
 .value {
-  fill: #475569;
+  fill: var(--rs-ink-600);
 }
 
 .chart-empty {
@@ -967,7 +967,7 @@ const heatYLabels = computed(() => {
   display: flex;
   align-items: center;
   justify-content: center;
-  color: #94a3b8;
+  color: var(--rs-ink-400);
   font-size: 13px;
 }
 </style>

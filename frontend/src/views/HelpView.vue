@@ -257,7 +257,7 @@
               <li>颜色可写名称（<code>red</code> / <code>green</code> / <code>blue</code> / <code>orange</code> / <code>gray</code>）或 <code>#RRGGBB</code>。</li>
               <li>着色只作用于这一段文字，同一单元格里的其它文字格式不变。</li>
               <li>不想写标签时：表格编辑器每列右侧的调色板按钮可选「前三名标红」「后三名标绿」「大于阈值标红」等预设，
-                  渲染时与标签规则合并生效——冲突时以标签为准；看板的表格卡片也会套用同样的列规则。</li>
+                  渲染时与标签规则合并生效，冲突时以标签为准；看板的表格卡片也会套用同样的列规则。</li>
             </ul>
 
             <h3>参数与时间</h3>
@@ -679,7 +679,7 @@ const toc = [
   padding: 12px 14px;
   border-radius: 8px;
   overflow: auto;
-  font-family: 'Sarasa Mono SC', 'Microsoft YaHei UI', 'MS Gothic', monospace;
+  font-family: var(--rs-font-help);
   font-size: 13px;
   line-height: 1.6;
   background: rgba(var(--v-theme-on-surface), 0.06);
@@ -688,7 +688,7 @@ const toc = [
 .help-tip {
   margin-top: 10px;
   padding: 10px 12px;
-  border-left: 3px solid rgb(var(--v-theme-primary));
+  border: 1px solid rgba(var(--v-theme-primary), 0.35);
   border-radius: 4px;
   background: rgba(var(--v-theme-primary), 0.08);
   color: rgba(var(--v-theme-on-surface), 0.82);
@@ -701,7 +701,7 @@ const toc = [
 }
 
 code {
-  font-family: 'Sarasa Mono SC', 'Microsoft YaHei UI', 'MS Gothic', monospace;
+  font-family: var(--rs-font-help);
   font-size: 0.86em;
   padding: 1px 5px;
   border-radius: 4px;

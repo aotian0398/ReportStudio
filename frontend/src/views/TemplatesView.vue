@@ -207,7 +207,7 @@
                             试算
                           </v-btn>
                         </template>
-                        <span v-else class="rs-muted">—</span>
+                        <span v-else class="rs-muted">暂无</span>
                       </td>
                     </tr>
                   </tbody>

@@ -104,9 +104,9 @@
               <tr v-for="parameter in params" :key="parameter.id">
                 <td>{{ parameter.name }}</td>
                 <td>{{ parameter.type }}</td>
-                <td>{{ parameter.defaultValue || '—' }}</td>
-                <td>{{ (parameter.options || []).join(' / ') || '—' }}</td>
-                <td>{{ parameter.description || '—' }}</td>
+                <td>{{ parameter.defaultValue || '暂无' }}</td>
+                <td>{{ (parameter.options || []).join(' / ') || '暂无' }}</td>
+                <td>{{ parameter.description || '暂无' }}</td>
                 <td class="text-right">
                   <v-btn size="x-small" variant="text" @click="editParam(parameter)">编辑</v-btn>
                   <v-btn size="x-small" variant="text" color="error" @click="removeParam(parameter)">删除</v-btn>

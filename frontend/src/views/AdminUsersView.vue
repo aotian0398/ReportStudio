@@ -103,7 +103,7 @@
                   {{ u.isDisabled ? '已禁用' : '启用' }}
                 </v-chip>
               </td>
-              <td class="text-medium-emphasis">{{ u.defaultTenantId || '—' }}</td>
+              <td class="text-medium-emphasis">{{ u.defaultTenantId || '暂无' }}</td>
               <td class="text-medium-emphasis text-no-wrap">{{ formatDateTime(u.createdAt) }}</td>
               <td>
                 <div class="rs-row-actions">

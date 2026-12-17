@@ -42,14 +42,14 @@
           <td><code v-pre>{{p:</code>{{ parameter.name }}<code v-pre>}}</code></td>
           <td>{{ parameter.project }}</td>
           <td>{{ typeLabel(parameter.type) }}</td>
-          <td>{{ parameter.defaultValue || '—' }}</td>
+          <td>{{ parameter.defaultValue || '暂无' }}</td>
           <td>
             <template v-if="parameter.optionsSource === 'datasource'">
               <v-chip size="x-small" variant="tonal" color="primary">来自 {{ sourceLabel(parameter) }}</v-chip>
             </template>
-            <template v-else>{{ (parameter.options || []).join(' / ') || '—' }}</template>
+            <template v-else>{{ (parameter.options || []).join(' / ') || '暂无' }}</template>
           </td>
-          <td>{{ parameter.description || '—' }}<v-chip v-if="parameter.optional" size="x-small" variant="tonal" class="ml-2">可选</v-chip></td>
+          <td>{{ parameter.description || '暂无' }}<v-chip v-if="parameter.optional" size="x-small" variant="tonal" class="ml-2">可选</v-chip></td>
           <td class="text-right">
             <v-btn size="x-small" variant="text" @click="openEdit(parameter)">编辑</v-btn>
             <v-btn size="x-small" variant="text" color="error" @click="remove(parameter)">删除</v-btn>

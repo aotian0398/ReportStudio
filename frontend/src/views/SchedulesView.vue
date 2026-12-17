@@ -55,7 +55,7 @@
           <td>{{ item.project }}</td>
           <td>{{ item.templateName || item.templateId }}</td>
           <td>{{ frequencyText(item) }}</td>
-          <td>{{ item.nextRunAt ? formatTime(item.nextRunAt) : '—' }}</td>
+          <td>{{ item.nextRunAt ? formatTime(item.nextRunAt) : '暂无' }}</td>
           <td>
             <div class="d-flex ga-1 flex-wrap">
               <v-chip v-if="(item.emails || []).length" size="x-small" variant="tonal" color="primary">

@@ -10,8 +10,8 @@
           <div class="metric" :style="{ alignItems: alignItems, textAlign: card.align }">
             <div
               class="metric-value"
-              :style="{ fontSize: (card.valueSize || 42) + 'px', color: card.color || '#0f172a' }"
-            >{{ (card.prefix || '') + (metric?.display || '—') + (card.suffix || '') }}</div>
+              :style="{ fontSize: (card.valueSize || 42) + 'px', color: card.color || 'var(--rs-ink-900)' }"
+            >{{ (card.prefix || '') + (metric?.display || '暂无') + (card.suffix || '') }}</div>
             <div v-if="metric?.unit" class="metric-unit">{{ metric.unit }}</div>
           </div>
         </template>
@@ -59,11 +59,11 @@
         </template>
 
         <template v-else-if="card.type === 'text'">
-          <div class="text-card" :style="textStyle">{{ renderedText }}</div>
+          <div class="text-content" :style="textStyle">{{ renderedText }}</div>
         </template>
 
         <template v-else-if="card.type === 'param'">
-          <div class="param-card" @pointerdown.stop @click.stop>
+          <div class="param-content" @pointerdown.stop @click.stop>
             <div class="param-label">{{ card.paramLabel || card.paramName || '参数' }}</div>
             <v-switch
               v-if="paramInput === 'bool'"
@@ -257,7 +257,7 @@ const imageUrl = computed(() => {
   flex: 0 0 auto;
   font-size: 13px;
   font-weight: 600;
-  color: #64748b;
+  color: var(--rs-ink-500);
   letter-spacing: 0.02em;
   white-space: nowrap;
   overflow: hidden;
@@ -278,8 +278,8 @@ const imageUrl = computed(() => {
   padding: 8px;
   text-align: center;
   font-size: 12px;
-  color: #b91c1c;
-  background: #fef2f2;
+  color: var(--rs-danger-deep);
+  background: var(--rs-danger-bg);
   border-radius: 8px;
   white-space: pre-wrap;
 }
@@ -289,7 +289,7 @@ const imageUrl = computed(() => {
   display: flex;
   align-items: center;
   justify-content: center;
-  color: #94a3b8;
+  color: var(--rs-ink-400);
   font-size: 13px;
 }
 
@@ -310,10 +310,10 @@ const imageUrl = computed(() => {
 
 .metric-unit {
   font-size: 13px;
-  color: #94a3b8;
+  color: var(--rs-ink-400);
 }
 
-.text-card {
+.text-content {
   height: 100%;
   overflow: hidden;
   line-height: 1.55;
@@ -333,9 +333,9 @@ const imageUrl = computed(() => {
   display: flex;
   align-items: center;
   justify-content: center;
-  border: 1px dashed #cbd5e1;
+  border: 1px dashed var(--rs-ink-300);
   border-radius: 6px;
-  color: #94a3b8;
+  color: var(--rs-ink-400);
   font-size: 13px;
 }
 
@@ -353,8 +353,8 @@ const imageUrl = computed(() => {
 .table-wrap th {
   position: sticky;
   top: 0;
-  background: #f8fafc;
-  color: #475569;
+  background: var(--rs-ink-50);
+  color: var(--rs-ink-600);
   font-weight: 600;
   text-align: left;
 }
@@ -362,22 +362,22 @@ const imageUrl = computed(() => {
 .table-wrap th,
 .table-wrap td {
   padding: 5px 8px;
-  border-bottom: 1px solid #eef2f7;
+  border-bottom: 1px solid var(--rs-line-soft);
   white-space: nowrap;
 }
 
 .table-wrap tbody tr:nth-child(even) {
-  background: #fbfcfe;
+  background: var(--rs-row-alt);
 }
 
 .table-note {
   flex: 0 0 auto;
   font-size: 11px;
-  color: #94a3b8;
+  color: var(--rs-ink-400);
   padding-top: 4px;
 }
-</style>
-.param-card {
+
+.param-content {
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -396,3 +396,4 @@ const imageUrl = computed(() => {
   right: 0;
   z-index: 3;
 }
+</style>
