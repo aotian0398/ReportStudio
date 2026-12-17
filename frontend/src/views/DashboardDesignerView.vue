@@ -11,7 +11,7 @@
       @click="showToolbar"
     />
 
-    <template v-else-if="dashboard">
+    <template v-if="dashboard">
       <div class="designer-toolbar" @mouseenter="keepToolbarVisible" @mouseleave="scheduleToolbarHide">
         <v-btn icon="mdi-arrow-left" variant="text" title="返回看板列表" @click="goBack" />
         <div class="designer-title">
