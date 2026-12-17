@@ -34,12 +34,12 @@ public sealed class ParameterOptionsResolver
             return parameter.Options ?? new List<string>();
 
         return Resolve(parameter.OptionsSourceId, parameter.OptionsField, parameter.OptionsLimit,
-            parameter.Project, values);
+            parameter.Project, values, parameter.OptionsFilterSql);
     }
 
-    /// <summary>Distinct, sorted values of one datasource column.</summary>
+    /// <summary>Distinct, sorted values of one datasource column, optionally filtered by a WHERE fragment.</summary>
     public List<string> Resolve(string? datasourceId, string? field, int limit, string? project,
-        IReadOnlyDictionary<string, string>? values = null)
+        IReadOnlyDictionary<string, string>? values = null, string? filterSql = null)
     {
         var id = (datasourceId ?? "").Trim();
         var name = (field ?? "").Trim();
@@ -52,7 +52,8 @@ public sealed class ParameterOptionsResolver
                      ?? throw new InvalidOperationException($"数据源不存在：{id}");
 
         var effective = _store.EffectiveParameters(project ?? source.Project, values);
-        var cacheKey = $"{source.Id}|{name}|{limit}|{string.Join(";", effective
+        var filter = (filterSql ?? "").Trim();
+        var cacheKey = $"{source.Id}|{name}|{limit}|F:{filter}|{string.Join(";", effective
             .OrderBy(pair => pair.Key, StringComparer.Ordinal)
             .Select(pair => $"{pair.Key}={pair.Value}"))}";
         if (_cache.TryGetValue(cacheKey, out var cached)) return cached;
@@ -65,6 +66,32 @@ public sealed class ParameterOptionsResolver
         }
 
         var table = _xlsx.Read(source, effective);
+        if (filter.Length > 0)
+        {
+            var types = _store.ParameterTypes(project ?? source.Project);
+            var optional = _store.OptionalParameterNames(project ?? source.Project);
+            var where = SqlText.WhereFragment(filter, effective, types, optional);
+            if (!string.IsNullOrWhiteSpace(where))
+            {
+                try
+                {
+                    using var db = new DuckDbSession();
+                    db.EnsureTable("__options_source", table);
+                    var (columns, rows) = db.Table($"SELECT * FROM \"__options_source\" WHERE {where}");
+                    table = new TableData
+                    {
+                        Name = table.Name,
+                        Columns = columns.Select(column => new ColumnInfo { Name = column.Name, Type = column.Type }).ToList(),
+                        Rows = rows.ToList(),
+                        Warnings = table.Warnings
+                    };
+                }
+                catch (Exception ex)
+                {
+                    throw new InvalidOperationException($"参数选项过滤条件执行失败：{ex.Message}", ex);
+                }
+            }
+        }
         var index = table.IndexOf(name);
         if (index < 0) throw new InvalidOperationException($"数据源「{source.Name}」中不存在列「{name}」。");
 

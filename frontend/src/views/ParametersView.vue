@@ -127,6 +127,20 @@
                 <v-btn size="small" variant="outlined" :loading="loadingOptions" @click="readOptions">读取选项</v-btn>
               </template>
             </div>
+            <template v-if="form.optionsSource === 'datasource'">
+              <v-text-field
+                v-model="form.optionsFilterSql"
+                label="选项过滤条件（可选，WHERE，可使用其他参数）"
+                density="compact"
+                variant="outlined"
+                hide-details
+                class="mb-2"
+              />
+              <div class="d-flex ga-2 align-center flex-wrap mb-2">
+                <ParamPicker :parameters="all" :project="form.project" @insert="(token) => form.optionsFilterSql = (form.optionsFilterSql || '') + token" />
+                <span class="text-caption rs-muted">例如 <code v-pre>"一级分类" = {{p:一级分类}}</code>，上级参数选好后下级选项自动收窄；不填则不过滤。</span>
+              </div>
+            </template>
             <v-checkbox
               v-model="form.multiple"
               label="允许多选（下拉可多选，值按 JSON 数组传给 SQL）"
@@ -168,6 +182,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { apiFetch } from '../lib/api'
 import { useProjectFilter } from '../lib/projectFilter'
 import { ALL_VALUE, withAllOption } from '../lib/parameters'
+import ParamPicker from '../components/ParamPicker.vue'
 
 type Parameter = {
   id: string
@@ -182,6 +197,7 @@ type Parameter = {
   optionsSourceId?: string | null
   optionsField?: string | null
   optionsLimit?: number
+  optionsFilterSql?: string | null
   optionsError?: string | null
   multiple?: boolean
 }
@@ -208,6 +224,7 @@ const form = ref({
   optionsSourceId: '' as string | null,
   optionsField: '' as string | null,
   optionsLimit: 200,
+  optionsFilterSql: '',
   multiple: false,
 })
 
@@ -303,6 +320,7 @@ async function readOptions() {
         field: form.value.optionsField,
         project: form.value.project,
         limit: form.value.optionsLimit,
+        filterSql: form.value.optionsFilterSql,
       }),
     })
     previewOptions.value = res.options || []
@@ -372,6 +390,7 @@ function openNew() {
     optionsSourceId: null,
     optionsField: null,
     optionsLimit: 200,
+    optionsFilterSql: '',
     multiple: false,
   }
   previewOptions.value = []
@@ -393,6 +412,7 @@ function openEdit(parameter: Parameter) {
     optionsSourceId: parameter.optionsSourceId || null,
     optionsField: parameter.optionsField || null,
     optionsLimit: parameter.optionsLimit || 200,
+    optionsFilterSql: parameter.optionsFilterSql || '',
     multiple: !!parameter.multiple,
   }
   previewOptions.value = parameter.options || []
@@ -425,6 +445,9 @@ async function save() {
         optionsSourceId: form.value.optionsSource === 'datasource' ? form.value.optionsSourceId : null,
         optionsField: form.value.optionsSource === 'datasource' ? form.value.optionsField : null,
         optionsLimit: form.value.optionsLimit || 200,
+        optionsFilterSql: form.value.type === 'enum' && form.value.optionsSource === 'datasource'
+          ? (form.value.optionsFilterSql || '').trim() || null
+          : null,
         multiple: form.value.type === 'enum' ? form.value.multiple : false,
         description: form.value.description,
         optional: form.value.optional,

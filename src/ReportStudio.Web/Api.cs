@@ -20,6 +20,8 @@ public sealed class ParameterOptionsRequest
     public string? Field { get; set; }
     public string? Project { get; set; }
     public int Limit { get; set; } = 200;
+    public string? FilterSql { get; set; }
+    public Dictionary<string, string>? Values { get; set; }
 }
 
 public sealed class SavedPreviewRequest
@@ -188,12 +190,18 @@ public static class ApiEndpoints
                     : ParameterResponse(parameter, null))));
 
         // Distinct values of a datasource column, for enum parameters whose options come from data.
-        api.MapGet("/parameters/{id}/options", (string id, ReportStore store, ParameterOptionsResolver options) =>
+        api.MapGet("/parameters/{id}/options", (string id, string? values, ReportStore store, ParameterOptionsResolver options) =>
         {
             var parameter = store.Parameters.FirstOrDefault(item =>
                 string.Equals(item.Id, id, StringComparison.OrdinalIgnoreCase));
             if (parameter is null) return Results.NotFound(new { error = "参数不存在" });
-            try { return Results.Ok(new { options = options.Resolve(parameter) }); }
+            Dictionary<string, string>? parsed = null;
+            if (!string.IsNullOrWhiteSpace(values))
+            {
+                try { parsed = JsonSerializer.Deserialize<Dictionary<string, string>>(values); }
+                catch { /* ignore malformed values and use defaults */ }
+            }
+            try { return Results.Ok(new { options = options.Resolve(parameter, parsed) }); }
             catch (Exception ex) { return Results.BadRequest(new { error = ex.Message }); }
         });
 
@@ -205,7 +213,7 @@ public static class ApiEndpoints
                 return Results.Ok(new
                 {
                     options = options.Resolve(request.DataSourceId, request.Field,
-                        request.Limit is > 0 ? request.Limit : 200, request.Project)
+                        request.Limit is > 0 ? request.Limit : 200, request.Project, request.Values, request.FilterSql)
                 });
             }
             catch (Exception ex) { return Results.BadRequest(new { error = ex.Message }); }
@@ -242,6 +250,8 @@ public static class ApiEndpoints
                 ? null
                 : input.OptionsField.Trim();
 
+            input.OptionsFilterSql = string.IsNullOrWhiteSpace(input.OptionsFilterSql) ? null : input.OptionsFilterSql.Trim();
+
             if (type == "enum" && input.OptionsSource == "datasource")
             {
                 if (input.OptionsSourceId is null)
@@ -252,11 +262,23 @@ public static class ApiEndpoints
                         string.Equals(d.Id, input.OptionsSourceId, StringComparison.OrdinalIgnoreCase) ||
                         string.Equals(d.Name, input.OptionsSourceId, StringComparison.OrdinalIgnoreCase)))
                     return Results.BadRequest(new { error = $"数据源不存在：{input.OptionsSourceId}" });
+                if (input.OptionsFilterSql is not null)
+                {
+                    try { input.OptionsFilterSql = SqlGuard.ValidateExpression(input.OptionsFilterSql, "参数选项过滤条件"); }
+                    catch (Exception ex) { return Results.BadRequest(new { error = ex.Message }); }
+                    if (SqlText.References(input.OptionsFilterSql)
+                            .Any(reference => string.Equals(reference, name, StringComparison.OrdinalIgnoreCase)))
+                        return Results.BadRequest(new { error = "选项过滤条件不能引用参数自身" });
+                    var filterRefError = ValidateParameterReferences(ProjectDefaults.Normalize(input.Project),
+                        new[] { input.OptionsFilterSql }, store);
+                    if (filterRefError is not null) return Results.BadRequest(new { error = filterRefError });
+                }
             }
             else
             {
                 input.OptionsSourceId = null;
                 input.OptionsField = null;
+                input.OptionsFilterSql = null;
                 if (type == "enum" && input.Options.Count == 0)
                     return Results.BadRequest(new { error = "枚举型参数至少需要一个选项" });
             }
@@ -1078,6 +1100,7 @@ public static class ApiEndpoints
             parameter.OptionsSourceId,
             parameter.OptionsField,
             parameter.OptionsLimit,
+            parameter.OptionsFilterSql,
             Options = options,
             OptionsError = error,
             parameter.Version,

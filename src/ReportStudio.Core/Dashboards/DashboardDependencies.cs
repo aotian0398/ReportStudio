@@ -32,7 +32,15 @@ public static class DashboardDependencies
         switch (type)
         {
             case "param":
-                if (!string.IsNullOrWhiteSpace(card.ParamName)) names.Add(card.ParamName!.Trim());
+                if (!string.IsNullOrWhiteSpace(card.ParamName))
+                {
+                    var paramName = card.ParamName!.Trim();
+                    names.Add(paramName);
+                    var definition = store.ProjectParameters(project)
+                        .FirstOrDefault(parameter =>
+                            string.Equals(parameter.Name, paramName, StringComparison.OrdinalIgnoreCase));
+                    if (definition is not null) AddFragments(names, definition.OptionsFilterSql);
+                }
                 break;
             case "metric":
                 AddMetric(store, names, card.MetricId, project, new HashSet<string>(StringComparer.OrdinalIgnoreCase));

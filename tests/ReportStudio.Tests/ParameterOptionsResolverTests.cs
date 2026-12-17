@@ -55,6 +55,30 @@ public class ParameterOptionsResolverTests
     }
 
     [Fact]
+    public void Options_filter_uses_other_parameters_and_narrows_by_them()
+    {
+        using var env = new TestEnv();
+        env.Store.Save(new ParameterDefinition
+        {
+            Id = "p_parent_category", Name = "大类", Project = "默认项目", Type = "enum",
+            Options = { "甲", "乙" }
+        });
+        var resolver = new ParameterOptionsResolver(env.Store, new XlsxService(env.Files));
+        var parameter = new ParameterDefinition
+        {
+            Id = "p_child_category", Name = "小类", Project = "默认项目", Type = "enum",
+            OptionsSource = "datasource", OptionsSourceId = "ds_test", OptionsField = "类别",
+            OptionsFilterSql = "\"类别\" = {{p:大类}}"
+        };
+
+        // 父参数默认「全部」，条件被丢弃，子选项保持全部
+        Assert.Equal(new[] { "甲", "乙" }, resolver.Resolve(parameter).OrderBy(v => v, StringComparer.CurrentCulture));
+        // 选了父参数后，子选项收窄
+        Assert.Equal(new[] { "甲" }, resolver.Resolve(parameter,
+            new Dictionary<string, string> { ["大类"] = "甲" }));
+    }
+
+    [Fact]
     public void Manual_parameters_keep_their_configured_options()
     {
         using var env = new TestEnv();

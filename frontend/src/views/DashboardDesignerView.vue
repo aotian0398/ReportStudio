@@ -598,6 +598,7 @@ import { apiFetch } from '../lib/api'
 import DashCard from '../components/dashboard/DashCard.vue'
 import { useUiStore } from '../stores/ui'
 import { ALL_VALUE } from '../lib/parameters'
+import { dependentParameterNames } from '../lib/parameterDeps'
 import {
   COLOR_MODE_OPTIONS,
   FONT_FAMILY_OPTIONS,
@@ -925,10 +926,33 @@ function setParam(card: any, value: string) {
   dashboard.value.params[key] = value
   if (!preview.value) markDirty()
 
-  // Only refresh cards that actually read this parameter; fall back to the whole canvas when the
-  // dependency map is missing (e.g. right after adding a card) or the change affects many cards.
+  const changedKeys = new Set<string>([key.toLowerCase()])
+  const definitions = state.value?.parameters || []
+  const project = dashboard.value?.project || '默认项目'
+  const cards = currentCanvas.value?.cards || []
+  // Parent selection changes: reset dependent enum parameters to 全部 so the narrowed child
+  // options start from a valid selection; refresh their cards too.
+  for (const dependent of dependentParameterNames(definitions, key)) {
+    const paramCard = cards.find((item: any) =>
+      item?.type === 'param' && String(item?.paramName || '').trim().toLowerCase() === dependent)
+    if (!paramCard && !(dependent in (dashboard.value.params || {}))) continue
+    const definition = definitions.find((item: any) =>
+      String(item?.name || '').trim().toLowerCase() === dependent &&
+      (item?.project || '默认项目') === project)
+    const selectLike = definition?.type === 'enum' || paramCard?.paramInput === 'select'
+    const next = selectLike
+      ? ALL_VALUE
+      : String(paramCard?.paramDefault ?? definition?.defaultValue ?? '').trim()
+    if (String(dashboard.value.params[dependent] ?? '') !== next) {
+      dashboard.value.params[dependent] = next
+      changedKeys.add(dependent)
+    }
+  }
+
+  // Only refresh cards that actually read this parameter (or one of the reset child parameters);
+  // fall back to the whole canvas when the dependency map is missing or the change is large.
   const affected = Object.entries(cardDependencies.value)
-    .filter(([, parameters]) => (parameters || []).some((name) => name.toLowerCase() === key.toLowerCase()))
+    .filter(([, parameters]) => (parameters || []).some((name) => changedKeys.has(String(name).toLowerCase())))
     .map(([id]) => id)
 
   if (Object.keys(cardDependencies.value).length === 0) {
