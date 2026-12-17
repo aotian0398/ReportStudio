@@ -966,6 +966,7 @@ import FolderMoveDialog from '../components/FolderMoveDialog.vue'
 import ParamPicker from '../components/ParamPicker.vue'
 import { fileNameOnly, formatDateTime } from '../lib/format'
 import { ALL_VALUE, normalizeAllSelection, withAllOption } from '../lib/parameters'
+import { collectDatasourceParameterRefs } from '../lib/datasourceParams'
 
 type DataSource = {
   id: string
@@ -1278,10 +1279,21 @@ async function resolvePreviewOptions() {
   }))
 }
 
-/// Parameters of the previewed datasource's project, prefilled with their defaults.
+/// Only parameters referenced by the previewed datasource or its parent chain are offered.
+/// Each one is prefilled with its default.
 function preparePreviewParams(project: string) {
+  const target = previewTarget.value
+  const root = target?.kind === 'draft'
+    ? target.definition
+    : (previewDefinition.value || (datasources.value || []).find((item: any) => item?.id === target?.id))
+  const usedNames = collectDatasourceParameterRefs(root, (id: string) => {
+    const key = String(id || '').trim().toLowerCase()
+    return (datasources.value || []).find((item: any) => String(item?.id || '').trim().toLowerCase() === key)
+  })
   previewParamDefs.value = (allParameters.value || []).filter(
-    (parameter: any) => (parameter.project || '默认项目') === (project || '默认项目'),
+    (parameter: any) =>
+      (parameter.project || '默认项目') === (project || '默认项目') &&
+      usedNames.has(String(parameter.name || '').trim().toLowerCase()),
   )
   previewParams.value = {}
   for (const parameter of previewParamDefs.value) {
