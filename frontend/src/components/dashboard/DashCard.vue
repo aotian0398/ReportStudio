@@ -1,5 +1,5 @@
 <template>
-  <div class="dash-card" :class="cardClass" :style="frameStyle">
+  <div class="dash-card" :class="{ 'dash-card--fixed-content': fixedContent }" :style="[frameStyle, contentStyle]">
     <div class="card-inner" :style="innerStyle">
       <v-progress-linear v-if="loading && hasData" class="card-refresh-bar" indeterminate color="primary" height="2" />
       <div v-if="card.title" class="card-title">{{ card.title }}</div>
@@ -10,7 +10,7 @@
           <div class="metric" :style="{ alignItems: alignItems, textAlign: card.align }">
             <div
               class="metric-value"
-              :style="{ fontSize: (card.valueSize || 42) + 'px', color: metricColor(card) }"
+              :style="{ fontSize: (card.valueSize || 42) + 'px' }"
             >{{ (card.prefix || '') + (metric?.display || '暂无') + (card.suffix || '') }}</div>
             <div v-if="metric?.unit" class="metric-unit">{{ metric.unit }}</div>
           </div>
@@ -28,7 +28,7 @@
             :x-axis="metric?.xAxis"
             :y-axis="metric?.yAxis"
             :size-axis="metric?.sizeAxis"
-            :color="card.chartColor || '#0d9488'"
+            :color="chartColor"
             :show-legend="card.showLegend !== false"
             :show-values="!!card.showValues"
             @select="$emit('select', $event)"
@@ -111,6 +111,14 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import DashChart from './DashChart.vue'
+import { useUiStore } from '../../stores/ui'
+import {
+  cardBackgroundMode,
+  cardTextColorMode,
+  fontFamilyCss,
+  isLegacyBorder,
+  usesLegacyFixedContent,
+} from '../../lib/dashboardStyle'
 
 const props = defineProps<{
   card: any
@@ -125,6 +133,8 @@ const emit = defineEmits<{
   (e: 'update:param', value: string): void
   (e: 'select', payload: { index: number; label: string }): void
 }>()
+
+const ui = useUiStore()
 
 const currentParam = computed(() => props.paramValue ?? props.card?.paramDefault ?? '')
 
@@ -167,23 +177,10 @@ const hasData = computed(() => {
 })
 const table = computed(() => props.data?.table)
 
-/// Cards saved before the theme-aware content layer carry these literal defaults.
-function isAutoBackground(value: unknown) {
-  const v = String(value ?? '').trim().toLowerCase()
-  return !v || v === '#ffffff'
-}
-function isAutoBorder(value: unknown) {
-  const v = String(value ?? '').trim().toLowerCase()
-  return !v || v === '#e5e7eb'
-}
-function isAutoTextColor(value: unknown) {
-  const v = String(value ?? '').trim().toLowerCase()
-  return !v || v === '#111827' || v === '#0e1626'
-}
-function metricColor(card: any) {
-  return isAutoTextColor(card?.color) ? 'var(--rs-ink-900)' : card.color
-}
-const cardClass = computed(() => (isAutoBackground(props.card?.background) ? 'dash-card--auto' : 'dash-card--custom'))
+const backgroundMode = computed(() => cardBackgroundMode(props.card))
+const textColorMode = computed(() => cardTextColorMode(props.card))
+const fixedContent = computed(() => usesLegacyFixedContent(props.card))
+const chartColor = computed(() => String(props.card.chartColor || '').trim() || ui.primary)
 
 /// Frozen columns: the first N stick to the left while the rest scrolls.
 function frozenOffset(column: number) {
@@ -198,10 +195,15 @@ function frozenStyle(column: number, header: boolean): string | undefined {
   const freeze = Number(table.value?.freezeColumns || 0)
   if (column >= freeze) return undefined
   const card = props.card
-  const autoBg = isAutoBackground(card?.background)
-  const bodyBg = autoBg
-    ? (card?.transparent ? 'var(--rs-dash-canvas-bg)' : 'var(--rs-dash-card-bg)')
-    : card.background
+  const mode = backgroundMode.value
+  const rawBg = String(card?.background || '').trim()
+  const bodyBg = card?.transparent
+    ? 'var(--rs-dash-canvas-bg)'
+    : mode === 'theme'
+      ? 'var(--rs-dash-card-bg)'
+      : mode === 'primary'
+        ? 'var(--rs-dash-card-primary-bg)'
+        : (rawBg || 'var(--rs-dash-card-bg)')
   const background = header ? 'var(--rs-ink-50)' : bodyBg
   return `position:sticky;left:${frozenOffset(column)}px;z-index:${header ? 3 : 2};background:${background}`
 }
@@ -221,16 +223,39 @@ const alignItems = computed(() => {
 
 const frameStyle = computed(() => {
   const card = props.card
-  const autoBg = isAutoBackground(card.background)
+  const mode = backgroundMode.value
+  const rawBg = String(card.background || '').trim()
+  const background = card.transparent
+    ? 'transparent'
+    : mode === 'theme'
+      ? 'var(--rs-dash-card-bg)'
+      : mode === 'primary'
+        ? 'var(--rs-dash-card-primary-bg)'
+        : (rawBg || 'var(--rs-dash-card-bg)')
   const border = card.borderColor
-    ? `1px solid ${autoBg && isAutoBorder(card.borderColor) ? 'var(--rs-dash-card-border)' : card.borderColor}`
+    ? `1px solid ${mode !== 'custom' && isLegacyBorder(card.borderColor) ? 'var(--rs-dash-card-border)' : card.borderColor}`
     : 'none'
   return {
-    background: card.transparent ? 'transparent' : autoBg ? 'var(--rs-dash-card-bg)' : card.background,
+    background,
     border,
     borderRadius: Math.max(0, Math.min(48, card.cornerRadius ?? 10)) + 'px',
     boxShadow: card.transparent || card.shadow === false ? 'none' : '0 6px 18px rgba(15,23,42,.08)',
   }
+})
+
+const contentStyle = computed(() => {
+  const card = props.card
+  const style: Record<string, string> = { fontFamily: fontFamilyCss(card.fontFamily) }
+  const mode = textColorMode.value
+  const color = mode === 'primary'
+    ? 'var(--rs-primary)'
+    : mode === 'custom'
+      ? String(card.color || '').trim()
+      : ''
+  if (color) {
+    for (const key of ['--rs-ink-900', '--rs-ink-600', '--rs-ink-500', '--rs-ink-400']) style[key] = color
+  }
+  return style
 })
 
 const innerStyle = computed(() => ({
@@ -250,7 +275,6 @@ const renderedText = computed(() => {
 
 const textStyle = computed(() => ({
   fontSize: Math.max(8, Math.min(96, props.card.fontSize || 15)) + 'px',
-  color: isAutoTextColor(props.card.color) ? 'var(--rs-ink-900)' : props.card.color,
   textAlign: props.card.align || 'left',
   fontWeight: props.card.bold ? 700 : 400,
   fontStyle: props.card.italic ? 'italic' : 'normal',
@@ -271,8 +295,8 @@ const imageUrl = computed(() => {
   transition: box-shadow 0.12s ease;
 }
 
-/* A card with an explicit background keeps the fixed light content palette. */
-.dash-card--custom {
+/* Legacy cards with a custom background keep the fixed light content palette. */
+.dash-card--fixed-content {
   --rs-ink-900: var(--rs-ink-fixed-900);
   --rs-ink-600: var(--rs-ink-fixed-600);
   --rs-ink-500: var(--rs-ink-fixed-500);
@@ -349,6 +373,7 @@ const imageUrl = computed(() => {
   line-height: 1.12;
   letter-spacing: -0.02em;
   word-break: break-all;
+  color: var(--rs-ink-900);
 }
 
 .metric-unit {

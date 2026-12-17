@@ -60,6 +60,24 @@
 
         <v-spacer />
 
+        <v-btn
+          class="header-icon-btn"
+          variant="text"
+          :icon="ui.isDark ? 'mdi-white-balance-sunny' : 'mdi-weather-night'"
+          :ripple="false"
+          :title="ui.isDark ? '切换到浅色模式' : '切换到深色模式'"
+          :aria-label="ui.isDark ? '切换到浅色模式' : '切换到深色模式'"
+          @click="ui.toggleDark"
+        />
+        <v-btn
+          class="header-icon-btn"
+          variant="text"
+          icon="mdi-palette-outline"
+          :ripple="false"
+          title="主题设置"
+          aria-label="主题设置"
+          @click="ui.themeDrawer = true"
+        />
         <v-btn v-if="!preview" variant="text" prepend-icon="mdi-eye-outline" @click="togglePreview">预览</v-btn>
         <v-btn v-else color="primary" variant="tonal" prepend-icon="mdi-pencil-outline" @click="togglePreview">退出预览</v-btn>
         <v-btn
@@ -222,10 +240,7 @@
                   填了字段后，点击其它图表上的该分类时，这张数字卡会只统计该分类的数据。
                 </div>
                 <v-text-field v-model.number="selectedCard.valueSize" type="number" label="数值字号" density="compact" variant="outlined" hide-details class="prop-field" @update:model-value="markDirty" />
-                <div class="prop-grid">
-                  <v-text-field v-model="selectedCard.color" type="color" label="数值颜色" density="compact" variant="outlined" hide-details @update:model-value="markDirty" />
-                  <v-select v-model="selectedCard.align" :items="alignOptions" label="对齐" density="compact" variant="outlined" hide-details @update:model-value="markDirty" />
-                </div>
+                <v-select v-model="selectedCard.align" :items="alignOptions" label="对齐" density="compact" variant="outlined" hide-details class="prop-field" @update:model-value="markDirty" />
               </template>
 
               <template v-else-if="selectedCard.type === 'chart'">
@@ -376,7 +391,8 @@
                   <v-checkbox v-if="!isPointChart" v-model="selectedCard.showLegend" label="图例" density="compact" hide-details @update:model-value="markDirty" />
                   <v-checkbox v-model="selectedCard.showValues" label="显示数值" density="compact" hide-details @update:model-value="markDirty" />
                 </div>
-                <v-text-field v-model="selectedCard.chartColor" type="color" label="主色" density="compact" variant="outlined" hide-details class="prop-field" @update:model-value="markDirty" />
+                <v-checkbox v-model="chartFollowsTheme" label="主色跟随主题色" density="compact" hide-details class="prop-field" />
+                <v-text-field v-model="selectedCard.chartColor" type="color" label="自定义主色" :disabled="chartFollowsTheme" density="compact" variant="outlined" hide-details class="prop-field" @update:model-value="markDirty" />
               </template>
 
               <template v-else-if="selectedCard.type === 'table'">
@@ -411,13 +427,12 @@
                 <v-textarea v-model="selectedCard.text" label="文本内容" density="compact" variant="outlined" rows="5" class="prop-field" @update:model-value="markDirty" />
                 <div class="prop-grid">
                   <v-text-field v-model.number="selectedCard.fontSize" type="number" label="字号" density="compact" variant="outlined" hide-details @update:model-value="markDirty" />
-                  <v-text-field v-model="selectedCard.color" type="color" label="颜色" density="compact" variant="outlined" hide-details @update:model-value="markDirty" />
+                  <v-select v-model="selectedCard.align" :items="alignOptions" label="对齐" density="compact" variant="outlined" hide-details @update:model-value="markDirty" />
                 </div>
                 <div class="prop-grid">
                   <v-checkbox v-model="selectedCard.bold" label="加粗" density="compact" hide-details @update:model-value="markDirty" />
                   <v-checkbox v-model="selectedCard.italic" label="斜体" density="compact" hide-details @update:model-value="markDirty" />
                 </div>
-                <v-select v-model="selectedCard.align" :items="alignOptions" label="对齐" density="compact" variant="outlined" hide-details class="prop-field" @update:model-value="markDirty" />
 
                 <div class="prop-title">占位符</div>
                 <div class="panel-hint">在文本里写 <code v-pre>{{key}}</code>，下面给每个 key 绑定一个标量度量值。</div>
@@ -489,10 +504,32 @@
                 </div>
               </template>
 
-              <div class="prop-title">外观</div>
+              <div class="prop-title">外观（图表 / 文字 / 表格通用）</div>
+              <v-select
+                v-model="selectedBackgroundMode"
+                :items="COLOR_MODE_OPTIONS"
+                label="背景模式"
+                density="compact"
+                variant="outlined"
+                hide-details
+                class="prop-field"
+              />
               <div class="prop-grid">
-                <v-text-field v-model="selectedCard.background" type="color" label="背景" :disabled="selectedCard.transparent" density="compact" variant="outlined" hide-details @update:model-value="markDirty" />
+                <v-text-field v-model="selectedCard.background" type="color" label="背景色" :disabled="selectedCard.transparent || selectedBackgroundMode !== 'custom'" density="compact" variant="outlined" hide-details @update:model-value="markDirty" />
                 <v-text-field v-model="selectedCard.borderColor" type="color" label="边框" density="compact" variant="outlined" hide-details @update:model-value="markDirty" />
+              </div>
+              <v-select
+                v-model="selectedTextColorMode"
+                :items="COLOR_MODE_OPTIONS"
+                label="文字颜色模式"
+                density="compact"
+                variant="outlined"
+                hide-details
+                class="prop-field"
+              />
+              <div class="prop-grid">
+                <v-text-field v-model="selectedCard.color" type="color" label="文字颜色" :disabled="selectedTextColorMode !== 'custom'" density="compact" variant="outlined" hide-details @update:model-value="markDirty" />
+                <v-select v-model="selectedCard.fontFamily" :items="FONT_FAMILY_OPTIONS" item-title="title" item-value="value" label="字体" density="compact" variant="outlined" hide-details @update:model-value="markDirty" />
               </div>
               <div class="prop-grid">
                 <v-text-field v-model.number="selectedCard.cornerRadius" type="number" label="圆角" density="compact" variant="outlined" hide-details @update:model-value="markDirty" />
@@ -521,8 +558,9 @@
                 <v-text-field v-model.number="dashboard.width" type="number" label="宽度 px" density="compact" variant="outlined" hide-details @update:model-value="onSizeChange" />
                 <v-text-field v-model.number="dashboard.height" type="number" label="高度 px" density="compact" variant="outlined" hide-details @update:model-value="onSizeChange" />
               </div>
-              <v-text-field v-model="dashboard.background" type="color" label="画布背景" density="compact" variant="outlined" hide-details class="prop-field" @update:model-value="markDirty" />
-              <div class="panel-hint">画布大小对整张看板生效；卡片坐标相对画布左上角。</div>
+              <v-select v-model="canvasBackgroundMode" :items="COLOR_MODE_OPTIONS" label="画布背景模式" density="compact" variant="outlined" hide-details class="prop-field" />
+              <v-text-field v-model="dashboard.background" type="color" label="画布背景色" :disabled="canvasBackgroundMode !== 'custom'" density="compact" variant="outlined" hide-details class="prop-field" @update:model-value="markDirty" />
+              <div class="panel-hint">画布大小与背景对整张看板生效；卡片坐标相对画布左上角。</div>
               <v-btn
                 v-if="dashboard.canvases.length > 1"
                 size="small"
@@ -558,9 +596,29 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { apiFetch } from '../lib/api'
 import DashCard from '../components/dashboard/DashCard.vue'
+import { useUiStore } from '../stores/ui'
+import {
+  COLOR_MODE_OPTIONS,
+  FONT_FAMILY_OPTIONS,
+  DARK_CANVAS_BACKGROUND,
+  DARK_CARD_BACKGROUND,
+  DARK_TEXT_COLOR,
+  DEFAULT_CANVAS_BACKGROUND,
+  DEFAULT_TEXT_COLOR,
+  DEFAULT_CARD_BACKGROUND,
+  cardBackgroundMode,
+  cardTextColorMode,
+  canvasBackgroundCss,
+  dashboardBackgroundMode,
+  isLegacyCanvasBackground,
+  isLegacyCardBackground,
+  isLegacyTextColor,
+  type ColorMode,
+} from '../lib/dashboardStyle'
 
 const route = useRoute()
 const router = useRouter()
+const ui = useUiStore()
 
 const loading = ref(true)
 const saving = ref(false)
@@ -802,12 +860,10 @@ const pointColumnOptions = computed(() => {
 const canvasStyle = computed(() => {
   const dash = dashboard.value
   if (!dash) return {}
-  const rawBackground = String(dash.background || '').trim()
-  const autoBackground = !rawBackground || rawBackground.toLowerCase() === '#eef2f6'
   return {
     width: dash.width + 'px',
     height: dash.height + 'px',
-    background: autoBackground ? 'var(--rs-dash-canvas-bg)' : rawBackground,
+    background: canvasBackgroundCss(dash),
     transform: `scale(${scale.value})`,
     transformOrigin: 'top left',
   }
@@ -1209,6 +1265,56 @@ function findSpot(width: number, height: number) {
   return { x: Math.min(x, maxX), y: Math.min(y, maxY) }
 }
 
+/// Appearance modes for the selected card. "custom" starts from the currently rendered colour.
+const selectedBackgroundMode = computed<ColorMode>({
+  get: () => (selectedCard.value ? cardBackgroundMode(selectedCard.value) : 'theme'),
+  set: (mode) => {
+    const card = selectedCard.value
+    if (!card) return
+    card.backgroundMode = mode
+    if (mode === 'custom' && isLegacyCardBackground(card.background)) {
+      card.background = ui.isDark ? DARK_CARD_BACKGROUND : DEFAULT_CARD_BACKGROUND
+    }
+    markDirty()
+  },
+})
+
+const selectedTextColorMode = computed<ColorMode>({
+  get: () => (selectedCard.value ? cardTextColorMode(selectedCard.value) : 'theme'),
+  set: (mode) => {
+    const card = selectedCard.value
+    if (!card) return
+    card.textColorMode = mode
+    if (mode === 'custom' && isLegacyTextColor(card.color)) {
+      card.color = ui.isDark ? DARK_TEXT_COLOR : DEFAULT_TEXT_COLOR
+    }
+    markDirty()
+  },
+})
+
+const chartFollowsTheme = computed<boolean>({
+  get: () => !String(selectedCard.value?.chartColor || '').trim(),
+  set: (follow) => {
+    const card = selectedCard.value
+    if (!card) return
+    card.chartColor = follow ? '' : ui.primary
+    markDirty()
+  },
+})
+
+const canvasBackgroundMode = computed<ColorMode>({
+  get: () => (dashboard.value ? dashboardBackgroundMode(dashboard.value) : 'theme'),
+  set: (mode) => {
+    const dash = dashboard.value
+    if (!dash) return
+    dash.backgroundMode = mode
+    if (mode === 'custom' && isLegacyCanvasBackground(dash.background)) {
+      dash.background = ui.isDark ? DARK_CANVAS_BACKGROUND : DEFAULT_CANVAS_BACKGROUND
+    }
+    markDirty()
+  },
+})
+
 function addCard(type: string) {
   const defaults: Record<string, any> = {
     metric: { w: 300, h: 170, title: '指标', valueSize: 44 },
@@ -1227,10 +1333,14 @@ function addCard(type: string) {
     y: spot.y,
     z: Math.max(0, ...currentCanvas.value.cards.map((c: any) => c.z || 0)) + 1,
     background: '#ffffff',
+    backgroundMode: 'theme',
     borderColor: '#e5e7eb',
     cornerRadius: 10,
     shadow: true,
     color: '#111827',
+    textColorMode: 'theme',
+    fontFamily: '',
+    chartColor: '',
     align: 'left',
     fontSize: 15,
     fit: 'cover',

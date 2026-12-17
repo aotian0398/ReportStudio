@@ -102,6 +102,8 @@
   --rs-dash-canvas-bg: #eef2f6;
   --rs-dash-card-bg: #ffffff;
   --rs-dash-card-border: #e5e7eb;
+  --rs-dash-card-primary-bg: rgba(var(--rs-primary-rgb), 0.10);
+  --rs-dash-canvas-primary-bg: rgba(var(--rs-primary-rgb), 0.06);
   /* fixed light content palette, used by cards with a custom background */
   --rs-ink-fixed-900: #0e1626;
   --rs-ink-fixed-600: #475569;
@@ -119,6 +121,9 @@
   --rs-font-sans: Inter, 'Helvetica Neue', Helvetica, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', Arial, sans-serif;
   --rs-font-mono: 'JetBrains Mono', Consolas, 'Courier New', monospace;
   --rs-font-help: 'Sarasa Mono SC', 'Microsoft YaHei UI', 'MS Gothic', monospace;
+  --rs-font-hei: 'PingFang SC', 'Microsoft YaHei UI', 'Noto Sans CJK SC', 'Segoe UI', sans-serif;
+  --rs-font-serif: 'Songti SC', SimSun, 'Noto Serif CJK SC', 'Source Han Serif SC', serif;
+  --rs-font-kai: KaiTi, STKaiti, 'Kaiti SC', 'AR PL UKai CN', serif;
 }
 
 [data-theme='dark'] {
@@ -144,6 +149,8 @@
   --rs-dash-canvas-bg: #16181d;
   --rs-dash-card-bg: #1f2228;
   --rs-dash-card-border: #353a44;
+  --rs-dash-card-primary-bg: rgba(var(--rs-primary-rgb), 0.20);
+  --rs-dash-canvas-primary-bg: rgba(var(--rs-primary-rgb), 0.12);
 
   --rs-ink-900: #e5eaf3;
   --rs-ink-750: #cfd4de;

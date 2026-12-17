@@ -101,6 +101,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { apiFetch } from '../lib/api'
+import { canvasBackgroundCss } from '../lib/dashboardStyle'
 import { useProjectFilter } from '../lib/projectFilter'
 import { foldersFor, inFolder, loadFolders, useFolderFilter } from '../lib/folders'
 import FolderMoveDialog from '../components/FolderMoveDialog.vue'
@@ -123,8 +124,7 @@ function askFolder(item: any) {
 }
 
 function thumbBackground(item: any) {
-  const raw = String(item?.background || '').trim()
-  return !raw || raw.toLowerCase() === '#eef2f6' ? 'var(--rs-dash-canvas-bg)' : raw
+  return canvasBackgroundCss(item)
 }
 
 const filteredDashboards = computed(() => {
@@ -189,6 +189,7 @@ async function create() {
       width: Number(form.value.width) || 1280,
       height: Number(form.value.height) || 800,
       background: '#eef2f6',
+      backgroundMode: 'theme',
       canvases: [
         {
           id: newId('canvas'),

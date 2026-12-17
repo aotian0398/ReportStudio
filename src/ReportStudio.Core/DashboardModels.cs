@@ -23,6 +23,9 @@ public sealed class DashboardDefinition : IDefinition
 
     public string Background { get; set; } = "#eef2f6";
 
+    /// <summary>theme | primary | custom; null keeps the legacy value-based inference.</summary>
+    public string? BackgroundMode { get; set; }
+
     /// <summary>Parameters passed to every metric/table evaluation (e.g. period).</summary>
     public Dictionary<string, string> Params { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
@@ -124,6 +127,12 @@ public sealed class DashboardCard
 
     // frame
     public string Background { get; set; } = "#ffffff";
+    /// <summary>theme | primary | custom; null keeps the legacy value-based inference.</summary>
+    public string? BackgroundMode { get; set; }
+    /// <summary>theme | primary | custom for text colour; null keeps the legacy inference.</summary>
+    public string? TextColorMode { get; set; }
+    /// <summary>Empty / null follows the theme font; sans | serif | kai | mono are fixed stacks.</summary>
+    public string? FontFamily { get; set; } = "";
     public bool Transparent { get; set; }
     public string? BorderColor { get; set; } = "#e5e7eb";
     public double CornerRadius { get; set; } = 10;

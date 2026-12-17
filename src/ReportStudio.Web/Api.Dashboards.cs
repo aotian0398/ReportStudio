@@ -62,6 +62,7 @@ public static class DashboardApi
                 d.Width,
                 d.Height,
                 d.Background,
+                d.BackgroundMode,
                 d.UpdatedAt,
                 canvasCount = d.Canvases?.Count ?? 0,
                 canvases = (d.Canvases ?? new List<DashboardCanvas>()).Select(c => new { c.Id, c.Name, c.IsStart }),
@@ -376,6 +377,7 @@ public static class DashboardApi
         dashboard.Width = Math.Clamp(Finite(dashboard.Width, 1280), 320, 4000);
         dashboard.Height = Math.Clamp(Finite(dashboard.Height, 800), 240, 4000);
         dashboard.Background = NormalizeColor(dashboard.Background, "#eef2f6");
+        dashboard.BackgroundMode = NormalizeColorMode(dashboard.BackgroundMode);
         dashboard.Params = (dashboard.Params ?? new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase))
             .Where(pair => !string.IsNullOrWhiteSpace(pair.Key))
             .Take(30)
@@ -416,6 +418,9 @@ public static class DashboardApi
                 card.CornerRadius = Math.Clamp(Finite(card.CornerRadius, 10), 0, 48);
                 card.Padding = Math.Clamp(Finite(card.Padding, 16), 0, 64);
                 card.Background = NormalizeColor(card.Background, "#ffffff");
+                card.BackgroundMode = NormalizeColorMode(card.BackgroundMode);
+                card.TextColorMode = NormalizeColorMode(card.TextColorMode);
+                card.FontFamily = NormalizeFontFamily(card.FontFamily);
                 card.BorderColor = string.IsNullOrWhiteSpace(card.BorderColor) ? null : NormalizeColor(card.BorderColor, "#e5e7eb");
                 card.Color = NormalizeColor(card.Color, "#111827");
                 card.ChartColor = string.IsNullOrWhiteSpace(card.ChartColor) ? null : NormalizeColor(card.ChartColor, "#0d9488");
@@ -493,6 +498,18 @@ public static class DashboardApi
         string id;
         do { id = NewId(prefix); } while (!used.Add(id));
         return id;
+    }
+
+    private static string? NormalizeColorMode(string? value)
+    {
+        var mode = (value ?? "").Trim().ToLowerInvariant();
+        return mode is "theme" or "primary" or "custom" ? mode : null;
+    }
+
+    private static string NormalizeFontFamily(string? value)
+    {
+        var family = (value ?? "").Trim().ToLowerInvariant();
+        return family is "sans" or "serif" or "kai" or "mono" ? family : "";
     }
 
     private static string NormalizeColor(string? value, string fallback)

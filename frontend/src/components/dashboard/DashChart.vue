@@ -360,7 +360,9 @@ function pick(index: number, event?: MouseEvent) {
   })
 }
 
-const palette = ['#0d9488', '#3b82f6', '#f59e0b', '#ef4444', '#8b5cf6', '#10b981', '#ec4899', '#64748b']
+const palette = computed(() => [
+  props.color || '#0d9488', '#3b82f6', '#f59e0b', '#ef4444', '#8b5cf6', '#10b981', '#ec4899', '#64748b',
+])
 
 const host = ref<HTMLElement | null>(null)
 const w = ref(320)
@@ -384,7 +386,7 @@ const chartType = computed(() => props.chartType || 'bar')
 const categories = computed(() => props.categories || [])
 const values = computed(() => props.values || [])
 const labels = computed(() => props.labels || [])
-const color = computed(() => props.color || palette[0])
+const color = computed(() => props.color || palette.value[0])
 const showLegend = computed(() => props.showLegend !== false)
 const showValues = computed(() => !!props.showValues)
 const isPie = computed(() => chartType.value === 'pie' || chartType.value === 'donut')
@@ -626,7 +628,7 @@ const slices = computed(() => {
     return {
       key: item.key,
       path,
-      color: palette[index % palette.length],
+      color: palette.value[index % palette.value.length],
       label: item.label,
       valueLabel: item.valueLabel || compact(item.value),
       pct: total > 0 ? ((item.value / total) * 100).toFixed(1) + '%' : '0%',
@@ -763,7 +765,7 @@ const funnelSteps = computed(() => {
         [cx + bottomWidth / 2, y2],
         [cx - bottomWidth / 2, y2],
       ].map(([x, y]) => `${x.toFixed(2)},${y.toFixed(2)}`).join(' '),
-      color: palette[i % palette.length],
+      color: palette.value[i % palette.value.length],
       title: `${name}：${label} · ${pct}`,
       showText: rowHeight >= 18,
       textY: y1 + rowHeight / 2 + 4,
@@ -870,7 +872,7 @@ const treemapCells = computed(() => {
     y: cell.y + 1,
     w: Math.max(cell.w - 2, 1),
     h: Math.max(cell.h - 2, 1),
-    color: palette[cell.i % palette.length],
+    color: palette.value[cell.i % palette.value.length],
     name: (categories.value[cell.i] ?? '').slice(0, 8),
     label: (labels.value[cell.i] ?? '').slice(0, 8),
     title: `${categories.value[cell.i] ?? ''}：${labels.value[cell.i] ?? ''}`,
