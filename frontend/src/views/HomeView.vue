@@ -19,7 +19,7 @@
       </p>
     </div>
     <hr />
-    <p style="color: var(--rs-ink-500);">提示：当前为 Vue 前端骨架阶段，原有业务页面（数据源/模板/报表等）仍在迁移中；业务 API 仍可通过原方式（API Key）调用。</p>
+    <p style="color: var(--rs-text-secondary);">提示：当前为 Vue 前端骨架阶段，原有业务页面（数据源/模板/报表等）仍在迁移中；业务 API 仍可通过原方式（API Key）调用。</p>
   </div>
 </template>
 

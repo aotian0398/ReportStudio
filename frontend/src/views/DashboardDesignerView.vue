@@ -1478,7 +1478,7 @@ onBeforeUnmount(() => {
   flex-direction: column;
   height: 100vh;
   overflow: hidden;
-  background: var(--rs-canvas);
+  background: var(--rs-bg-page);
 }
 
 .designer-loading {
@@ -1494,8 +1494,8 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 10px;
   padding: 8px 14px;
-  background: var(--rs-white);
-  border-bottom: 1px solid var(--rs-line-200);
+  background: var(--rs-surface);
+  border-bottom: 1px solid var(--rs-border-light);
   min-height: 58px;
   flex-wrap: wrap;
 }
@@ -1549,7 +1549,7 @@ onBeforeUnmount(() => {
 
 .designer-sub {
   font-size: 12px;
-  color: var(--rs-ink-400);
+  color: var(--rs-text-secondary);
 }
 
 .canvas-tabs {
@@ -1562,20 +1562,20 @@ onBeforeUnmount(() => {
 }
 
 .canvas-tab {
-  border: 1px solid var(--rs-ink-200);
-  background: var(--rs-white);
+  border: 1px solid var(--rs-border);
+  background: var(--rs-surface);
   border-radius: 8px;
   padding: 5px 12px;
   font-size: 13px;
-  color: var(--rs-ink-600);
+  color: var(--rs-text-regular);
   cursor: pointer;
   white-space: nowrap;
   transition: border-color 0.15s ease, color 0.15s ease, background-color 0.15s ease;
 }
 
 .canvas-tab:hover {
-  border-color: var(--rs-primary-deep-2);
-  color: var(--rs-primary-deep-2);
+  border-color: var(--rs-primary-active);
+  color: var(--rs-primary-active);
 }
 
 .canvas-tab.active {
@@ -1604,8 +1604,8 @@ onBeforeUnmount(() => {
 .pa-panel {
   width: 176px;
   flex: 0 0 176px;
-  background: var(--rs-white);
-  border-right: 1px solid var(--rs-line-200);
+  background: var(--rs-surface);
+  border-right: 1px solid var(--rs-border-light);
   padding: 14px;
   overflow-y: auto;
 }
@@ -1613,7 +1613,7 @@ onBeforeUnmount(() => {
 .panel-title {
   font-size: 13px;
   font-weight: 600;
-  color: var(--rs-ink-700);
+  color: var(--rs-text-primary);
   margin: 4px 0 10px;
 }
 
@@ -1624,10 +1624,10 @@ onBeforeUnmount(() => {
   gap: 10px;
   padding: 10px 12px;
   margin-bottom: 8px;
-  border: 1px solid var(--rs-ink-200);
+  border: 1px solid var(--rs-border);
   border-radius: 10px;
-  background: var(--rs-white);
-  color: var(--rs-ink-700);
+  background: var(--rs-surface);
+  color: var(--rs-text-primary);
   font-size: 13px;
   cursor: pointer;
   transition: border-color 0.15s ease, color 0.15s ease, background-color 0.15s ease;
@@ -1637,14 +1637,14 @@ onBeforeUnmount(() => {
 .palette-btn:hover {
   border-color: var(--rs-primary-active);
   color: var(--rs-primary-active);
-  background: var(--rs-teal-50);
+  background: var(--rs-primary-lighter);
 }
 
 .panel-hint {
   margin-top: 12px;
   font-size: 12px;
   line-height: 1.7;
-  color: var(--rs-ink-400);
+  color: var(--rs-text-secondary);
 }
 
 .designer-workspace {
@@ -1656,7 +1656,7 @@ onBeforeUnmount(() => {
   align-items: flex-start;
   justify-content: center;
   position: relative;
-  background-image: radial-gradient(var(--rs-ink-300) 1px, transparent 1px);
+  background-image: radial-gradient(var(--rs-border) 1px, transparent 1px);
   background-size: 18px 18px;
 }
 
@@ -1702,7 +1702,7 @@ onBeforeUnmount(() => {
   width: 10px;
   height: 10px;
   border: 1.5px solid var(--rs-teal-600);
-  background: var(--rs-white);
+  background: var(--rs-surface);
   border-radius: 3px;
   pointer-events: auto;
 }
@@ -1721,7 +1721,7 @@ onBeforeUnmount(() => {
   top: 50%;
   left: 50%;
   transform: translate(-50%, -50%);
-  color: var(--rs-ink-400);
+  color: var(--rs-text-secondary);
   font-size: 14px;
   pointer-events: none;
 }
@@ -1729,8 +1729,8 @@ onBeforeUnmount(() => {
 .props-panel {
   width: 300px;
   flex: 0 0 300px;
-  background: var(--rs-white);
-  border-left: 1px solid var(--rs-line-200);
+  background: var(--rs-surface);
+  border-left: 1px solid var(--rs-border-light);
   min-height: 0;
 }
 
@@ -1744,7 +1744,7 @@ onBeforeUnmount(() => {
   display: inline-block;
   font-size: 12px;
   color: var(--rs-primary-active);
-  background: var(--rs-teal-50);
+  background: var(--rs-primary-lighter);
   border-radius: 999px;
   padding: 2px 10px;
   margin-bottom: 12px;
@@ -1772,10 +1772,10 @@ onBeforeUnmount(() => {
 .prop-title {
   font-size: 12px;
   font-weight: 600;
-  color: var(--rs-ink-500);
+  color: var(--rs-text-secondary);
   margin: 16px 0 8px;
   padding-top: 10px;
-  border-top: 1px solid var(--rs-ink-100);
+  border-top: 1px solid var(--rs-border-lighter);
 }
 
 .prop-actions {
@@ -1784,18 +1784,18 @@ onBeforeUnmount(() => {
   gap: 2px;
   margin-top: 16px;
   padding-top: 10px;
-  border-top: 1px solid var(--rs-ink-100);
+  border-top: 1px solid var(--rs-border-lighter);
 }
 
 .image-preview {
   height: 120px;
-  border: 1px dashed var(--rs-ink-300);
+  border: 1px dashed var(--rs-border);
   border-radius: 8px;
   overflow: hidden;
   display: flex;
   align-items: center;
   justify-content: center;
-  background: var(--rs-ink-50);
+  background: var(--rs-bg-light);
 }
 
 .image-preview img {
@@ -1806,7 +1806,7 @@ onBeforeUnmount(() => {
 
 .image-empty {
   font-size: 12px;
-  color: var(--rs-ink-400);
+  color: var(--rs-text-secondary);
 }
 
 .export-mask {
@@ -1820,7 +1820,7 @@ onBeforeUnmount(() => {
 }
 
 .export-box {
-  background: var(--rs-white);
+  background: var(--rs-surface);
   border-radius: 14px;
   padding: 24px 32px;
   display: flex;
@@ -1828,7 +1828,7 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 12px;
   font-size: 14px;
-  color: var(--rs-ink-700);
+  color: var(--rs-text-primary);
   box-shadow: 0 20px 50px rgba(var(--rs-ink-900-rgb), 0.25);
 }
 

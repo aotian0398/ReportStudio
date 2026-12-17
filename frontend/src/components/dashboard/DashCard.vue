@@ -240,6 +240,7 @@ const imageUrl = computed(() => {
   width: 100%;
   height: 100%;
   overflow: hidden;
+  color: var(--rs-ink-900);
   transition: box-shadow 0.12s ease;
 }
 

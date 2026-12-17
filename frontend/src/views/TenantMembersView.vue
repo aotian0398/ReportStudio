@@ -304,13 +304,13 @@ onMounted(async () => {
 .tenant-title {
   font-size: 1.2rem;
   font-weight: 600;
-  color: var(--rs-ink-900);
+  color: var(--rs-text-primary);
 }
 
 .tenant-sub {
   margin-top: 4px;
   font-size: 0.8rem;
-  color: var(--rs-ink-400);
+  color: var(--rs-text-secondary);
 }
 
 .member-title {

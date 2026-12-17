@@ -139,7 +139,7 @@
                   <tr
                     v-for="(row, ri) in previewData.displayRows || previewData.rows || []"
                     :key="ri"
-                    :style="ri === previewData.summaryRowIndex ? 'font-weight:600;background:var(--rs-surface-muted)' : ''"
+                    :style="ri === previewData.summaryRowIndex ? 'font-weight:600;background:var(--rs-bg-light)' : ''"
                   >
                     <td v-for="(cell, ci) in row" :key="ci">{{ cell }}</td>
                   </tr>

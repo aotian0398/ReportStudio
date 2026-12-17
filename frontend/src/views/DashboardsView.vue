@@ -232,14 +232,14 @@ onMounted(load)
   flex-direction: column;
   align-items: center;
   gap: 10px;
-  color: var(--rs-ink-500);
+  color: var(--rs-text-secondary);
   text-align: center;
 }
 
 .dash-empty-title {
   font-size: 1.1rem;
   font-weight: 600;
-  color: var(--rs-ink-900);
+  color: var(--rs-text-primary);
 }
 
 .dash-empty-sub {
@@ -297,13 +297,13 @@ onMounted(load)
 .dash-name {
   font-size: 1rem;
   font-weight: 600;
-  color: var(--rs-ink-900);
+  color: var(--rs-text-primary);
   margin-bottom: 4px;
 }
 
 .dash-meta {
   font-size: 0.78rem;
-  color: var(--rs-ink-400);
+  color: var(--rs-text-secondary);
   line-height: 1.6;
 }
 

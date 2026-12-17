@@ -2161,15 +2161,15 @@ onMounted(load)
 
 .column-type-card {
   min-width: 0;
-  border: 1px solid var(--rs-line-200);
+  border: 1px solid var(--rs-border-light);
   border-radius: 8px;
-  background: var(--rs-surface-subtle);
+  background: var(--rs-bg-light);
   padding: 6px 8px;
 }
 
 .column-type-name {
   font-size: 12px;
-  color: var(--rs-ink-750);
+  color: var(--rs-text-primary);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
