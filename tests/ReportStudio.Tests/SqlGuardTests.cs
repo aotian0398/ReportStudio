@@ -244,6 +244,21 @@ public class SqlGuardTests
     }
 
     [Fact]
+    public void Bare_in_placeholder_is_parenthesized_for_single_and_multi_values()
+    {
+        var types = new Dictionary<string, string> { ["site"] = "enum" };
+        Assert.Equal("SELECT * FROM t WHERE site in ('A', 'B')",
+            SqlText.Substitute("SELECT * FROM t WHERE site in {{p:site}}",
+                new Dictionary<string, string> { ["site"] = "[\"A\",\"B\"]" }, types));
+        Assert.Equal("SELECT * FROM t WHERE site IN ('甲')",
+            SqlText.Substitute("SELECT * FROM t WHERE site IN '{{p:site}}'",
+                new Dictionary<string, string> { ["site"] = "甲" }, types));
+        Assert.Equal("SELECT * FROM t WHERE site NOT IN ('A')",
+            SqlText.Substitute("SELECT * FROM t WHERE site NOT IN {{p:site}}",
+                new Dictionary<string, string> { ["site"] = "[\"A\"]" }, types));
+    }
+
+    [Fact]
     public void Empty_multi_select_counts_as_no_value()
     {
         Assert.True(SqlText.IsEmptyValue("[]"));

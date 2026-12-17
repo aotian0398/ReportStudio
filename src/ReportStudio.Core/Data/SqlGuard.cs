@@ -399,6 +399,15 @@ public static class SqlText
     private static readonly Regex QuotedParamRef = new(@"'\s*\{\{\s*p:([^}|]+?)\s*\}\}\s*'", RegexOptions.Compiled);
 
     /// <summary>
+    /// People commonly write <c>col IN {{p:x}}</c> (or <c>IN '{{p:x}}'</c>) without wrapping
+    /// the placeholder in parentheses. Rewrite that to <c>IN ({{p:x}})</c> before literal
+    /// expansion so both single values and multi-select arrays become a valid IN list.
+    /// </summary>
+    private static readonly Regex BareInParamRef = new(
+        @"\b(IN|NOT\s+IN)\s+('?)(\{\{\s*p:[^}|]+?\s*\}\})\2",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    /// <summary>
     /// Applies a WHERE fragment, dropping whole top-level AND conditions that only use an
     /// optional parameter whose value is empty ("all"). This lets 站点 = {{p:站点}} mean
     /// "every site" when the user picks 全部 in the preview.
@@ -468,6 +477,11 @@ public static class SqlText
         IReadOnlyDictionary<string, string>? types = null)
     {
         if (string.IsNullOrEmpty(sql)) return sql;
+
+        // `IN {{p:x}}` / `IN '{{p:x}}'` -> `IN ({{p:x}})`; the regular placeholder expansion below
+        // then turns the list (single or multi values) into a valid SQL IN list.
+        sql = BareInParamRef.Replace(sql, match =>
+            $"{match.Groups[1].Value} ({match.Groups[2].Value}{match.Groups[3].Value}{match.Groups[2].Value})");
 
         // People naturally write 公司='{{p:公司}}'; the placeholder already produces a quoted
         // literal, so drop the extra quotes instead of emitting ''value''.
