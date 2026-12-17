@@ -27,3 +27,6 @@ superset-master/
 
 # one-off patch scripts left over from earlier ad-hoc edits
 /*.py
+
+# Hallmark audit records (local)
+.hallmark/

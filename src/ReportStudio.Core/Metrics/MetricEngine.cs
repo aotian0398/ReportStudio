@@ -182,7 +182,7 @@ public sealed class MetricEngine
             throw new InvalidOperationException($"数据源「{source.Name}」中不存在字段「{field}」。");
 
         var (where, args) = FilterBuilder.Build(metric.Filters, table, parameters,
-            _store.OptionalParameterNames(metric.Project));
+            _store.OptionalParameterNames(metric.Project), _store.ParameterTypes(metric.Project));
 
         if (metric.IsSeries)
         {

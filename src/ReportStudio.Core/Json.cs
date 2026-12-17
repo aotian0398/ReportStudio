@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using ReportStudio.Data;
 using ReportStudio.Models;
 using ReportStudio.Storage.Persistence;
 
@@ -282,7 +283,11 @@ public sealed class ReportStore
         {
             var name = parameter.Name.Trim();
             if (name.Length == 0 || merged.ContainsKey(name)) continue;
-            if (!string.IsNullOrWhiteSpace(parameter.DefaultValue)) merged[name] = parameter.DefaultValue!;
+            var fallback = parameter.DefaultValue;
+            if (string.IsNullOrWhiteSpace(fallback) &&
+                string.Equals(parameter.Type, "enum", StringComparison.OrdinalIgnoreCase))
+                fallback = SqlText.AllValue;
+            if (!string.IsNullOrWhiteSpace(fallback)) merged[name] = fallback!;
         }
         return merged;
     }

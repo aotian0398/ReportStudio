@@ -11,7 +11,7 @@
       @click="showToolbar"
     />
 
-    <template v-else-if="dashboard">
+    <template v-if="dashboard">
       <div class="designer-toolbar" @mouseenter="keepToolbarVisible" @mouseleave="scheduleToolbarHide">
         <v-btn icon="mdi-arrow-left" variant="text" title="返回看板列表" @click="goBack" />
         <div class="designer-title">
@@ -60,6 +60,24 @@
 
         <v-spacer />
 
+        <v-btn
+          class="header-icon-btn"
+          variant="text"
+          :icon="ui.isDark ? 'mdi-white-balance-sunny' : 'mdi-weather-night'"
+          :ripple="false"
+          :title="ui.isDark ? '切换到浅色模式' : '切换到深色模式'"
+          :aria-label="ui.isDark ? '切换到浅色模式' : '切换到深色模式'"
+          @click="ui.toggleDark"
+        />
+        <v-btn
+          class="header-icon-btn"
+          variant="text"
+          icon="mdi-palette-outline"
+          :ripple="false"
+          title="主题设置"
+          aria-label="主题设置"
+          @click="ui.themeDrawer = true"
+        />
         <v-btn v-if="!preview" variant="text" prepend-icon="mdi-eye-outline" @click="togglePreview">预览</v-btn>
         <v-btn v-else color="primary" variant="tonal" prepend-icon="mdi-pencil-outline" @click="togglePreview">退出预览</v-btn>
         <v-btn
@@ -76,19 +94,19 @@
           </template>
           <v-list density="compact">
             <v-list-item @click="exportFile('html', false)">
-              <v-list-item-title>当前画布 · HTML</v-list-item-title>
+              <v-list-item-title>当前画布（HTML）</v-list-item-title>
               <v-list-item-subtitle>单页离线查看</v-list-item-subtitle>
             </v-list-item>
             <v-list-item @click="exportFile('html', true)">
-              <v-list-item-title>全部画布 · HTML</v-list-item-title>
+              <v-list-item-title>全部画布（HTML）</v-list-item-title>
               <v-list-item-subtitle>带画布导航的多页文件</v-list-item-subtitle>
             </v-list-item>
             <v-list-item @click="exportFile('png', false)">
-              <v-list-item-title>当前画布 · 图片（PNG）</v-list-item-title>
+              <v-list-item-title>当前画布（PNG）</v-list-item-title>
               <v-list-item-subtitle>2 倍分辨率，需要服务器有 Chromium / Edge</v-list-item-subtitle>
             </v-list-item>
             <v-list-item @click="exportFile('pdf', false)">
-              <v-list-item-title>当前画布 · PDF</v-list-item-title>
+              <v-list-item-title>当前画布（PDF）</v-list-item-title>
               <v-list-item-subtitle>需要服务器有 Chromium / Edge</v-list-item-subtitle>
             </v-list-item>
           </v-list>
@@ -222,10 +240,7 @@
                   填了字段后，点击其它图表上的该分类时，这张数字卡会只统计该分类的数据。
                 </div>
                 <v-text-field v-model.number="selectedCard.valueSize" type="number" label="数值字号" density="compact" variant="outlined" hide-details class="prop-field" @update:model-value="markDirty" />
-                <div class="prop-grid">
-                  <v-text-field v-model="selectedCard.color" type="color" label="数值颜色" density="compact" variant="outlined" hide-details @update:model-value="markDirty" />
-                  <v-select v-model="selectedCard.align" :items="alignOptions" label="对齐" density="compact" variant="outlined" hide-details @update:model-value="markDirty" />
-                </div>
+                <v-select v-model="selectedCard.align" :items="alignOptions" label="对齐" density="compact" variant="outlined" hide-details class="prop-field" @update:model-value="markDirty" />
               </template>
 
               <template v-else-if="selectedCard.type === 'chart'">
@@ -376,7 +391,8 @@
                   <v-checkbox v-if="!isPointChart" v-model="selectedCard.showLegend" label="图例" density="compact" hide-details @update:model-value="markDirty" />
                   <v-checkbox v-model="selectedCard.showValues" label="显示数值" density="compact" hide-details @update:model-value="markDirty" />
                 </div>
-                <v-text-field v-model="selectedCard.chartColor" type="color" label="主色" density="compact" variant="outlined" hide-details class="prop-field" @update:model-value="markDirty" />
+                <v-checkbox v-model="chartFollowsTheme" label="主色跟随主题色" density="compact" hide-details class="prop-field" />
+                <v-text-field v-model="selectedCard.chartColor" type="color" label="自定义主色" :disabled="chartFollowsTheme" density="compact" variant="outlined" hide-details class="prop-field" @update:model-value="markDirty" />
               </template>
 
               <template v-else-if="selectedCard.type === 'table'">
@@ -411,13 +427,12 @@
                 <v-textarea v-model="selectedCard.text" label="文本内容" density="compact" variant="outlined" rows="5" class="prop-field" @update:model-value="markDirty" />
                 <div class="prop-grid">
                   <v-text-field v-model.number="selectedCard.fontSize" type="number" label="字号" density="compact" variant="outlined" hide-details @update:model-value="markDirty" />
-                  <v-text-field v-model="selectedCard.color" type="color" label="颜色" density="compact" variant="outlined" hide-details @update:model-value="markDirty" />
+                  <v-select v-model="selectedCard.align" :items="alignOptions" label="对齐" density="compact" variant="outlined" hide-details @update:model-value="markDirty" />
                 </div>
                 <div class="prop-grid">
                   <v-checkbox v-model="selectedCard.bold" label="加粗" density="compact" hide-details @update:model-value="markDirty" />
                   <v-checkbox v-model="selectedCard.italic" label="斜体" density="compact" hide-details @update:model-value="markDirty" />
                 </div>
-                <v-select v-model="selectedCard.align" :items="alignOptions" label="对齐" density="compact" variant="outlined" hide-details class="prop-field" @update:model-value="markDirty" />
 
                 <div class="prop-title">占位符</div>
                 <div class="panel-hint">在文本里写 <code v-pre>{{key}}</code>，下面给每个 key 绑定一个标量度量值。</div>
@@ -485,14 +500,36 @@
                 <v-text-field v-model="selectedCard.paramDefault" label="默认值（可留空）" density="compact" variant="outlined" hide-details class="prop-field" @update:model-value="markDirty" />
                 <div class="panel-hint">
                   在数据源 / 度量值 / 表格的 SQL 或筛选里写 <code v-pre>{{p:参数名}}</code>，这里输入的值会传给它们；
-                  数字不加引号、其它按字符串处理。
+                  数字不加引号、其它按字符串处理。枚举下拉默认包含「全部」，未填默认值时按「全部」处理。
                 </div>
               </template>
 
-              <div class="prop-title">外观</div>
+              <div class="prop-title">外观（图表 / 文字 / 表格通用）</div>
+              <v-select
+                v-model="selectedBackgroundMode"
+                :items="COLOR_MODE_OPTIONS"
+                label="背景模式"
+                density="compact"
+                variant="outlined"
+                hide-details
+                class="prop-field"
+              />
               <div class="prop-grid">
-                <v-text-field v-model="selectedCard.background" type="color" label="背景" :disabled="selectedCard.transparent" density="compact" variant="outlined" hide-details @update:model-value="markDirty" />
+                <v-text-field v-model="selectedCard.background" type="color" label="背景色" :disabled="selectedCard.transparent || selectedBackgroundMode !== 'custom'" density="compact" variant="outlined" hide-details @update:model-value="markDirty" />
                 <v-text-field v-model="selectedCard.borderColor" type="color" label="边框" density="compact" variant="outlined" hide-details @update:model-value="markDirty" />
+              </div>
+              <v-select
+                v-model="selectedTextColorMode"
+                :items="COLOR_MODE_OPTIONS"
+                label="文字颜色模式"
+                density="compact"
+                variant="outlined"
+                hide-details
+                class="prop-field"
+              />
+              <div class="prop-grid">
+                <v-text-field v-model="selectedCard.color" type="color" label="文字颜色" :disabled="selectedTextColorMode !== 'custom'" density="compact" variant="outlined" hide-details @update:model-value="markDirty" />
+                <v-select v-model="selectedCard.fontFamily" :items="FONT_FAMILY_OPTIONS" item-title="title" item-value="value" label="字体" density="compact" variant="outlined" hide-details @update:model-value="markDirty" />
               </div>
               <div class="prop-grid">
                 <v-text-field v-model.number="selectedCard.cornerRadius" type="number" label="圆角" density="compact" variant="outlined" hide-details @update:model-value="markDirty" />
@@ -521,8 +558,9 @@
                 <v-text-field v-model.number="dashboard.width" type="number" label="宽度 px" density="compact" variant="outlined" hide-details @update:model-value="onSizeChange" />
                 <v-text-field v-model.number="dashboard.height" type="number" label="高度 px" density="compact" variant="outlined" hide-details @update:model-value="onSizeChange" />
               </div>
-              <v-text-field v-model="dashboard.background" type="color" label="画布背景" density="compact" variant="outlined" hide-details class="prop-field" @update:model-value="markDirty" />
-              <div class="panel-hint">画布大小对整张看板生效；卡片坐标相对画布左上角。</div>
+              <v-select v-model="canvasBackgroundMode" :items="COLOR_MODE_OPTIONS" label="画布背景模式" density="compact" variant="outlined" hide-details class="prop-field" />
+              <v-text-field v-model="dashboard.background" type="color" label="画布背景色" :disabled="canvasBackgroundMode !== 'custom'" density="compact" variant="outlined" hide-details class="prop-field" @update:model-value="markDirty" />
+              <div class="panel-hint">画布大小与背景对整张看板生效；卡片坐标相对画布左上角。</div>
               <v-btn
                 v-if="dashboard.canvases.length > 1"
                 size="small"
@@ -558,9 +596,31 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { apiFetch } from '../lib/api'
 import DashCard from '../components/dashboard/DashCard.vue'
+import { useUiStore } from '../stores/ui'
+import { ALL_VALUE } from '../lib/parameters'
+import { dependentParameterNames } from '../lib/parameterDeps'
+import {
+  COLOR_MODE_OPTIONS,
+  FONT_FAMILY_OPTIONS,
+  DARK_CANVAS_BACKGROUND,
+  DARK_CARD_BACKGROUND,
+  DARK_TEXT_COLOR,
+  DEFAULT_CANVAS_BACKGROUND,
+  DEFAULT_TEXT_COLOR,
+  DEFAULT_CARD_BACKGROUND,
+  cardBackgroundMode,
+  cardTextColorMode,
+  canvasBackgroundCss,
+  dashboardBackgroundMode,
+  isLegacyCanvasBackground,
+  isLegacyCardBackground,
+  isLegacyTextColor,
+  type ColorMode,
+} from '../lib/dashboardStyle'
 
 const route = useRoute()
 const router = useRouter()
+const ui = useUiStore()
 
 const loading = ref(true)
 const saving = ref(false)
@@ -655,7 +715,9 @@ function pickParameter(name: string | null) {
           : definition.type === 'bool' ? 'bool'
             : definition.type === 'date' ? 'date' : 'text'
     card.paramOptions = definition.options || []
-    if (!card.paramDefault) card.paramDefault = definition.defaultValue || ''
+    if (!card.paramDefault) {
+      card.paramDefault = definition.defaultValue || (definition.type === 'enum' ? ALL_VALUE : '')
+    }
   }
   markDirty()
 }
@@ -805,7 +867,7 @@ const canvasStyle = computed(() => {
   return {
     width: dash.width + 'px',
     height: dash.height + 'px',
-    background: dash.background || '#eef2f6',
+    background: canvasBackgroundCss(dash),
     transform: `scale(${scale.value})`,
     transformOrigin: 'top left',
   }
@@ -864,10 +926,33 @@ function setParam(card: any, value: string) {
   dashboard.value.params[key] = value
   if (!preview.value) markDirty()
 
-  // Only refresh cards that actually read this parameter; fall back to the whole canvas when the
-  // dependency map is missing (e.g. right after adding a card) or the change affects many cards.
+  const changedKeys = new Set<string>([key.toLowerCase()])
+  const definitions = state.value?.parameters || []
+  const project = dashboard.value?.project || '默认项目'
+  const cards = currentCanvas.value?.cards || []
+  // Parent selection changes: reset dependent enum parameters to 全部 so the narrowed child
+  // options start from a valid selection; refresh their cards too.
+  for (const dependent of dependentParameterNames(definitions, key)) {
+    const paramCard = cards.find((item: any) =>
+      item?.type === 'param' && String(item?.paramName || '').trim().toLowerCase() === dependent)
+    if (!paramCard && !(dependent in (dashboard.value.params || {}))) continue
+    const definition = definitions.find((item: any) =>
+      String(item?.name || '').trim().toLowerCase() === dependent &&
+      (item?.project || '默认项目') === project)
+    const selectLike = definition?.type === 'enum' || paramCard?.paramInput === 'select'
+    const next = selectLike
+      ? ALL_VALUE
+      : String(paramCard?.paramDefault ?? definition?.defaultValue ?? '').trim()
+    if (String(dashboard.value.params[dependent] ?? '') !== next) {
+      dashboard.value.params[dependent] = next
+      changedKeys.add(dependent)
+    }
+  }
+
+  // Only refresh cards that actually read this parameter (or one of the reset child parameters);
+  // fall back to the whole canvas when the dependency map is missing or the change is large.
   const affected = Object.entries(cardDependencies.value)
-    .filter(([, parameters]) => (parameters || []).some((name) => name.toLowerCase() === key.toLowerCase()))
+    .filter(([, parameters]) => (parameters || []).some((name) => changedKeys.has(String(name).toLowerCase())))
     .map(([id]) => id)
 
   if (Object.keys(cardDependencies.value).length === 0) {
@@ -1207,6 +1292,56 @@ function findSpot(width: number, height: number) {
   return { x: Math.min(x, maxX), y: Math.min(y, maxY) }
 }
 
+/// Appearance modes for the selected card. "custom" starts from the currently rendered colour.
+const selectedBackgroundMode = computed<ColorMode>({
+  get: () => (selectedCard.value ? cardBackgroundMode(selectedCard.value) : 'theme'),
+  set: (mode) => {
+    const card = selectedCard.value
+    if (!card) return
+    card.backgroundMode = mode
+    if (mode === 'custom' && isLegacyCardBackground(card.background)) {
+      card.background = ui.isDark ? DARK_CARD_BACKGROUND : DEFAULT_CARD_BACKGROUND
+    }
+    markDirty()
+  },
+})
+
+const selectedTextColorMode = computed<ColorMode>({
+  get: () => (selectedCard.value ? cardTextColorMode(selectedCard.value) : 'theme'),
+  set: (mode) => {
+    const card = selectedCard.value
+    if (!card) return
+    card.textColorMode = mode
+    if (mode === 'custom' && isLegacyTextColor(card.color)) {
+      card.color = ui.isDark ? DARK_TEXT_COLOR : DEFAULT_TEXT_COLOR
+    }
+    markDirty()
+  },
+})
+
+const chartFollowsTheme = computed<boolean>({
+  get: () => !String(selectedCard.value?.chartColor || '').trim(),
+  set: (follow) => {
+    const card = selectedCard.value
+    if (!card) return
+    card.chartColor = follow ? '' : ui.primary
+    markDirty()
+  },
+})
+
+const canvasBackgroundMode = computed<ColorMode>({
+  get: () => (dashboard.value ? dashboardBackgroundMode(dashboard.value) : 'theme'),
+  set: (mode) => {
+    const dash = dashboard.value
+    if (!dash) return
+    dash.backgroundMode = mode
+    if (mode === 'custom' && isLegacyCanvasBackground(dash.background)) {
+      dash.background = ui.isDark ? DARK_CANVAS_BACKGROUND : DEFAULT_CANVAS_BACKGROUND
+    }
+    markDirty()
+  },
+})
+
 function addCard(type: string) {
   const defaults: Record<string, any> = {
     metric: { w: 300, h: 170, title: '指标', valueSize: 44 },
@@ -1225,10 +1360,14 @@ function addCard(type: string) {
     y: spot.y,
     z: Math.max(0, ...currentCanvas.value.cards.map((c: any) => c.z || 0)) + 1,
     background: '#ffffff',
+    backgroundMode: 'theme',
     borderColor: '#e5e7eb',
     cornerRadius: 10,
     shadow: true,
     color: '#111827',
+    textColorMode: 'theme',
+    fontFamily: '',
+    chartColor: '',
     align: 'left',
     fontSize: 15,
     fit: 'cover',
@@ -1478,7 +1617,7 @@ onBeforeUnmount(() => {
   flex-direction: column;
   height: 100vh;
   overflow: hidden;
-  background: #f4f6f9;
+  background: var(--rs-bg-page);
 }
 
 .designer-loading {
@@ -1494,8 +1633,8 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 10px;
   padding: 8px 14px;
-  background: #fff;
-  border-bottom: 1px solid #e5e7eb;
+  background: var(--rs-surface);
+  border-bottom: 1px solid var(--rs-border-light);
   min-height: 58px;
   flex-wrap: wrap;
 }
@@ -1524,7 +1663,7 @@ onBeforeUnmount(() => {
 }
 
 .preview-edge:hover::after {
-  background: linear-gradient(to bottom, rgba(13, 148, 136, 0.28), rgba(13, 148, 136, 0));
+  background: linear-gradient(to bottom, rgba(var(--rs-teal-600-rgb), 0.28), rgba(var(--rs-teal-600-rgb), 0));
 }
 
 .designer-title {
@@ -1549,7 +1688,7 @@ onBeforeUnmount(() => {
 
 .designer-sub {
   font-size: 12px;
-  color: #94a3b8;
+  color: var(--rs-text-secondary);
 }
 
 .canvas-tabs {
@@ -1562,26 +1701,26 @@ onBeforeUnmount(() => {
 }
 
 .canvas-tab {
-  border: 1px solid #e2e8f0;
-  background: #fff;
+  border: 1px solid var(--rs-border);
+  background: var(--rs-surface);
   border-radius: 8px;
   padding: 5px 12px;
   font-size: 13px;
-  color: #475569;
+  color: var(--rs-text-regular);
   cursor: pointer;
   white-space: nowrap;
-  transition: all 0.15s ease;
+  transition: border-color 0.15s ease, color 0.15s ease, background-color 0.15s ease;
 }
 
 .canvas-tab:hover {
-  border-color: #0d9488;
-  color: #0d9488;
+  border-color: var(--rs-primary-active);
+  color: var(--rs-primary-active);
 }
 
 .canvas-tab.active {
-  background: #0d9488;
-  border-color: #0d9488;
-  color: #fff;
+  background: var(--rs-primary-deep-2);
+  border-color: var(--rs-primary-deep-2);
+  color: var(--rs-white);
 }
 
 .canvas-tab.add {
@@ -1604,8 +1743,8 @@ onBeforeUnmount(() => {
 .pa-panel {
   width: 176px;
   flex: 0 0 176px;
-  background: #fff;
-  border-right: 1px solid #e5e7eb;
+  background: var(--rs-surface);
+  border-right: 1px solid var(--rs-border-light);
   padding: 14px;
   overflow-y: auto;
 }
@@ -1613,7 +1752,7 @@ onBeforeUnmount(() => {
 .panel-title {
   font-size: 13px;
   font-weight: 600;
-  color: #334155;
+  color: var(--rs-text-primary);
   margin: 4px 0 10px;
 }
 
@@ -1624,27 +1763,27 @@ onBeforeUnmount(() => {
   gap: 10px;
   padding: 10px 12px;
   margin-bottom: 8px;
-  border: 1px solid #e2e8f0;
+  border: 1px solid var(--rs-border);
   border-radius: 10px;
-  background: #fff;
-  color: #334155;
+  background: var(--rs-surface);
+  color: var(--rs-text-primary);
   font-size: 13px;
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: border-color 0.15s ease, color 0.15s ease, background-color 0.15s ease;
   text-align: left;
 }
 
 .palette-btn:hover {
-  border-color: #0d9488;
-  color: #0d9488;
-  background: #f0fdfa;
+  border-color: var(--rs-primary-active);
+  color: var(--rs-primary-active);
+  background: var(--rs-primary-lighter);
 }
 
 .panel-hint {
   margin-top: 12px;
   font-size: 12px;
   line-height: 1.7;
-  color: #94a3b8;
+  color: var(--rs-text-secondary);
 }
 
 .designer-workspace {
@@ -1656,7 +1795,7 @@ onBeforeUnmount(() => {
   align-items: flex-start;
   justify-content: center;
   position: relative;
-  background-image: radial-gradient(#cbd5e1 1px, transparent 1px);
+  background-image: radial-gradient(var(--rs-border) 1px, transparent 1px);
   background-size: 18px 18px;
 }
 
@@ -1669,7 +1808,7 @@ onBeforeUnmount(() => {
   position: relative;
   overflow: hidden;
   border-radius: 12px;
-  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.12);
+  box-shadow: 0 0 0 1px var(--rs-border-lighter), 0 12px 32px rgba(var(--rs-ink-900-rgb), 0.12);
 }
 
 .canvas-card {
@@ -1682,7 +1821,7 @@ onBeforeUnmount(() => {
 }
 
 .canvas-card.selected {
-  outline: 2px solid #0d9488;
+  outline: 2px solid var(--rs-teal-600);
   outline-offset: 1px;
   border-radius: 8px;
 }
@@ -1701,8 +1840,8 @@ onBeforeUnmount(() => {
   position: absolute;
   width: 10px;
   height: 10px;
-  border: 1.5px solid #0d9488;
-  background: #fff;
+  border: 1.5px solid var(--rs-teal-600);
+  background: var(--rs-surface);
   border-radius: 3px;
   pointer-events: auto;
 }
@@ -1721,7 +1860,7 @@ onBeforeUnmount(() => {
   top: 50%;
   left: 50%;
   transform: translate(-50%, -50%);
-  color: #94a3b8;
+  color: var(--rs-text-secondary);
   font-size: 14px;
   pointer-events: none;
 }
@@ -1729,8 +1868,8 @@ onBeforeUnmount(() => {
 .props-panel {
   width: 300px;
   flex: 0 0 300px;
-  background: #fff;
-  border-left: 1px solid #e5e7eb;
+  background: var(--rs-surface);
+  border-left: 1px solid var(--rs-border-light);
   min-height: 0;
 }
 
@@ -1743,8 +1882,8 @@ onBeforeUnmount(() => {
 .prop-type {
   display: inline-block;
   font-size: 12px;
-  color: #0d9488;
-  background: #f0fdfa;
+  color: var(--rs-primary-active);
+  background: var(--rs-primary-lighter);
   border-radius: 999px;
   padding: 2px 10px;
   margin-bottom: 12px;
@@ -1772,10 +1911,10 @@ onBeforeUnmount(() => {
 .prop-title {
   font-size: 12px;
   font-weight: 600;
-  color: #64748b;
+  color: var(--rs-text-secondary);
   margin: 16px 0 8px;
   padding-top: 10px;
-  border-top: 1px solid #f1f5f9;
+  border-top: 1px solid var(--rs-border-lighter);
 }
 
 .prop-actions {
@@ -1784,18 +1923,18 @@ onBeforeUnmount(() => {
   gap: 2px;
   margin-top: 16px;
   padding-top: 10px;
-  border-top: 1px solid #f1f5f9;
+  border-top: 1px solid var(--rs-border-lighter);
 }
 
 .image-preview {
   height: 120px;
-  border: 1px dashed #cbd5e1;
+  border: 1px dashed var(--rs-border);
   border-radius: 8px;
   overflow: hidden;
   display: flex;
   align-items: center;
   justify-content: center;
-  background: #f8fafc;
+  background: var(--rs-bg-light);
 }
 
 .image-preview img {
@@ -1806,21 +1945,21 @@ onBeforeUnmount(() => {
 
 .image-empty {
   font-size: 12px;
-  color: #94a3b8;
+  color: var(--rs-text-secondary);
 }
 
 .export-mask {
   position: fixed;
   inset: 0;
   z-index: 100;
-  background: rgba(15, 23, 42, 0.32);
+  background: rgba(var(--rs-ink-900-rgb), 0.32);
   display: flex;
   align-items: center;
   justify-content: center;
 }
 
 .export-box {
-  background: #fff;
+  background: var(--rs-surface);
   border-radius: 14px;
   padding: 24px 32px;
   display: flex;
@@ -1828,8 +1967,8 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 12px;
   font-size: 14px;
-  color: #334155;
-  box-shadow: 0 20px 50px rgba(15, 23, 42, 0.25);
+  color: var(--rs-text-primary);
+  box-shadow: 0 20px 50px rgba(var(--rs-ink-900-rgb), 0.25);
 }
 
 .is-preview .designer-workspace {
@@ -1837,7 +1976,7 @@ onBeforeUnmount(() => {
 }
 
 .is-preview .canvas {
-  box-shadow: 0 18px 44px rgba(15, 23, 42, 0.16);
+  box-shadow: 0 0 0 1px var(--rs-border-lighter), 0 18px 44px rgba(var(--rs-ink-900-rgb), 0.16);
 }
 
 @media (max-width: 1100px) {

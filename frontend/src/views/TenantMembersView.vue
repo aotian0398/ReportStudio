@@ -24,7 +24,7 @@
             <div>
               <div class="tenant-title">{{ info.name }}</div>
               <div class="tenant-sub">
-                租户 ID：{{ info.id }} · 创建于 {{ formatDateTime(info.createdAt) }} ·
+                租户 ID：{{ info.id }}，创建于 {{ formatDateTime(info.createdAt) }}，
                 我的角色：{{ info.role === 'Owner' ? '所有者' : '成员' }}
               </div>
             </div>
@@ -304,13 +304,13 @@ onMounted(async () => {
 .tenant-title {
   font-size: 1.2rem;
   font-weight: 600;
-  color: #0f172a;
+  color: var(--rs-text-primary);
 }
 
 .tenant-sub {
   margin-top: 4px;
   font-size: 0.8rem;
-  color: #94a3b8;
+  color: var(--rs-text-secondary);
 }
 
 .member-title {

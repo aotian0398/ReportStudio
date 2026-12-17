@@ -29,7 +29,7 @@
 
       <template v-else-if="isPoint">
         <g v-for="(line, i) in pointGrid" :key="'pg' + i">
-          <line :x1="plot.left" :y1="line.y" :x2="plot.left + plot.w" :y2="line.y" stroke="#e5e7eb" stroke-width="1" />
+          <line :x1="plot.left" :y1="line.y" :x2="plot.left + plot.w" :y2="line.y" class="chart-grid-line" stroke-width="1" />
           <text :x="plot.left - 6" :y="line.y + 4" class="axis" text-anchor="end">{{ line.label }}</text>
         </g>
         <text
@@ -129,7 +129,7 @@
             :y1="link.y"
             :x2="link.x2"
             :y2="link.y"
-            stroke="#cbd5e1"
+            class="chart-link-line"
             stroke-width="1"
             stroke-dasharray="3 3"
           />
@@ -179,7 +179,7 @@
         </template>
 
         <template v-else-if="isGauge">
-          <path :d="gaugeTrack" fill="none" stroke="#e2e8f0" stroke-width="14" stroke-linecap="round" />
+          <path :d="gaugeTrack" fill="none" class="chart-gauge-track" stroke-width="14" stroke-linecap="round" />
           <path
             v-if="gaugeRatio > 0"
             :d="gaugeArc"
@@ -360,7 +360,9 @@ function pick(index: number, event?: MouseEvent) {
   })
 }
 
-const palette = ['#0d9488', '#3b82f6', '#f59e0b', '#ef4444', '#8b5cf6', '#10b981', '#ec4899', '#64748b']
+const palette = computed(() => [
+  props.color || '#0d9488', '#3b82f6', '#f59e0b', '#ef4444', '#8b5cf6', '#10b981', '#ec4899', '#64748b',
+])
 
 const host = ref<HTMLElement | null>(null)
 const w = ref(320)
@@ -384,7 +386,7 @@ const chartType = computed(() => props.chartType || 'bar')
 const categories = computed(() => props.categories || [])
 const values = computed(() => props.values || [])
 const labels = computed(() => props.labels || [])
-const color = computed(() => props.color || palette[0])
+const color = computed(() => props.color || palette.value[0])
 const showLegend = computed(() => props.showLegend !== false)
 const showValues = computed(() => !!props.showValues)
 const isPie = computed(() => chartType.value === 'pie' || chartType.value === 'donut')
@@ -522,7 +524,7 @@ const pointItems = computed(() => {
       const range = Math.max(b.maxSize - b.minSize, 1e-9)
       r = (p.size || 0) <= 0 ? 4 : 5 + 15 * Math.sqrt(((p.size || 0) - b.minSize) / range)
     }
-    let title = `${p.label} — ${props.xAxis || 'X'}：${compact(p.x)}，${props.yAxis || 'Y'}：${compact(p.y)}`
+    let title = `${p.label}，${props.xAxis || 'X'}：${compact(p.x)}，${props.yAxis || 'Y'}：${compact(p.y)}`
     if (chartType.value === 'bubble' && props.sizeAxis) title += `，${props.sizeAxis}：${compact(p.size || 0)}`
     return { i, x, y, r, title }
   })
@@ -626,7 +628,7 @@ const slices = computed(() => {
     return {
       key: item.key,
       path,
-      color: palette[index % palette.length],
+      color: palette.value[index % palette.value.length],
       label: item.label,
       valueLabel: item.valueLabel || compact(item.value),
       pct: total > 0 ? ((item.value / total) * 100).toFixed(1) + '%' : '0%',
@@ -763,7 +765,7 @@ const funnelSteps = computed(() => {
         [cx + bottomWidth / 2, y2],
         [cx - bottomWidth / 2, y2],
       ].map(([x, y]) => `${x.toFixed(2)},${y.toFixed(2)}`).join(' '),
-      color: palette[i % palette.length],
+      color: palette.value[i % palette.value.length],
       title: `${name}：${label} · ${pct}`,
       showText: rowHeight >= 18,
       textY: y1 + rowHeight / 2 + 4,
@@ -870,7 +872,7 @@ const treemapCells = computed(() => {
     y: cell.y + 1,
     w: Math.max(cell.w - 2, 1),
     h: Math.max(cell.h - 2, 1),
-    color: palette[cell.i % palette.length],
+    color: palette.value[cell.i % palette.value.length],
     name: (categories.value[cell.i] ?? '').slice(0, 8),
     label: (labels.value[cell.i] ?? '').slice(0, 8),
     title: `${categories.value[cell.i] ?? ''}：${labels.value[cell.i] ?? ''}`,
@@ -954,12 +956,24 @@ const heatYLabels = computed(() => {
   font-family: inherit;
 }
 
+.chart-grid-line {
+  stroke: var(--rs-ink-100);
+}
+
+.chart-link-line {
+  stroke: var(--rs-ink-300);
+}
+
+.chart-gauge-track {
+  stroke: var(--rs-ink-100);
+}
+
 .axis {
-  fill: #94a3b8;
+  fill: var(--rs-ink-400);
 }
 
 .value {
-  fill: #475569;
+  fill: var(--rs-ink-600);
 }
 
 .chart-empty {
@@ -967,7 +981,7 @@ const heatYLabels = computed(() => {
   display: flex;
   align-items: center;
   justify-content: center;
-  color: #94a3b8;
+  color: var(--rs-ink-400);
   font-size: 13px;
 }
 </style>

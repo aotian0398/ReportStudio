@@ -36,7 +36,7 @@
     <v-row v-else>
       <v-col v-for="item in filteredDashboards" :key="item.id" cols="12" sm="6" lg="4">
         <v-card class="dash-card" variant="outlined" @click="openDesigner(item.id)">
-          <div class="dash-thumb" :style="{ background: item.background || '#eef2f6' }">
+          <div class="dash-thumb" :style="{ background: thumbBackground(item) }">
             <div class="thumb-grid">
               <span class="thumb-chip big" />
               <span class="thumb-chip" />
@@ -49,7 +49,7 @@
           <v-card-text>
             <div class="dash-name">{{ item.name }}</div>
             <div class="dash-meta">
-              {{ item.project }} · {{ item.canvasCount }} 张画布 · {{ item.cardCount }} 个卡片
+              {{ item.project }}，{{ item.canvasCount }} 张画布，{{ item.cardCount }} 个卡片
             </div>
             <div class="dash-meta">更新于 {{ formatDateTime(item.updatedAt) }}</div>
           </v-card-text>
@@ -101,6 +101,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { apiFetch } from '../lib/api'
+import { canvasBackgroundCss } from '../lib/dashboardStyle'
 import { useProjectFilter } from '../lib/projectFilter'
 import { foldersFor, inFolder, loadFolders, useFolderFilter } from '../lib/folders'
 import FolderMoveDialog from '../components/FolderMoveDialog.vue'
@@ -120,6 +121,10 @@ const folderOptions = computed(() => foldersFor('dashboard', projectFilter.value
 function askFolder(item: any) {
   folderTarget.value = item
   folderDialog.value = true
+}
+
+function thumbBackground(item: any) {
+  return canvasBackgroundCss(item)
 }
 
 const filteredDashboards = computed(() => {
@@ -184,6 +189,7 @@ async function create() {
       width: Number(form.value.width) || 1280,
       height: Number(form.value.height) || 800,
       background: '#eef2f6',
+      backgroundMode: 'theme',
       canvases: [
         {
           id: newId('canvas'),
@@ -232,14 +238,14 @@ onMounted(load)
   flex-direction: column;
   align-items: center;
   gap: 10px;
-  color: #64748b;
+  color: var(--rs-text-secondary);
   text-align: center;
 }
 
 .dash-empty-title {
   font-size: 1.1rem;
   font-weight: 600;
-  color: #0f172a;
+  color: var(--rs-text-primary);
 }
 
 .dash-empty-sub {
@@ -257,7 +263,7 @@ onMounted(load)
 
 .dash-card:hover {
   transform: translateY(-2px);
-  box-shadow: 0 12px 28px rgba(15, 23, 42, 0.1);
+  box-shadow: 0 12px 28px rgba(var(--rs-ink-900-rgb), 0.1);
 }
 
 .dash-thumb {
@@ -278,8 +284,9 @@ onMounted(load)
 .thumb-chip {
   display: block;
   border-radius: 6px;
-  background: rgba(255, 255, 255, 0.86);
-  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.08);
+  background: var(--rs-dash-card-bg);
+  border: 1px solid var(--rs-dash-card-border);
+  box-shadow: 0 2px 8px rgba(var(--rs-ink-900-rgb), 0.08);
 }
 
 .thumb-chip.big {
@@ -297,13 +304,13 @@ onMounted(load)
 .dash-name {
   font-size: 1rem;
   font-weight: 600;
-  color: #0f172a;
+  color: var(--rs-text-primary);
   margin-bottom: 4px;
 }
 
 .dash-meta {
   font-size: 0.78rem;
-  color: #94a3b8;
+  color: var(--rs-text-secondary);
   line-height: 1.6;
 }
 

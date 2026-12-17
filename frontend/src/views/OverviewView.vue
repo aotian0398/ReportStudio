@@ -14,7 +14,6 @@
     <v-card class="dash-hero">
       <div class="dash-hero-content">
         <div class="dash-hero-copy">
-          <div class="dash-hero-eyebrow">REPORT STUDIO</div>
           <h2 class="dash-hero-title">让数据自动长成一份专业报告</h2>
           <p class="dash-hero-text">
             配置 Excel / MySQL / SQLite 数据源与度量值，绑定 Word 模板标签与图表，一键生成可编辑 DOCX，并支持 PDF、HTML、PPTX 输出。
@@ -25,20 +24,8 @@
           </div>
         </div>
 
-        <div class="hero-visual" aria-hidden="true">
-          <div class="hero-window">
-            <div class="hero-window-top"><i /><i /><i /></div>
-            <div class="hero-window-line" />
-            <div class="hero-window-line short" />
-            <div class="hero-bars">
-              <span style="height: 36%" />
-              <span style="height: 62%" />
-              <span style="height: 48%" />
-              <span style="height: 82%" />
-              <span style="height: 68%" />
-              <span style="height: 94%" />
-            </div>
-          </div>
+        <div class="hero-visual">
+          <img class="hero-shot" src="/hero-report.png" alt="导出的离线看板报告页面示例" width="1280" height="700" fetchpriority="high" decoding="async" />
           <div class="hero-float-card">
             <v-icon icon="mdi-file-check-outline" size="20" />
             <div>
@@ -162,7 +149,7 @@
               <v-alert type="info" variant="tonal" density="compact" class="mt-3">
                 模板标签使用 <span class="font-mono">{{ metricTagExample }}</span>，表格使用
                 <span class="font-mono">{{ tableTagExample }}</span>。
-                <router-link to="/help" class="help-inline-link">查看完整使用帮助 →</router-link>
+                <router-link to="/help" class="help-inline-link">查看完整使用帮助</router-link>
               </v-alert>
             </v-card-text>
           </v-card>

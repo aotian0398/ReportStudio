@@ -874,11 +874,12 @@
             <template v-for="parameter in previewParamDefs" :key="parameter.id">
               <v-switch
                 v-if="parameter.type === 'bool'"
-                v-model="previewParams[parameter.name]"
+                :model-value="previewParams[parameter.name] === 'true'"
                 :label="parameter.name"
                 density="compact"
                 hide-details
                 color="primary"
+                @update:model-value="(value) => setPreviewScalar(parameter, value ? 'true' : 'false')"
               />
               <v-select
                 v-else-if="parameter.type === 'enum'"
@@ -898,13 +899,14 @@
               />
               <v-text-field
                 v-else
-                v-model="previewParams[parameter.name]"
+                :model-value="previewParams[parameter.name]"
                 :label="parameter.optional ? `${parameter.name}（留空=全部）` : parameter.name"
                 :type="parameter.type === 'date' ? 'date' : parameter.type === 'number' ? 'number' : 'text'"
                 density="compact"
                 variant="outlined"
                 hide-details
                 style="max-width: 200px"
+                @update:model-value="(value) => setPreviewScalar(parameter, value)"
               />
             </template>
             <v-btn size="small" variant="tonal" :loading="previewLoading" @click="reloadPreview">应用参数</v-btn>
@@ -965,6 +967,9 @@ import { foldersFor, inFolder, loadFolders, useFolderFilter } from '../lib/folde
 import FolderMoveDialog from '../components/FolderMoveDialog.vue'
 import ParamPicker from '../components/ParamPicker.vue'
 import { fileNameOnly, formatDateTime } from '../lib/format'
+import { ALL_VALUE, normalizeAllSelection, withAllOption } from '../lib/parameters'
+import { collectDatasourceParameterRefs } from '../lib/datasourceParams'
+import { dependentParameterNames, expandReferencedParameterNames, sortParametersForCascade } from '../lib/parameterDeps'
 
 type DataSource = {
   id: string
@@ -1257,60 +1262,136 @@ const previewParams = ref<Record<string, string>>({})
 const previewTarget = ref<any>(null)
 const optionCache = new Map<string, string[]>()
 
-/// Enum parameters whose options live in a datasource column: resolve lazily, once per parameter.
-async function resolvePreviewOptions() {
-  await Promise.all(previewParamDefs.value.map(async (parameter: any) => {
-    if (parameter.type !== 'enum' || parameter.optionsSource !== 'datasource') return
-    if (Array.isArray(parameter.options) && parameter.options.length) return
-    const cached = optionCache.get(parameter.id)
-    if (cached) {
-      parameter.options = cached
-      return
-    }
+const optionRequestSeq = new Map<string, number>()
+
+/// Resolve data-backed enum options with the current parameter values so dependent options
+/// narrow as their parents change.
+async function resolvePreviewOptions(names?: string[]) {
+  const only = names && names.length ? new Set(names.map((name) => String(name).toLowerCase())) : null
+  const targets = previewParamDefs.value.filter((parameter: any) =>
+    parameter.type === 'enum' && parameter.optionsSource === 'datasource' &&
+    (!only || only.has(String(parameter.name || '').toLowerCase())))
+  if (!targets.length) return
+  const encoded = encodeURIComponent(JSON.stringify(previewParams.value))
+  await Promise.all(targets.map(async (parameter: any) => {
+    const seq = (optionRequestSeq.get(parameter.id) || 0) + 1
+    optionRequestSeq.set(parameter.id, seq)
     try {
-      const res = await apiFetch<{ options: string[] }>(`/api/parameters/${encodeURIComponent(parameter.id)}/options`)
+      const res = await apiFetch<{ options: string[] }>(
+        `/api/parameters/${encodeURIComponent(parameter.id)}/options?values=${encoded}`,
+      )
+      if (optionRequestSeq.get(parameter.id) !== seq) return
       parameter.options = res.options || []
       optionCache.set(parameter.id, parameter.options)
     } catch {
-      parameter.options = []
+      if (optionRequestSeq.get(parameter.id) !== seq) return
+      parameter.options = optionCache.get(parameter.id) || parameter.options || []
     }
   }))
 }
 
-/// Parameters of the previewed datasource's project, prefilled with their defaults.
+/// Only parameters referenced by the previewed datasource or its parent chain are offered.
+/// Each one is prefilled with its default.
 function preparePreviewParams(project: string) {
-  previewParamDefs.value = (allParameters.value || []).filter(
-    (parameter: any) => (parameter.project || '默认项目') === (project || '默认项目'),
-  )
+  const target = previewTarget.value
+  const root = target?.kind === 'draft'
+    ? target.definition
+    : (previewDefinition.value || (datasources.value || []).find((item: any) => item?.id === target?.id))
+  const usedNames = collectDatasourceParameterRefs(root, (id: string) => {
+    const key = String(id || '').trim().toLowerCase()
+    return (datasources.value || []).find((item: any) => String(item?.id || '').trim().toLowerCase() === key)
+  })
+  const expandedNames = expandReferencedParameterNames(allParameters.value || [], usedNames)
+  previewParamDefs.value = sortParametersForCascade((allParameters.value || []).filter(
+    (parameter: any) =>
+      (parameter.project || '默认项目') === (project || '默认项目') &&
+      expandedNames.has(String(parameter.name || '').trim().toLowerCase()),
+  ))
   previewParams.value = {}
   for (const parameter of previewParamDefs.value) {
-    previewParams.value[parameter.name] = parameter.type === 'bool'
-      ? (parameter.defaultValue === 'true' ? 'true' : 'false')
-      : parameter.multiple
-        ? JSON.stringify(parameter.defaultValue ? [parameter.defaultValue] : [])
-        : (parameter.defaultValue || '')
+    if (parameter.type === 'bool') {
+      previewParams.value[parameter.name] = parameter.defaultValue === 'true' ? 'true' : 'false'
+      continue
+    }
+    if (parameter.type === 'enum') {
+      const def = String(parameter.defaultValue || '').trim() || ALL_VALUE
+      if (parameter.multiple) {
+        let values = [def]
+        if (def.startsWith('[')) {
+          try {
+            const parsed = JSON.parse(def)
+            values = Array.isArray(parsed) ? parsed.map(String).filter(Boolean) : [def]
+          } catch {
+            values = [def]
+          }
+        }
+        previewParams.value[parameter.name] = JSON.stringify(values.length ? values : [ALL_VALUE])
+      } else {
+        previewParams.value[parameter.name] = def
+      }
+      continue
+    }
+    previewParams.value[parameter.name] = parameter.multiple
+      ? JSON.stringify(parameter.defaultValue ? [parameter.defaultValue] : [])
+      : (parameter.defaultValue || '')
   }
 }
 
 function previewEnumValue(parameter: any) {
-  const raw = previewParams.value[parameter.name] || ''
-  if (!parameter.multiple) return raw
+  const raw = String(previewParams.value[parameter.name] ?? '').trim()
+  if (!parameter.multiple) return raw || ALL_VALUE
+  if (!raw || raw === ALL_VALUE) return [ALL_VALUE]
   try {
-    const parsed = JSON.parse(raw || '[]')
-    return Array.isArray(parsed) ? parsed.map((item: any) => String(item)) : []
+    const parsed = JSON.parse(raw)
+    if (Array.isArray(parsed)) {
+      const values = parsed.map((item: any) => String(item ?? '').trim()).filter(Boolean)
+      return values.length ? values : [ALL_VALUE]
+    }
   } catch {
-    return []
+    // fall through to a plain value
   }
+  return [raw]
 }
 
 function setPreviewEnum(parameter: any, value: any) {
-  previewParams.value[parameter.name] = Array.isArray(value) ? JSON.stringify(value) : String(value ?? '')
+  if (Array.isArray(value)) {
+    const previousRaw = previewEnumValue(parameter)
+    const previous = Array.isArray(previousRaw) ? previousRaw : [String(previousRaw ?? '')]
+    const next = normalizeAllSelection(value.map((item) => String(item ?? '')), previous)
+    previewParams.value[parameter.name] = JSON.stringify(next)
+  } else {
+    previewParams.value[parameter.name] = String(value ?? '').trim() || ALL_VALUE
+  }
+  void cascadePreviewOptions(parameter.name)
 }
 
-/// Enum parameters that are optional also offer "全部" (empty value = no filter).
+function setPreviewScalar(parameter: any, value: unknown) {
+  previewParams.value[parameter.name] = String(value ?? '')
+  void cascadePreviewOptions(parameter.name)
+}
+
+/// After a parent value changes, reset enum descendants to 全部 and reload their narrowed options.
+async function cascadePreviewOptions(changedName: string) {
+  const dependents = dependentParameterNames(allParameters.value || [], changedName)
+  if (!dependents.length) return
+  const touched: string[] = []
+  for (const dep of dependents) {
+    const parameter = previewParamDefs.value.find(
+      (item: any) => String(item.name || '').trim().toLowerCase() === dep,
+    )
+    if (!parameter) continue
+    if (parameter.type === 'enum') {
+      previewParams.value[parameter.name] = parameter.multiple ? JSON.stringify([ALL_VALUE]) : ALL_VALUE
+    }
+    touched.push(parameter.name)
+  }
+  if (!touched.length) return
+  await resolvePreviewOptions(touched)
+}
+
+/// Every enum dropdown offers 全部 by default, plus the configured / datasource options.
 function enumOptions(parameter: any) {
-  const options = (parameter.options || []).map((option: string) => ({ title: option, value: option }))
-  return parameter.optional ? [{ title: '（全部）', value: '' }, ...options] : options
+  return withAllOption(parameter.options || []).map((option: string) => ({ title: option, value: option }))
 }
 
 async function reloadPreview() {
@@ -2126,7 +2207,7 @@ onMounted(load)
 
 .inline-grid th,
 .inline-grid td {
-  border-bottom: 1px solid rgba(128, 128, 128, 0.25);
+  border-bottom: 1px solid rgba(var(--rs-neutral-rgb), 0.25);
   padding: 2px 6px;
   text-align: left;
   white-space: nowrap;
@@ -2161,15 +2242,15 @@ onMounted(load)
 
 .column-type-card {
   min-width: 0;
-  border: 1px solid #e5e7eb;
+  border: 1px solid var(--rs-border-light);
   border-radius: 8px;
-  background: #fafafa;
+  background: var(--rs-bg-light);
   padding: 6px 8px;
 }
 
 .column-type-name {
   font-size: 12px;
-  color: #374151;
+  color: var(--rs-text-primary);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

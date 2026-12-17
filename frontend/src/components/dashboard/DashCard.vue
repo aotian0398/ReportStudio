@@ -1,5 +1,5 @@
 <template>
-  <div class="dash-card" :style="frameStyle">
+  <div class="dash-card" :class="{ 'dash-card--fixed-content': fixedContent }" :style="[frameStyle, contentStyle]">
     <div class="card-inner" :style="innerStyle">
       <v-progress-linear v-if="loading && hasData" class="card-refresh-bar" indeterminate color="primary" height="2" />
       <div v-if="card.title" class="card-title">{{ card.title }}</div>
@@ -10,8 +10,8 @@
           <div class="metric" :style="{ alignItems: alignItems, textAlign: card.align }">
             <div
               class="metric-value"
-              :style="{ fontSize: (card.valueSize || 42) + 'px', color: card.color || '#0f172a' }"
-            >{{ (card.prefix || '') + (metric?.display || '—') + (card.suffix || '') }}</div>
+              :style="{ fontSize: (card.valueSize || 42) + 'px' }"
+            >{{ (card.prefix || '') + (metric?.display || '暂无') + (card.suffix || '') }}</div>
             <div v-if="metric?.unit" class="metric-unit">{{ metric.unit }}</div>
           </div>
         </template>
@@ -28,7 +28,7 @@
             :x-axis="metric?.xAxis"
             :y-axis="metric?.yAxis"
             :size-axis="metric?.sizeAxis"
-            :color="card.chartColor || '#0d9488'"
+            :color="chartColor"
             :show-legend="card.showLegend !== false"
             :show-values="!!card.showValues"
             @select="$emit('select', $event)"
@@ -59,11 +59,11 @@
         </template>
 
         <template v-else-if="card.type === 'text'">
-          <div class="text-card" :style="textStyle">{{ renderedText }}</div>
+          <div class="text-content" :style="textStyle">{{ renderedText }}</div>
         </template>
 
         <template v-else-if="card.type === 'param'">
-          <div class="param-card" @pointerdown.stop @click.stop>
+          <div class="param-content" @pointerdown.stop @click.stop>
             <div class="param-label">{{ card.paramLabel || card.paramName || '参数' }}</div>
             <v-switch
               v-if="paramInput === 'bool'"
@@ -111,6 +111,15 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import DashChart from './DashChart.vue'
+import { useUiStore } from '../../stores/ui'
+import { ALL_VALUE, enumSelection, normalizeAllSelection, withAllOption } from '../../lib/parameters'
+import {
+  cardBackgroundMode,
+  cardTextColorMode,
+  fontFamilyCss,
+  isLegacyBorder,
+  usesLegacyFixedContent,
+} from '../../lib/dashboardStyle'
 
 const props = defineProps<{
   card: any
@@ -126,32 +135,39 @@ const emit = defineEmits<{
   (e: 'select', payload: { index: number; label: string }): void
 }>()
 
-const currentParam = computed(() => props.paramValue ?? props.card?.paramDefault ?? '')
+const ui = useUiStore()
+
+const currentParam = computed(() => {
+  const raw = String(props.paramValue ?? props.card?.paramDefault ?? '')
+  const input = props.data?.paramInput || props.card?.paramInput || 'text'
+  return input === 'select' && !raw.trim() ? ALL_VALUE : raw
+})
 
 /// The evaluator resolves the control from the project parameter type; fall back to the card.
 const paramInput = computed(() => props.data?.paramInput || props.card?.paramInput || 'text')
 
 const paramSelectOptions = computed(() => {
   const resolved = props.data?.paramOptions
-  if (Array.isArray(resolved) && resolved.length) return resolved
-  return props.card?.paramOptions || []
+  const raw = Array.isArray(resolved) && resolved.length ? resolved : (props.card?.paramOptions || [])
+  return withAllOption(Array.isArray(raw) ? raw : [])
 })
 
 const paramMultiple = computed(() => !!(props.data?.paramMultiple ?? props.card?.paramMultiple))
 
 const multiParamValues = computed<string[]>(() => {
   const values = props.data?.paramValues
-  if (Array.isArray(values)) return values
-  try {
-    const parsed = JSON.parse(currentParam.value || '[]')
-    return Array.isArray(parsed) ? parsed.map((item: any) => String(item)) : []
-  } catch {
-    return []
-  }
+  if (Array.isArray(values) && values.length) return values.map((item: any) => String(item ?? ''))
+  return enumSelection(currentParam.value, true)
 })
 
 function onSelectParam(value: unknown) {
-  emit('update:param', Array.isArray(value) ? JSON.stringify(value) : String(value ?? ''))
+  if (paramMultiple.value) {
+    const nextRaw = Array.isArray(value) ? value.map((item) => String(item ?? '')) : (value ? [String(value)] : [])
+    const next = normalizeAllSelection(nextRaw, multiParamValues.value)
+    emit('update:param', JSON.stringify(next))
+    return
+  }
+  emit('update:param', String(value ?? '').trim() || ALL_VALUE)
 }
 
 function emitParam(value: unknown) {
@@ -167,6 +183,11 @@ const hasData = computed(() => {
 })
 const table = computed(() => props.data?.table)
 
+const backgroundMode = computed(() => cardBackgroundMode(props.card))
+const textColorMode = computed(() => cardTextColorMode(props.card))
+const fixedContent = computed(() => usesLegacyFixedContent(props.card))
+const chartColor = computed(() => String(props.card.chartColor || '').trim() || ui.primary)
+
 /// Frozen columns: the first N stick to the left while the rest scrolls.
 function frozenOffset(column: number) {
   const widths = table.value?.widths || []
@@ -179,7 +200,17 @@ function frozenOffset(column: number) {
 function frozenStyle(column: number, header: boolean): string | undefined {
   const freeze = Number(table.value?.freezeColumns || 0)
   if (column >= freeze) return undefined
-  const background = header ? '#f8fafc' : '#ffffff'
+  const card = props.card
+  const mode = backgroundMode.value
+  const rawBg = String(card?.background || '').trim()
+  const bodyBg = card?.transparent
+    ? 'var(--rs-dash-canvas-bg)'
+    : mode === 'theme'
+      ? 'var(--rs-dash-card-bg)'
+      : mode === 'primary'
+        ? 'var(--rs-dash-card-primary-bg)'
+        : (rawBg || 'var(--rs-dash-card-bg)')
+  const background = header ? 'var(--rs-ink-50)' : bodyBg
   return `position:sticky;left:${frozenOffset(column)}px;z-index:${header ? 3 : 2};background:${background}`
 }
 
@@ -198,12 +229,39 @@ const alignItems = computed(() => {
 
 const frameStyle = computed(() => {
   const card = props.card
+  const mode = backgroundMode.value
+  const rawBg = String(card.background || '').trim()
+  const background = card.transparent
+    ? 'transparent'
+    : mode === 'theme'
+      ? 'var(--rs-dash-card-bg)'
+      : mode === 'primary'
+        ? 'var(--rs-dash-card-primary-bg)'
+        : (rawBg || 'var(--rs-dash-card-bg)')
+  const border = card.borderColor
+    ? `1px solid ${mode !== 'custom' && isLegacyBorder(card.borderColor) ? 'var(--rs-dash-card-border)' : card.borderColor}`
+    : 'none'
   return {
-    background: card.transparent ? 'transparent' : card.background || '#ffffff',
-    border: card.borderColor ? `1px solid ${card.borderColor}` : 'none',
+    background,
+    border,
     borderRadius: Math.max(0, Math.min(48, card.cornerRadius ?? 10)) + 'px',
     boxShadow: card.transparent || card.shadow === false ? 'none' : '0 6px 18px rgba(15,23,42,.08)',
   }
+})
+
+const contentStyle = computed(() => {
+  const card = props.card
+  const style: Record<string, string> = { fontFamily: fontFamilyCss(card.fontFamily) }
+  const mode = textColorMode.value
+  const color = mode === 'primary'
+    ? 'var(--rs-primary)'
+    : mode === 'custom'
+      ? String(card.color || '').trim()
+      : ''
+  if (color) {
+    for (const key of ['--rs-ink-900', '--rs-ink-600', '--rs-ink-500', '--rs-ink-400']) style[key] = color
+  }
+  return style
 })
 
 const innerStyle = computed(() => ({
@@ -223,7 +281,6 @@ const renderedText = computed(() => {
 
 const textStyle = computed(() => ({
   fontSize: Math.max(8, Math.min(96, props.card.fontSize || 15)) + 'px',
-  color: props.card.color || '#111827',
   textAlign: props.card.align || 'left',
   fontWeight: props.card.bold ? 700 : 400,
   fontStyle: props.card.italic ? 'italic' : 'normal',
@@ -240,7 +297,23 @@ const imageUrl = computed(() => {
   width: 100%;
   height: 100%;
   overflow: hidden;
+  color: var(--rs-ink-900);
   transition: box-shadow 0.12s ease;
+}
+
+/* Legacy cards with a custom background keep the fixed light content palette. */
+.dash-card--fixed-content {
+  --rs-ink-900: var(--rs-ink-fixed-900);
+  --rs-ink-600: var(--rs-ink-fixed-600);
+  --rs-ink-500: var(--rs-ink-fixed-500);
+  --rs-ink-400: var(--rs-ink-fixed-400);
+  --rs-ink-300: var(--rs-ink-fixed-300);
+  --rs-ink-100: var(--rs-ink-fixed-100);
+  --rs-ink-50: var(--rs-ink-fixed-50);
+  --rs-line-soft: var(--rs-line-fixed-soft);
+  --rs-row-alt: var(--rs-row-fixed-alt);
+  --rs-danger-deep: var(--rs-danger-fixed-deep);
+  --rs-danger-bg: var(--rs-danger-fixed-bg);
 }
 
 .card-inner {
@@ -257,7 +330,7 @@ const imageUrl = computed(() => {
   flex: 0 0 auto;
   font-size: 13px;
   font-weight: 600;
-  color: #64748b;
+  color: var(--rs-ink-500);
   letter-spacing: 0.02em;
   white-space: nowrap;
   overflow: hidden;
@@ -278,8 +351,8 @@ const imageUrl = computed(() => {
   padding: 8px;
   text-align: center;
   font-size: 12px;
-  color: #b91c1c;
-  background: #fef2f2;
+  color: var(--rs-danger-deep);
+  background: var(--rs-danger-bg);
   border-radius: 8px;
   white-space: pre-wrap;
 }
@@ -289,7 +362,7 @@ const imageUrl = computed(() => {
   display: flex;
   align-items: center;
   justify-content: center;
-  color: #94a3b8;
+  color: var(--rs-ink-400);
   font-size: 13px;
 }
 
@@ -306,14 +379,15 @@ const imageUrl = computed(() => {
   line-height: 1.12;
   letter-spacing: -0.02em;
   word-break: break-all;
+  color: var(--rs-ink-900);
 }
 
 .metric-unit {
   font-size: 13px;
-  color: #94a3b8;
+  color: var(--rs-ink-400);
 }
 
-.text-card {
+.text-content {
   height: 100%;
   overflow: hidden;
   line-height: 1.55;
@@ -333,9 +407,9 @@ const imageUrl = computed(() => {
   display: flex;
   align-items: center;
   justify-content: center;
-  border: 1px dashed #cbd5e1;
+  border: 1px dashed var(--rs-ink-300);
   border-radius: 6px;
-  color: #94a3b8;
+  color: var(--rs-ink-400);
   font-size: 13px;
 }
 
@@ -353,8 +427,8 @@ const imageUrl = computed(() => {
 .table-wrap th {
   position: sticky;
   top: 0;
-  background: #f8fafc;
-  color: #475569;
+  background: var(--rs-ink-50);
+  color: var(--rs-ink-600);
   font-weight: 600;
   text-align: left;
 }
@@ -362,22 +436,22 @@ const imageUrl = computed(() => {
 .table-wrap th,
 .table-wrap td {
   padding: 5px 8px;
-  border-bottom: 1px solid #eef2f7;
+  border-bottom: 1px solid var(--rs-line-soft);
   white-space: nowrap;
 }
 
 .table-wrap tbody tr:nth-child(even) {
-  background: #fbfcfe;
+  background: var(--rs-row-alt);
 }
 
 .table-note {
   flex: 0 0 auto;
   font-size: 11px;
-  color: #94a3b8;
+  color: var(--rs-ink-400);
   padding-top: 4px;
 }
-</style>
-.param-card {
+
+.param-content {
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -396,3 +470,4 @@ const imageUrl = computed(() => {
   right: 0;
   z-index: 3;
 }
+</style>

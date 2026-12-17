@@ -104,9 +104,9 @@
               <tr v-for="parameter in params" :key="parameter.id">
                 <td>{{ parameter.name }}</td>
                 <td>{{ parameter.type }}</td>
-                <td>{{ parameter.defaultValue || '—' }}</td>
-                <td>{{ (parameter.options || []).join(' / ') || '—' }}</td>
-                <td>{{ parameter.description || '—' }}</td>
+                <td>{{ parameter.defaultValue || (parameter.type === 'enum' ? '全部' : '暂无') }}</td>
+                <td>{{ paramOptionsLabel(parameter) }}</td>
+                <td>{{ parameter.description || '暂无' }}</td>
                 <td class="text-right">
                   <v-btn size="x-small" variant="text" @click="editParam(parameter)">编辑</v-btn>
                   <v-btn size="x-small" variant="text" color="error" @click="removeParam(parameter)">删除</v-btn>
@@ -120,10 +120,20 @@
           <div class="text-subtitle-2 mb-2">{{ paramForm.id ? '编辑参数' : '新增参数' }}</div>
           <div class="d-flex ga-2 flex-wrap mb-2">
             <v-text-field v-model="paramForm.name" label="参数名" density="compact" variant="outlined" hide-details style="max-width: 190px" />
-            <v-select v-model="paramForm.type" :items="paramTypeOptions" item-title="title" item-value="value" label="类型" density="compact" variant="outlined" hide-details style="max-width: 150px" />
-            <v-text-field v-model="paramForm.defaultValue" label="默认值" density="compact" variant="outlined" hide-details style="max-width: 190px" />
+            <v-select v-model="paramForm.type" :items="paramTypeOptions" item-title="title" item-value="value" label="类型" density="compact" variant="outlined" hide-details style="max-width: 150px" @update:model-value="onParamTypeChange" />
+            <v-combobox
+              v-if="paramForm.type === 'enum'"
+              v-model="paramForm.defaultValue"
+              :items="paramEnumDefaultOptions"
+              label="默认值（枚举）"
+              density="compact"
+              variant="outlined"
+              hide-details
+              style="max-width: 190px"
+            />
+            <v-text-field v-else v-model="paramForm.defaultValue" label="默认值" density="compact" variant="outlined" hide-details style="max-width: 190px" />
           </div>
-          <v-text-field v-model="paramForm.optionsText" label="枚举选项（逗号分隔，仅枚举类型用）" density="compact" variant="outlined" hide-details class="mb-2" />
+          <v-text-field v-model="paramForm.optionsText" label="枚举选项（逗号分隔，全部自动提供）" density="compact" variant="outlined" hide-details class="mb-2" />
           <v-text-field v-model="paramForm.description" label="说明（可选）" density="compact" variant="outlined" hide-details class="mb-2" />
           <v-alert v-if="paramError" type="error" variant="tonal" density="compact" class="mb-2">{{ paramError }}</v-alert>
           <div class="d-flex ga-2">
@@ -141,9 +151,10 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { apiFetch } from '../lib/api'
+import { ALL_VALUE, withAllOption } from '../lib/parameters'
 
 type Project = {
   id: string
@@ -256,6 +267,20 @@ const paramTypeOptions = [
   { title: '枚举', value: 'enum' },
 ]
 
+const paramEnumDefaultOptions = computed(() =>
+  withAllOption(paramForm.value.optionsText.split(',')),
+)
+
+function onParamTypeChange(type: unknown) {
+  if (type === 'enum' && !paramForm.value.defaultValue.trim()) paramForm.value.defaultValue = ALL_VALUE
+}
+
+function paramOptionsLabel(parameter: any) {
+  const raw = (parameter.options || []).map((item: any) => String(item ?? '').trim()).filter(Boolean)
+  if (parameter.type === 'enum') return withAllOption(raw).join(' / ')
+  return raw.join(' / ') || '暂无'
+}
+
 function resetParamForm() {
   paramForm.value = { id: '', name: '', type: 'text', defaultValue: '', optionsText: '', description: '' }
   paramError.value = ''
@@ -284,7 +309,7 @@ function editParam(parameter: any) {
     id: parameter.id,
     name: parameter.name || '',
     type: parameter.type || 'text',
-    defaultValue: parameter.defaultValue || '',
+    defaultValue: parameter.type === 'enum' ? (parameter.defaultValue || ALL_VALUE) : (parameter.defaultValue || ''),
     optionsText: (parameter.options || []).join(','),
     description: parameter.description || '',
   }
@@ -304,9 +329,9 @@ async function saveParam() {
         name: paramForm.value.name,
         project: project.name,
         type: paramForm.value.type,
-        defaultValue: paramForm.value.defaultValue,
+        defaultValue: paramForm.value.type === 'enum' ? (paramForm.value.defaultValue || ALL_VALUE) : paramForm.value.defaultValue,
         options: paramForm.value.type === 'enum'
-          ? paramForm.value.optionsText.split(',').map((item) => item.trim()).filter(Boolean)
+          ? paramForm.value.optionsText.split(',').map((item) => item.trim()).filter((item) => item && item !== ALL_VALUE)
           : [],
         description: paramForm.value.description,
       }),

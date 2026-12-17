@@ -133,6 +133,7 @@ public sealed class DashboardEvaluator
     {
         // Parameter input cards provide defaults for keys the dashboard does not set yet, so a
         // dashboard with {{p:x}} placeholders works before the user touches any input.
+        var project = dashboard.Project;
         var merged = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var pair in dashboard.Params ?? new Dictionary<string, string>())
             merged[pair.Key] = pair.Value;
@@ -141,11 +142,24 @@ public sealed class DashboardEvaluator
         {
             var key = (card.ParamName ?? "").Trim();
             if (key.Length == 0 || merged.ContainsKey(key)) continue;
-            merged[key] = (card.ParamDefault ?? "").Trim();
+            var value = (card.ParamDefault ?? "").Trim();
+            if (value.Length == 0)
+            {
+                var definition = _store.ProjectParameters(project)
+                    .FirstOrDefault(parameter =>
+                        string.Equals(parameter.Name, key, StringComparison.OrdinalIgnoreCase));
+                var input = definition is null ? card.ParamInput : ParamInputFor(definition.Type);
+                var selectInput = string.Equals((input ?? "").Trim(), "select", StringComparison.OrdinalIgnoreCase) ||
+                                  string.Equals((definition?.Type ?? "").Trim(), "enum", StringComparison.OrdinalIgnoreCase);
+                if (selectInput)
+                    value = string.IsNullOrWhiteSpace(definition?.DefaultValue)
+                        ? SqlText.AllValue
+                        : definition!.DefaultValue!.Trim();
+            }
+            merged[key] = value;
         }
         var parameters = merged.Count == 0 ? null : merged;
         var result = new Dictionary<string, DashboardCardData>(StringComparer.OrdinalIgnoreCase);
-        var project = dashboard.Project;
         foreach (var card in canvas.Cards ?? new List<DashboardCard>())
         {
             if (onlyCardIds is { Count: > 0 } && !onlyCardIds.Contains(card.Id)) continue;
@@ -218,6 +232,9 @@ public sealed class DashboardEvaluator
                             .FirstOrDefault(parameter =>
                                 string.Equals(parameter.Name, key, StringComparison.OrdinalIgnoreCase));
                     data.ParamInput = definition is null ? card.ParamInput : ParamInputFor(definition.Type);
+                    var isEnum = definition is not null &&
+                                 string.Equals(definition.Type, "enum", StringComparison.OrdinalIgnoreCase);
+                    var selectInput = string.Equals(data.ParamInput, "select", StringComparison.OrdinalIgnoreCase);
                     var options = definition?.Options ?? card.ParamOptions ?? new List<string>();
                     if (definition is not null && _parameterOptions is not null &&
                         string.Equals(definition.OptionsSource, "datasource", StringComparison.OrdinalIgnoreCase))
@@ -225,12 +242,23 @@ public sealed class DashboardEvaluator
                         try { options = _parameterOptions.Resolve(definition, parameters); }
                         catch { /* keep the manual list when the datasource cannot be read */ }
                     }
+                    if (isEnum || selectInput)
+                    {
+                        var withAll = new List<string> { SqlText.AllValue };
+                        withAll.AddRange(options.Where(option =>
+                            !string.Equals(option, SqlText.AllValue, StringComparison.OrdinalIgnoreCase)));
+                        options = withAll;
+                    }
                     data.ParamOptions = options;
+                    var fallback = !string.IsNullOrWhiteSpace(card.ParamDefault)
+                        ? card.ParamDefault!
+                        : (!string.IsNullOrWhiteSpace(definition?.DefaultValue) ? definition!.DefaultValue! : "");
+                    if (string.IsNullOrWhiteSpace(fallback) && (isEnum || selectInput)) fallback = SqlText.AllValue;
                     data.ParamValue = key.Length == 0
-                        ? card.ParamDefault ?? ""
+                        ? fallback
                         : (parameters is not null && parameters.TryGetValue(key, out var value)
                             ? value
-                            : card.ParamDefault ?? definition?.DefaultValue ?? "");
+                            : fallback);
                     data.ParamMultiple = definition?.Multiple ?? false;
                     data.ParamValues = SqlText.MultiValues(data.ParamValue).ToList();
                     break;

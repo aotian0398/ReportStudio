@@ -73,6 +73,13 @@ public sealed class ParameterDefinition : IDefinition
     /// <summary>Cap for distinct values read from the datasource (default 200).</summary>
     public int OptionsLimit { get; set; } = 200;
 
+    /// <summary>
+    /// Optional WHERE fragment applied to the option source. May reference other parameters
+    /// through <c>{{p:name}}</c> so dependent enum options narrow as their parents change.
+    /// Only used when <see cref="OptionsSource"/> is datasource.
+    /// </summary>
+    public string? OptionsFilterSql { get; set; }
+
     /// <summary>Enum parameters can allow several values (stored as a JSON array string).</summary>
     public bool Multiple { get; set; }
 

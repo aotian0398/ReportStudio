@@ -106,6 +106,7 @@
                   API Key / 定时任务属于系统身份，不套用按角色的规则。</li>
               <li>日期列按<b>天</b>比较：筛 <code>2025-11-18</code> 能匹配当天任意时间，也接受 <code>2025/11/18</code>。</li>
               <li>勾选「可选参数」的参数留空就是「全部」，相关条件会自动去掉（行筛选、WHERE 片段、度量值/表格筛选都生效）。</li>
+              <li>枚举类型默认值是「全部」：下拉选项始终包含「全部」，没选值或选「全部」时该条件不参与过滤。</li>
               <li>预览弹窗里可以给参数临时填值；不填则使用参数默认值。</li>
             </ul>
 
@@ -160,6 +161,8 @@
               <li>类型：数值 / 文本 / 布尔 / 日期 / 枚举；可设默认值、说明，枚举可选「允许多选」。</li>
               <li>枚举选项可以手填，也可以「来自数据源某列的去重值」，读取时实时取。</li>
               <li>勾选「可选参数」后，留空即「全部」，筛选条件会自动跳过；多选留空同理。</li>
+              <li>枚举参数下拉默认包含「全部」，默认值就是「全部」，查询中使用该参数时默认不追加筛选条件。</li>
+              <li>枚举选项来自数据源时可填「选项过滤条件」（WHERE 片段，支持 <code v-pre>{{p:其他参数}}</code>），例如二级分类写 <code v-pre>"一级分类" = {{p:一级分类}}</code>，实现一级选好后二级、三级选项逐级收窄。</li>
               <li>保存数据源 / 度量值 / 表格时会校验：<code v-pre>{{p:名称}}</code> 必须是当前项目已定义的参数。</li>
             </ul>
 
@@ -257,7 +260,7 @@
               <li>颜色可写名称（<code>red</code> / <code>green</code> / <code>blue</code> / <code>orange</code> / <code>gray</code>）或 <code>#RRGGBB</code>。</li>
               <li>着色只作用于这一段文字，同一单元格里的其它文字格式不变。</li>
               <li>不想写标签时：表格编辑器每列右侧的调色板按钮可选「前三名标红」「后三名标绿」「大于阈值标红」等预设，
-                  渲染时与标签规则合并生效——冲突时以标签为准；看板的表格卡片也会套用同样的列规则。</li>
+                  渲染时与标签规则合并生效，冲突时以标签为准；看板的表格卡片也会套用同样的列规则。</li>
             </ul>
 
             <h3>参数与时间</h3>
@@ -580,7 +583,7 @@
             <h3>数据源预览提示「模板参数未提供」？</h3>
             <p>
               说明 SQL 或筛选里用了 <code v-pre>{{p:名称}}</code>，但没有给值也没有默认值。给参数设一个默认值，
-              或在预览弹窗里填值即可；勾选「可选参数」的参数留空会当作「全部」。
+              或在预览弹窗里填值即可；勾选「可选参数」的参数留空会当作「全部」，枚举参数未填默认值时默认就是「全部」。
             </p>
 
             <h3>为什么某个参数在另一个项目里用不了？</h3>
@@ -679,7 +682,7 @@ const toc = [
   padding: 12px 14px;
   border-radius: 8px;
   overflow: auto;
-  font-family: 'Sarasa Mono SC', 'Microsoft YaHei UI', 'MS Gothic', monospace;
+  font-family: var(--rs-font-help);
   font-size: 13px;
   line-height: 1.6;
   background: rgba(var(--v-theme-on-surface), 0.06);
@@ -688,7 +691,7 @@ const toc = [
 .help-tip {
   margin-top: 10px;
   padding: 10px 12px;
-  border-left: 3px solid rgb(var(--v-theme-primary));
+  border: 1px solid rgba(var(--v-theme-primary), 0.35);
   border-radius: 4px;
   background: rgba(var(--v-theme-primary), 0.08);
   color: rgba(var(--v-theme-on-surface), 0.82);
@@ -701,7 +704,7 @@ const toc = [
 }
 
 code {
-  font-family: 'Sarasa Mono SC', 'Microsoft YaHei UI', 'MS Gothic', monospace;
+  font-family: var(--rs-font-help);
   font-size: 0.86em;
   padding: 1px 5px;
   border-radius: 4px;

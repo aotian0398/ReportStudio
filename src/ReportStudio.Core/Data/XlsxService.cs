@@ -925,10 +925,13 @@ public sealed class XlsxService
         // so "全部" means no filter instead of comparing against ''.
         if (ds.Filters != null && ds.Filters.Count > 0)
         {
-            var withoutValue = (optional ?? new HashSet<string>())
-                .Where(name => parameters is null ||
-                               !parameters.TryGetValue(name, out var value) ||
-                               SqlText.IsEmptyValue(value))
+            var candidates = new HashSet<string>(optional ?? Enumerable.Empty<string>(), StringComparer.OrdinalIgnoreCase);
+            if (types is not null)
+                foreach (var pair in types)
+                    if (string.Equals((pair.Value ?? "").Trim(), "enum", StringComparison.OrdinalIgnoreCase))
+                        candidates.Add(pair.Key);
+            var withoutValue = candidates
+                .Where(name => SqlText.IsUnsetOrAll(name, parameters, types, optional))
                 .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
             var active = withoutValue.Count == 0

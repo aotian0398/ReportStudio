@@ -287,13 +287,44 @@ public static class SqlText
         !string.IsNullOrWhiteSpace(value) && value.Trim().StartsWith("[", StringComparison.Ordinal) &&
         TryArray(value.Trim(), out _, allowEmpty: true);
 
+    /// <summary>The option label / value meaning “all rows” for enum parameters.</summary>
+    public const string AllValue = "全部";
+
     /// <summary>
-    /// A parameter value that carries no selection: blank, or a multi-select array with no
-    /// non-empty item. Used so "全部" drops optional conditions instead of comparing to ''.
+    /// A parameter value that carries no selection: blank, a multi-select array with no
+    /// non-empty item, or an enum value of 全部 (including a multi-select array of 全部).
+    /// Used so "全部" drops conditions instead of comparing to ''.
     /// </summary>
-    public static bool IsEmptyValue(string? value) =>
-        string.IsNullOrWhiteSpace(value) ||
-        (IsMultiValue(value) && MultiValues(value).Count == 0);
+    public static bool IsEmptyValue(string? value, string? type = null)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return true;
+        var text = value.Trim();
+        var enumType = string.Equals((type ?? "").Trim(), "enum", StringComparison.OrdinalIgnoreCase);
+        if (enumType && string.Equals(text, AllValue, StringComparison.OrdinalIgnoreCase)) return true;
+        if (IsMultiValue(text))
+        {
+            var values = MultiValues(text);
+            if (values.Count == 0) return true;
+            if (enumType && values.All(item => string.Equals(item, AllValue, StringComparison.OrdinalIgnoreCase)))
+                return true;
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// True when a condition referencing <paramref name="name"/> should be dropped: the parameter
+    /// is optional (empty value = all) or an enum whose selection is 全部 / empty.
+    /// </summary>
+    public static bool IsUnsetOrAll(string name, IReadOnlyDictionary<string, string>? parameters,
+        IReadOnlyDictionary<string, string>? types, IReadOnlySet<string>? optional)
+    {
+        string? type = null;
+        types?.TryGetValue(name, out type);
+        var enumAll = string.Equals((type ?? "").Trim(), "enum", StringComparison.OrdinalIgnoreCase);
+        if (!enumAll && (optional is null || !optional.Contains(name))) return false;
+        if (parameters is null || !parameters.TryGetValue(name, out var value)) return true;
+        return IsEmptyValue(value, type);
+    }
 
     public static IReadOnlyList<string> MultiValues(string? value) =>
         IsMultiValue(value) && TryArray(value!.Trim(), out var values, allowEmpty: true)
@@ -368,6 +399,15 @@ public static class SqlText
     private static readonly Regex QuotedParamRef = new(@"'\s*\{\{\s*p:([^}|]+?)\s*\}\}\s*'", RegexOptions.Compiled);
 
     /// <summary>
+    /// People commonly write <c>col IN {{p:x}}</c> (or <c>IN '{{p:x}}'</c>) without wrapping
+    /// the placeholder in parentheses. Rewrite that to <c>IN ({{p:x}})</c> before literal
+    /// expansion so both single values and multi-select arrays become a valid IN list.
+    /// </summary>
+    private static readonly Regex BareInParamRef = new(
+        @"\b(IN|NOT\s+IN)\s+('?)(\{\{\s*p:[^}|]+?\s*\}\})\2",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    /// <summary>
     /// Applies a WHERE fragment, dropping whole top-level AND conditions that only use an
     /// optional parameter whose value is empty ("all"). This lets 站点 = {{p:站点}} mean
     /// "every site" when the user picks 全部 in the preview.
@@ -376,12 +416,16 @@ public static class SqlText
         IReadOnlyDictionary<string, string>? types = null, IReadOnlySet<string>? optional = null)
     {
         if (string.IsNullOrWhiteSpace(where)) return where ?? "";
-        if (optional is null || optional.Count == 0) return Substitute(where, parameters, types);
 
-        var dropped = optional
-            .Where(name => parameters is null ||
-                           !parameters.TryGetValue(name, out var value) ||
-                           IsEmptyValue(value))
+        var candidates = new HashSet<string>(optional ?? Enumerable.Empty<string>(), StringComparer.OrdinalIgnoreCase);
+        if (types is not null)
+            foreach (var pair in types)
+                if (string.Equals((pair.Value ?? "").Trim(), "enum", StringComparison.OrdinalIgnoreCase))
+                    candidates.Add(pair.Key);
+        if (candidates.Count == 0) return Substitute(where, parameters, types);
+
+        var dropped = candidates
+            .Where(name => IsUnsetOrAll(name, parameters, types, optional))
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
         if (dropped.Count == 0) return Substitute(where, parameters, types);
 
@@ -433,6 +477,11 @@ public static class SqlText
         IReadOnlyDictionary<string, string>? types = null)
     {
         if (string.IsNullOrEmpty(sql)) return sql;
+
+        // `IN {{p:x}}` / `IN '{{p:x}}'` -> `IN ({{p:x}})`; the regular placeholder expansion below
+        // then turns the list (single or multi values) into a valid SQL IN list.
+        sql = BareInParamRef.Replace(sql, match =>
+            $"{match.Groups[1].Value} ({match.Groups[2].Value}{match.Groups[3].Value}{match.Groups[2].Value})");
 
         // People naturally write 公司='{{p:公司}}'; the placeholder already produces a quoted
         // literal, so drop the extra quotes instead of emitting ''value''.

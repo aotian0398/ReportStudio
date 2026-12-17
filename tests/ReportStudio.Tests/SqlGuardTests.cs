@@ -79,6 +79,28 @@ public class SqlGuardTests
     }
 
     [Fact]
+    public void Enum_all_value_drops_its_condition_without_optional_flag()
+    {
+        var types = new Dictionary<string, string> { ["站点"] = "enum", ["start"] = "date" };
+
+        var all = SqlText.WhereFragment(
+            "\"所属站点\" = {{p:站点}} AND 日期 >= {{p:start}}",
+            new Dictionary<string, string> { ["站点"] = "全部", ["start"] = "2026-10-01" },
+            types, null);
+        Assert.Equal("日期 >= '2026-10-01'", all);
+
+        var filtered = SqlText.WhereFragment(
+            "\"所属站点\" = {{p:站点}} AND 日期 >= {{p:start}}",
+            new Dictionary<string, string> { ["站点"] = "城北变", ["start"] = "2026-10-01" },
+            types, new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "站点" });
+        Assert.Equal("\"所属站点\" = '城北变' AND 日期 >= '2026-10-01'", filtered);
+
+        Assert.True(SqlText.IsEmptyValue("全部", "enum"));
+        Assert.True(SqlText.IsEmptyValue("[\"全部\"]", "enum"));
+        Assert.False(SqlText.IsEmptyValue("全部", "text"));
+    }
+
+    [Fact]
     public void Quoted_placeholders_do_not_double_quote()
     {
         var values = new Dictionary<string, string> { ["公司"] = "上海" };
@@ -219,6 +241,21 @@ public class SqlGuardTests
         Assert.Equal("A,B", SqlText.Expand("{{p:site}}", values));
         Assert.True(SqlText.IsMultiValue("[\"A\"]"));
         Assert.False(SqlText.IsMultiValue("A"));
+    }
+
+    [Fact]
+    public void Bare_in_placeholder_is_parenthesized_for_single_and_multi_values()
+    {
+        var types = new Dictionary<string, string> { ["site"] = "enum" };
+        Assert.Equal("SELECT * FROM t WHERE site in ('A', 'B')",
+            SqlText.Substitute("SELECT * FROM t WHERE site in {{p:site}}",
+                new Dictionary<string, string> { ["site"] = "[\"A\",\"B\"]" }, types));
+        Assert.Equal("SELECT * FROM t WHERE site IN ('甲')",
+            SqlText.Substitute("SELECT * FROM t WHERE site IN '{{p:site}}'",
+                new Dictionary<string, string> { ["site"] = "甲" }, types));
+        Assert.Equal("SELECT * FROM t WHERE site NOT IN ('A')",
+            SqlText.Substitute("SELECT * FROM t WHERE site NOT IN {{p:site}}",
+                new Dictionary<string, string> { ["site"] = "[\"A\"]" }, types));
     }
 
     [Fact]

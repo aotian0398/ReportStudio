@@ -33,7 +33,6 @@
         </div>
 
         <div class="auth-hero-main">
-          <div class="auth-eyebrow">REPORT AUTOMATION</div>
           <h1 class="auth-hero-title">把数据，<br />变成专业报告</h1>
           <p class="auth-hero-text">
             连接 Excel 数据源，配置度量值与模板标签，一键生成可编辑的 Word、PDF、PPTX 与 HTML 报告。

@@ -543,3 +543,10 @@ async function onLogout() {
   router.push('/login')
 }
 </script>
+
+<style scoped>
+.tenant-switch,
+.header-user {
+  white-space: nowrap;
+}
+</style>

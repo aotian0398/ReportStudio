@@ -36,7 +36,7 @@
       还没有账号？
       <router-link to="/register">立即注册</router-link>
     </div>
-    <div class="auth-footer-note">遇到问题请联系平台管理员 · 微信：aotian0398 · QQ：284207417</div>
+    <div class="auth-footer-note">遇到问题请联系平台管理员，微信：aotian0398，QQ：284207417</div>
   </AuthShell>
 </template>
 

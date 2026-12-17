@@ -87,7 +87,7 @@
               <td>
                 <v-chip size="small" variant="tonal" :color="tableTypeColor(t)">{{ tableType(t) }}</v-chip>
               </td>
-              <td class="text-medium-emphasis">{{ t.description || '—' }}</td>
+              <td class="text-medium-emphasis">{{ t.description || '暂无' }}</td>
               <td>
                 <div class="rs-row-actions">
                   <v-btn size="small" variant="text" prepend-icon="mdi-eye-outline" @click="preview(t)">预览</v-btn>
@@ -139,7 +139,7 @@
                   <tr
                     v-for="(row, ri) in previewData.displayRows || previewData.rows || []"
                     :key="ri"
-                    :style="ri === previewData.summaryRowIndex ? 'font-weight:600;background:#f5f5f5' : ''"
+                    :style="ri === previewData.summaryRowIndex ? 'font-weight:600;background:var(--rs-bg-light)' : ''"
                   >
                     <td v-for="(cell, ci) in row" :key="ci">{{ cell }}</td>
                   </tr>
@@ -321,7 +321,7 @@
                 文本 <code>concat / len / trim / lower / upper / left / right / replace / substring / split_part / strpos / starts_with</code>、
                 日期 <code>today / now / year / month / day / last_day / date_trunc / date_add / date_sub / date_diff</code>。
                 例：<code>date_diff([登记日期], today(), "day")</code>、<code>substring([工单号], 1, 4)</code>。
-                例：合格率（0–1 小数）<code>[合格数] / ifnull([总数], 1)</code>，格式填 <code>0.00%</code>；
+                例：合格率（0 到 1 小数）<code>[合格数] / ifnull([总数], 1)</code>，格式填 <code>0.00%</code>；
                 若想直接算成百分数（如 93.5），表达式后面 <code>* 100</code>、格式填 <code>0.0</code>。
               </div>
             </div>
@@ -1470,7 +1470,7 @@ onMounted(load)
   width: 14px;
   height: 14px;
   border-radius: 3px;
-  border: 1px solid rgba(0, 0, 0, 0.15);
+  border: 1px solid rgba(var(--rs-black-rgb), 0.15);
   margin-right: 8px;
   vertical-align: -2px;
 }

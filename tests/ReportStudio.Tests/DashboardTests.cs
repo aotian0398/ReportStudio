@@ -948,6 +948,30 @@ public class DashboardTests
     }
 
     [Fact]
+    public void Enum_parameter_card_defaults_to_all()
+    {
+        using var env = new TestEnv();
+        env.Store.Save(new ParameterDefinition
+        {
+            Id = "p_dash_enum", Name = "站点", Project = "默认项目", Type = "enum",
+            Options = { "甲", "乙" }
+        });
+        var canvas = new DashboardCanvas
+        {
+            Id = "canvas_enum", Name = "枚举",
+            Cards = { new DashboardCard { Id = "card_enum", Type = "param", ParamName = "站点", ParamInput = "select" } }
+        };
+        var dashboard = new DashboardDefinition { Id = "dash_enum", Name = "枚举看板", Canvases = { canvas } };
+
+        using var db = new DuckDbSession();
+        var data = Evaluator(env).Evaluate(dashboard, canvas, db);
+
+        Assert.Equal(SqlText.AllValue, data["card_enum"].ParamValue);
+        Assert.Equal(SqlText.AllValue, data["card_enum"].ParamOptions[0]);
+        Assert.Contains("甲", data["card_enum"].ParamOptions);
+    }
+
+    [Fact]
     public void Multi_select_parameter_card_reports_its_values()
     {
         using var env = new TestEnv();

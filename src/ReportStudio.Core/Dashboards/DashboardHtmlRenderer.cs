@@ -64,7 +64,7 @@ public static class DashboardHtmlRenderer
                 .Append(" data-canvas=\"").Append(E(canvas.Id)).Append('"')
                 .Append(" style=\"width:").Append(Px(dashboard.Width))
                 .Append(";height:").Append(Px(dashboard.Height))
-                .Append(";background:").Append(Color(dashboard.Background, "#eef2f6")).Append("\">");
+                .Append(";background:").Append(CanvasBackground(dashboard)).Append("\">");
 
             foreach (var card in canvas.Cards.OrderBy(c => c.Z).ThenBy(c => c.Y))
             {
@@ -97,11 +97,13 @@ public static class DashboardHtmlRenderer
         style.Append("height:").Append(Px(Math.Max(card.H, 30))).Append(';');
         style.Append("z-index:").Append(card.Z.ToString(CultureInfo.InvariantCulture)).Append(';');
         if (card.Transparent) style.Append("background:transparent;");
-        else style.Append("background:").Append(Color(card.Background, "#ffffff")).Append(';');
+        else style.Append("background:").Append(CardBackground(card)).Append(';');
         if (!string.IsNullOrWhiteSpace(card.BorderColor))
             style.Append("border:1px solid ").Append(Color(card.BorderColor, "#e5e7eb")).Append(';');
         style.Append("border-radius:").Append(Px(Math.Clamp(card.CornerRadius, 0, 48))).Append(';');
         if (card.Shadow) style.Append("box-shadow:0 6px 18px rgba(15,23,42,.08);");
+        var font = CardFontFamily(card);
+        if (font is not null) style.Append("font-family:").Append(font).Append(';');
         if (linked) style.Append("cursor:pointer;");
 
         sb.Append("<div class=\"card").Append(linked ? " linked" : "").Append('"');
@@ -163,7 +165,7 @@ public static class DashboardHtmlRenderer
             _ => "flex-start"
         }).Append(";text-align:").Append(align).Append("\">");
         sb.Append("<div class=\"metric-value\" style=\"font-size:").Append(Px(Math.Clamp(card.ValueSize, 16, 160)))
-            .Append(";color:").Append(Color(card.Color, "#0f172a")).Append("\">")
+            .Append(";color:").Append(CardTextColor(card, "#0f172a", "#111827")).Append("\">")
             .Append(E(card.Prefix)).Append(E(value)).Append(E(card.Suffix)).Append("</div>");
         if (!string.IsNullOrWhiteSpace(data?.Unit))
             sb.Append("<div class=\"metric-unit\">").Append(E(data!.Unit)).Append("</div>");
@@ -197,7 +199,7 @@ public static class DashboardHtmlRenderer
 
         var sb = new StringBuilder();
         sb.Append("<div class=\"text-card\" style=\"font-size:").Append(Px(Math.Clamp(card.FontSize, 9, 96)))
-            .Append(";color:").Append(Color(card.Color, "#111827"))
+            .Append(";color:").Append(CardTextColor(card, "#111827", "#111827"))
             .Append(";text-align:").Append(align)
             .Append(";font-weight:").Append(card.Bold ? "700" : "400")
             .Append(";font-style:").Append(card.Italic ? "italic" : "normal")
@@ -1039,6 +1041,52 @@ public static class DashboardHtmlRenderer
     }
 
     /// <summary>Allows only simple CSS color values; everything else falls back.</summary>
+    private static string CanvasBackground(DashboardDefinition dashboard)
+    {
+        var mode = (dashboard.BackgroundMode ?? "").Trim().ToLowerInvariant();
+        return mode switch
+        {
+            "theme" => "#eef2f6",
+            "primary" => "rgba(0,150,136,.06)",
+            _ => Color(dashboard.Background, "#eef2f6")
+        };
+    }
+
+    private static string CardBackground(DashboardCard card)
+    {
+        var mode = (card.BackgroundMode ?? "").Trim().ToLowerInvariant();
+        return mode switch
+        {
+            "theme" => "#ffffff",
+            "primary" => "rgba(0,150,136,.10)",
+            _ => Color(card.Background, "#ffffff")
+        };
+    }
+
+    private static string? CardFontFamily(DashboardCard card)
+    {
+        return (card.FontFamily ?? "").Trim().ToLowerInvariant() switch
+        {
+            "sans" => "'PingFang SC','Microsoft YaHei UI','Noto Sans CJK SC','Segoe UI',sans-serif",
+            "serif" => "'Songti SC',SimSun,'Noto Serif CJK SC','Source Han Serif SC',serif",
+            "kai" => "KaiTi,STKaiti,'Kaiti SC','AR PL UKai CN',serif",
+            "mono" => "'JetBrains Mono',Consolas,'Courier New',monospace",
+            _ => null
+        };
+    }
+
+    private static string CardTextColor(DashboardCard card, string legacyFallback, string themeColor)
+    {
+        var mode = (card.TextColorMode ?? "").Trim().ToLowerInvariant();
+        return mode switch
+        {
+            "theme" => themeColor,
+            "primary" => "#00796b",
+            "custom" => Color(card.Color, legacyFallback),
+            _ => Color(card.Color, legacyFallback)
+        };
+    }
+
     private static string Color(string? value, string fallback)
     {
         var text = (value ?? "").Trim();
