@@ -31,6 +31,8 @@ public sealed class ReportSnapshot
     public string TemplateId { get; set; } = "";
     public string TemplateName { get; set; } = "";
     public string? JobId { get; set; }
+    /// <summary>Row-security scope the snapshot was produced under; null = system / unrestricted.</summary>
+    public string? RowSecurityRole { get; set; }
     public PeriodInfo Period { get; set; } = new();
     public Dictionary<string, string> Params { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public List<string> Sources { get; set; } = new();
@@ -50,6 +52,8 @@ public sealed class SnapshotIndexEntry
     public string Granularity { get; set; } = "custom";
     public DateTime CreatedAt { get; set; }
     public string? JobId { get; set; }
+    /// <summary>Row-security scope the snapshot was produced under; null = system / unrestricted.</summary>
+    public string? RowSecurityRole { get; set; }
 }
 
 /// <summary>

@@ -232,6 +232,87 @@ public sealed class TenantRegistry
 
     public string? RoleOf(string tenantId, string userId) => MemberOf(tenantId, userId)?.Role;
 
+    // ---------------------------------------------------------------- custom roles
+
+    /// <summary>The tenant-defined roles (Owner / Member are built in and not included).</summary>
+    public IReadOnlyList<TenantRoleDefinition> CustomRolesFor(string tenantId)
+    {
+        lock (_gate)
+        {
+            var tenant = _tenants.FirstOrDefault(t => string.Equals(t.Id, tenantId, StringComparison.OrdinalIgnoreCase));
+            return tenant?.CustomRoles?.ToList() ?? new List<TenantRoleDefinition>();
+        }
+    }
+
+    /// <summary>
+    /// Resolves a requested role name to its stored spelling. Returns null when the name is blank
+    /// or is not a role of this tenant.
+    /// </summary>
+    public string? ResolveRole(string tenantId, string? role)
+    {
+        var text = (role ?? "").Trim();
+        if (text.Length == 0) return null;
+        lock (_gate)
+        {
+            var tenant = _tenants.FirstOrDefault(t => string.Equals(t.Id, tenantId, StringComparison.OrdinalIgnoreCase));
+            return tenant is null ? null : ResolveRole(tenant, text);
+        }
+    }
+
+    /// <summary>
+    /// Creates a tenant-defined role. Roles are only used by row-level security; they grant no
+    /// functional permissions. Only callers that manage the tenant should reach this method.
+    /// </summary>
+    public (TenantRoleDefinition? Role, string? Error) AddRole(string tenantId, string? name)
+    {
+        var text = (name ?? "").Trim();
+        if (text.Length == 0) return (null, "请填写角色名称");
+        if (text.Length > 30) return (null, "角色名称最多 30 个字符");
+        if (text.Any(char.IsControl)) return (null, "角色名称不能包含控制字符");
+        if (text.IndexOfAny(new[] { '/', '\\', '?', '#', '%' }) >= 0)
+            return (null, "角色名称不能包含 / \\ ? # % 等字符");
+        if (TenantRoles.IsBuiltIn(text))
+            return (null, "角色名不能与内置角色（Owner / Member）重复");
+
+        lock (_gate)
+        {
+            var tenant = _tenants.FirstOrDefault(t => string.Equals(t.Id, tenantId, StringComparison.OrdinalIgnoreCase));
+            if (tenant is null) return (null, "租户不存在");
+            tenant.CustomRoles ??= new List<TenantRoleDefinition>();
+            if (tenant.CustomRoles.Any(r => string.Equals((r.Name ?? "").Trim(), text, StringComparison.OrdinalIgnoreCase)))
+                return (null, $"角色「{text}」已存在");
+            if (tenant.CustomRoles.Count >= 50) return (null, "自定义角色最多 50 个");
+
+            var role = new TenantRoleDefinition { Name = text, CreatedAt = DateTime.Now };
+            tenant.CustomRoles.Add(role);
+            _repository.Save(tenant);
+            return (role, null);
+        }
+    }
+
+    /// <summary>Removes an unused custom role. Built-in roles cannot be removed.</summary>
+    public (bool Removed, string? Error) RemoveRole(string tenantId, string? roleName)
+    {
+        var text = (roleName ?? "").Trim();
+        if (text.Length == 0) return (false, "请指定角色");
+        if (TenantRoles.IsBuiltIn(text)) return (false, "内置角色不能删除");
+
+        lock (_gate)
+        {
+            var tenant = _tenants.FirstOrDefault(t => string.Equals(t.Id, tenantId, StringComparison.OrdinalIgnoreCase));
+            if (tenant is null) return (false, "租户不存在");
+            var role = tenant.CustomRoles?.FirstOrDefault(r =>
+                string.Equals((r.Name ?? "").Trim(), text, StringComparison.OrdinalIgnoreCase));
+            if (role is null) return (false, "角色不存在");
+            if (tenant.Members.Any(m => string.Equals(m.Role, role.Name, StringComparison.OrdinalIgnoreCase)))
+                return (false, "该角色还有成员在使用，请先为这些成员更换角色");
+
+            tenant.CustomRoles!.Remove(role);
+            _repository.Save(tenant);
+            return (true, null);
+        }
+    }
+
     public bool AddMember(string tenantId, string userId, string? role = TenantRoles.Member)
     {
         if (string.IsNullOrWhiteSpace(tenantId) || string.IsNullOrWhiteSpace(userId)) return false;
@@ -240,10 +321,12 @@ public sealed class TenantRegistry
             var tenant = _tenants.FirstOrDefault(t => string.Equals(t.Id, tenantId, StringComparison.OrdinalIgnoreCase));
             if (tenant is null) return false;
             if (tenant.Members.Any(m => string.Equals(m.UserId, userId, StringComparison.Ordinal))) return false;
+            var resolved = ResolveRole(tenant, role ?? TenantRoles.Member);
+            if (resolved is null) return false;
             tenant.Members.Add(new TenantMember
             {
                 UserId = userId,
-                Role = NormalizeRole(role)
+                Role = resolved
             });
             _repository.Save(tenant);
             return true;
@@ -256,8 +339,10 @@ public sealed class TenantRegistry
         {
             var tenant = _tenants.FirstOrDefault(t => string.Equals(t.Id, tenantId, StringComparison.OrdinalIgnoreCase));
             var member = tenant?.Members.FirstOrDefault(m => string.Equals(m.UserId, userId, StringComparison.Ordinal));
-            if (member is null) return false;
-            member.Role = NormalizeRole(role);
+            if (tenant is null || member is null) return false;
+            var resolved = ResolveRole(tenant, role ?? TenantRoles.Member);
+            if (resolved is null) return false;
+            member.Role = resolved;
             _repository.Save(tenant!);
             return true;
         }
@@ -328,10 +413,17 @@ public sealed class TenantRegistry
         return changed;
     }
 
-    private static string NormalizeRole(string? role) =>
-        string.Equals(role, TenantRoles.Owner, StringComparison.OrdinalIgnoreCase)
-            ? TenantRoles.Owner
-            : TenantRoles.Member;
+    /// <summary>Maps a role name to the stored spelling, or null when it is not a role of the tenant.</summary>
+    private static string? ResolveRole(Tenant tenant, string? role)
+    {
+        var text = (role ?? "").Trim();
+        if (text.Length == 0) return null;
+        if (string.Equals(text, TenantRoles.Owner, StringComparison.OrdinalIgnoreCase)) return TenantRoles.Owner;
+        if (string.Equals(text, TenantRoles.Member, StringComparison.OrdinalIgnoreCase)) return TenantRoles.Member;
+        return tenant.CustomRoles?
+            .FirstOrDefault(r => string.Equals((r.Name ?? "").Trim(), text, StringComparison.OrdinalIgnoreCase))?
+            .Name.Trim();
+    }
 
     // ---------------------------------------------------------------- bootstrap / migration
 

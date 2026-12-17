@@ -109,8 +109,12 @@ public sealed class PostgresDatabase
             key_prefix    text        not null,
             created_at    timestamptz not null,
             disabled      boolean     not null default false,
-            job_retention integer     null
+            job_retention integer     null,
+            custom_roles  jsonb       not null default '[]'::jsonb
         );
+
+        -- Existing deployments predate tenant-defined row-security roles.
+        alter table tenant add column if not exists custom_roles jsonb not null default '[]'::jsonb;
 
         create table if not exists tenant_member (
             tenant_id  text        not null references tenant (id) on delete cascade,
@@ -181,9 +185,13 @@ public sealed class PostgresDatabase
             period_end    date        null,
             granularity   text        not null,
             created_at    timestamptz not null,
+            row_security_role text    null,
             payload       bytea       not null,
             primary key (tenant_id, id)
         );
+
+        -- Existing deployments predate role-scoped snapshots.
+        alter table snapshot add column if not exists row_security_role text;
 
         create index if not exists snapshot_template_idx
             on snapshot (tenant_id, template_id, created_at desc);

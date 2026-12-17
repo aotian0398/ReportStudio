@@ -542,6 +542,11 @@ public sealed class AlertDefinition : IDefinition
     /// <summary>Scalar metric to watch.</summary>
     public string MetricId { get; set; } = "";
 
+    /// <summary>
+    /// Tenant-defined row-security role of the creator. Null = system identity (unrestricted).
+    /// </summary>
+    public string? RowSecurityRole { get; set; }
+
     /// <summary>&gt; | &gt;= | &lt; | &lt;= | = | !=</summary>
     public string Operator { get; set; } = ">";
 
@@ -595,6 +600,12 @@ public sealed class ScheduleDefinition : IDefinition
     public string? Folder { get; set; }
 
     public string TemplateId { get; set; } = "";
+
+    /// <summary>
+    /// Tenant-defined row-security role of the creator. Null = system identity (unrestricted).
+    /// </summary>
+    public string? RowSecurityRole { get; set; }
+
     public List<string> Formats { get; set; } = new() { "docx" };
     public Dictionary<string, string> Params { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public string? FileName { get; set; }

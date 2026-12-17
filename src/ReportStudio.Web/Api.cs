@@ -107,12 +107,15 @@ public static class ApiEndpoints
         api.WithDefinitionConflicts();
 
         api.MapGet("/state", (TenantContext context, FileLinkService links, IConfiguration config,
-            ParameterOptionsResolver options) =>
+            ParameterOptionsResolver options, ReportStudio.Security.RowSecurityContext security) =>
         {
             var paths = context.Paths;
             var minutes = Math.Clamp(config.GetValue("Files:UrlTtlMinutes", 60), 1, 24 * 60);
+            // Restricted roles only see report files produced by jobs of their own scope.
+            var allowedReports = JobApi.ReportFilesFor(security, context.Jobs);
             var reports = Directory.Exists(paths.ReportsDir)
                 ? Directory.EnumerateFiles(paths.ReportsDir, "*.docx")
+                    .Where(f => allowedReports is null || allowedReports.Contains(Path.GetFileName(f)))
                     .Select(f => new FileInfo(f))
                     .OrderByDescending(f => f.LastWriteTime)
                     .Take(8)
@@ -330,7 +333,8 @@ public static class ApiEndpoints
                 connectionHint = (provider as ReportStudio.Data.Providers.IDatabaseProvider)?.ConnectionHint
             })));
 
-        api.MapPost("/datasources", (DataSourceDefinition input, ReportStore store, AppPaths paths) =>
+        api.MapPost("/datasources", (DataSourceDefinition input, ReportStore store, AppPaths paths,
+            TenantContext context, HttpContext http, ReportStudio.Security.RowSecurityContext security) =>
         {
             input.Type = NormalizeSourceType(input.Type);
             input.SourceIds = input.Type == "derived" ? NormalizeIds(input.SourceIds) : new List<string>();
@@ -424,7 +428,16 @@ public static class ApiEndpoints
             input.ExtraFiles = input.Type == "excel"
                 ? NormalizeFileList(input.ExtraFiles, input.FilePath)
                 : new List<string>();
-            var error = ValidateDataSource(input, paths, store);
+            // Row-level security rules are an administrator setting. Other members may keep editing
+            // the datasource, but cannot change (or add) which roles a rule applies to.
+            if (!CanManageTenantData(http, security))
+            {
+                var existing = store.DataSources.FirstOrDefault(d =>
+                    string.Equals(d.Id, input.Id, StringComparison.OrdinalIgnoreCase));
+                input.RowSecurity = existing?.RowSecurity?.ToList() ?? new List<RowSecurityRule>();
+            }
+
+            var error = ValidateDataSource(input, paths, store, context.Tenant);
             if (error is not null) return Results.BadRequest(new { error });
             input.Project = ProjectDefaults.Normalize(input.Project);
             input.SelectedColumns = input.SelectedColumns ?? new List<string>();
@@ -477,8 +490,10 @@ public static class ApiEndpoints
             catch (Exception ex) { return Results.BadRequest(new { error = ex.Message }); }
         });
 
-        api.MapPost("/datasources/preview", (PreviewRequest request, XlsxService xlsx) =>
+        api.MapPost("/datasources/preview", (PreviewRequest request, XlsxService xlsx, ReportStore store,
+            HttpContext http, ReportStudio.Security.RowSecurityContext security) =>
         {
+            ApplyStoredRowSecurity(request.Definition, store, http, security);
             try { return Results.Ok(xlsx.Preview(request.Definition, Math.Clamp(request.Limit, 1, 200), request.Params)); }
             catch (Exception ex) { return Results.BadRequest(new { error = ex.Message }); }
         });
@@ -508,11 +523,13 @@ public static class ApiEndpoints
             catch (Exception ex) { return Results.BadRequest(new { error = ex.Message }); }
         });
 
-        api.MapPost("/datasources/export", (ExportRequest request, XlsxService xlsx) =>
+        api.MapPost("/datasources/export", (ExportRequest request, XlsxService xlsx, ReportStore store,
+            HttpContext http, ReportStudio.Security.RowSecurityContext security) =>
         {
             if (!TryExportFormat(request.Format, out var format, out var contentType, out var extension, out var error))
                 return Results.BadRequest(new { error });
 
+            ApplyStoredRowSecurity(request.Definition, store, http, security);
             try
             {
                 if (!TryExportRows(xlsx.Read(request.Definition, request.Params), out var table, out var sizeError))
@@ -952,13 +969,16 @@ public static class ApiEndpoints
 
         // ------------------------------------------------------------ reports
 
-        api.MapGet("/reports", (TenantContext context, FileLinkService links, IConfiguration config) =>
+        api.MapGet("/reports", (TenantContext context, FileLinkService links, IConfiguration config,
+            ReportStudio.Security.RowSecurityContext security) =>
         {
             var paths = context.Paths;
             if (!Directory.Exists(paths.ReportsDir)) return Results.Ok(Array.Empty<object>());
             var minutes = Math.Clamp(config.GetValue("Files:UrlTtlMinutes", 60), 1, 24 * 60);
+            var allowedReports = JobApi.ReportFilesFor(security, context.Jobs);
             var files = Directory.EnumerateFiles(paths.ReportsDir)
                 .Where(f => f.EndsWith(".docx", StringComparison.OrdinalIgnoreCase) || f.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase) || f.EndsWith(".html", StringComparison.OrdinalIgnoreCase) || f.EndsWith(".htm", StringComparison.OrdinalIgnoreCase) || f.EndsWith(".pptx", StringComparison.OrdinalIgnoreCase))
+                .Where(f => allowedReports is null || allowedReports.Contains(Path.GetFileName(f)))
                 .Select(f => new FileInfo(f))
                 .OrderByDescending(f => f.LastWriteTime)
                 .Take(50)
@@ -1230,7 +1250,8 @@ public static class ApiEndpoints
         return null;
     }
 
-    private static string? ValidateDataSource(DataSourceDefinition input, AppPaths paths, ReportStore store)
+    private static string? ValidateDataSource(DataSourceDefinition input, AppPaths paths, ReportStore store,
+        Tenant? tenant)
     {
         if (!IdPattern.IsMatch(input.Id ?? "")) return "数据源ID只能包含字母、数字、下划线和短横线";
         if (string.IsNullOrWhiteSpace(input.Name)) return "请填写数据源名称";
@@ -1248,23 +1269,36 @@ public static class ApiEndpoints
                     .Select(role => (role ?? "").Trim())
                     .Where(role => role.Length > 0)
                     .Distinct(StringComparer.OrdinalIgnoreCase)
-                    .Take(5)
+                    .Take(20)
                     .ToList()
             })
             .Where(rule => rule.Clause.Length > 0)
             .Take(20)
             .ToList();
 
+        // Roles are tenant-scoped: built-ins plus any created by the tenant administrator.
+        var knownRoles = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            [TenantRoles.Owner] = TenantRoles.Owner,
+            [TenantRoles.Member] = TenantRoles.Member
+        };
+        foreach (var custom in tenant?.CustomRoles ?? new List<TenantRoleDefinition>())
+        {
+            var roleName = (custom.Name ?? "").Trim();
+            if (roleName.Length > 0) knownRoles.TryAdd(roleName, roleName);
+        }
+
         foreach (var rule in input.RowSecurity)
         {
             if (ReportStudio.Security.RowSecurity.ValidateClause(rule.Clause) is { } clauseError)
                 return $"行级安全条件不合法：{clauseError}";
-            if (rule.Roles.Any(role => role is not ("Owner" or "Member" or "owner" or "member")))
-                return "行级安全的角色只能是 Owner 或 Member";
-            rule.Roles = rule.Roles
-                .Select(role => role.Equals("owner", StringComparison.OrdinalIgnoreCase) ? "Owner" : "Member")
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .ToList();
+            for (var i = 0; i < rule.Roles.Count; i++)
+            {
+                if (!knownRoles.TryGetValue(rule.Roles[i], out var canonicalRole))
+                    return $"行级安全的角色「{rule.Roles[i]}」不存在，请先在「租户成员」中创建该角色";
+                rule.Roles[i] = canonicalRole;
+            }
+            rule.Roles = rule.Roles.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         }
         input.TotalRowAction = string.Equals((input.TotalRowAction ?? "").Trim(), "skip",
             StringComparison.OrdinalIgnoreCase)
@@ -1492,6 +1526,32 @@ public static class ApiEndpoints
         {
             return false;
         }
+    }
+
+    /// <summary>Owner / platform administrator / system API key: may edit a datasource's RLS rules.</summary>
+    private static bool CanManageTenantData(HttpContext http, ReportStudio.Security.RowSecurityContext security) =>
+        security.IsSystem || TenantAccess.CanManage(http, security.Role);
+
+    /// <summary>
+    /// Datasource preview / export accept an unsaved definition from the client. Callers that may
+    /// not edit RLS get the stored rules back, so removing them in the request cannot widen
+    /// visibility (tenant-defined roles are deny-by-default when no stored rule covers them).
+    /// </summary>
+    private static void ApplyStoredRowSecurity(DataSourceDefinition definition, ReportStore store,
+        HttpContext http, ReportStudio.Security.RowSecurityContext security)
+    {
+        if (CanManageTenantData(http, security)) return;
+        var id = (definition.Id ?? "").Trim();
+        var stored = store.DataSources.FirstOrDefault(d =>
+            string.Equals(d.Id, id, StringComparison.OrdinalIgnoreCase));
+        definition.RowSecurity = stored?.RowSecurity?
+            .Select(rule => new RowSecurityRule
+            {
+                Name = rule.Name,
+                Clause = rule.Clause,
+                Roles = (rule.Roles ?? new List<string>()).ToList()
+            })
+            .ToList() ?? new List<RowSecurityRule>();
     }
 
     public static string SafeFileName(string? name)

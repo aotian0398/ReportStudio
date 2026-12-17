@@ -304,6 +304,14 @@ public sealed class XlsxService
             var types = _store.ParameterTypes(ds.Project);
             var script = SqlText.Substitute(ds.CustomSql!, parameters, types);
             var derived = RunScript(db, script, ds.Name, warnings: null);
+
+            // Dependencies above are already filtered with the caller's role. A rule attached to the
+            // derived source itself (and the deny-by-default rule for tenant-defined roles) is applied
+            // to its result as well.
+            var clauses = Security.RowSecurity.Clauses(ds, Role);
+            if (clauses.Count > 0)
+                derived = ApplyRowFilterSql(derived, "(" + string.Join(") AND (", clauses) + ")");
+
             return ApplyComputedColumns(derived, ds, parameters, types);
         }
         catch (InvalidOperationException)

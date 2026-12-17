@@ -1,4 +1,7 @@
+using System.Text.Json;
 using Npgsql;
+using NpgsqlTypes;
+using ReportStudio.Storage;
 using ReportStudio.Tenancy;
 
 namespace ReportStudio.Storage.Persistence.Postgres;
@@ -7,8 +10,8 @@ namespace ReportStudio.Storage.Persistence.Postgres;
 public sealed class PostgresTenantRepository : ITenantRepository
 {
     private const string UpsertTenant = """
-        insert into tenant (id, name, key_hash, key_salt, key_prefix, created_at, disabled, job_retention)
-        values (@id, @name, @key_hash, @key_salt, @key_prefix, @created_at, @disabled, @job_retention)
+        insert into tenant (id, name, key_hash, key_salt, key_prefix, created_at, disabled, job_retention, custom_roles)
+        values (@id, @name, @key_hash, @key_salt, @key_prefix, @created_at, @disabled, @job_retention, @custom_roles)
         on conflict (id) do update set
             name          = excluded.name,
             key_hash      = excluded.key_hash,
@@ -16,7 +19,8 @@ public sealed class PostgresTenantRepository : ITenantRepository
             key_prefix    = excluded.key_prefix,
             created_at    = excluded.created_at,
             disabled      = excluded.disabled,
-            job_retention = excluded.job_retention
+            job_retention = excluded.job_retention,
+            custom_roles  = excluded.custom_roles
         """;
 
     private readonly PostgresDatabase _db;
@@ -30,7 +34,7 @@ public sealed class PostgresTenantRepository : ITenantRepository
 
         using var connection = _db.Open();
         using (var command = new NpgsqlCommand(
-                   "select id, name, key_hash, key_salt, key_prefix, created_at, disabled, job_retention " +
+                   "select id, name, key_hash, key_salt, key_prefix, created_at, disabled, job_retention, custom_roles " +
                    "from tenant order by created_at, id", connection))
         using (var reader = command.ExecuteReader())
         {
@@ -45,7 +49,11 @@ public sealed class PostgresTenantRepository : ITenantRepository
                     KeyPrefix = reader.GetString(4),
                     CreatedAt = PostgresDatabase.FromDb(reader.GetDateTime(5)),
                     Disabled = reader.GetBoolean(6),
-                    JobRetention = reader.IsDBNull(7) ? null : reader.GetInt32(7)
+                    JobRetention = reader.IsDBNull(7) ? null : reader.GetInt32(7),
+                    CustomRoles = reader.IsDBNull(8)
+                        ? new List<TenantRoleDefinition>()
+                        : JsonSerializer.Deserialize<List<TenantRoleDefinition>>(reader.GetString(8), Json.Options)
+                          ?? new List<TenantRoleDefinition>()
                 };
                 tenants.Add(tenant);
                 byId[tenant.Id] = tenant;
@@ -101,6 +109,10 @@ public sealed class PostgresTenantRepository : ITenantRepository
             command.Parameters.AddWithValue("@created_at", PostgresDatabase.ToDb(tenant.CreatedAt));
             command.Parameters.AddWithValue("@disabled", tenant.Disabled);
             command.Parameters.AddWithValue("@job_retention", (object?)tenant.JobRetention ?? DBNull.Value);
+            command.Parameters.Add(new NpgsqlParameter("@custom_roles", NpgsqlDbType.Jsonb)
+            {
+                Value = JsonSerializer.Serialize(tenant.CustomRoles ?? new List<TenantRoleDefinition>(), Json.Options)
+            });
             command.ExecuteNonQuery();
         }
 

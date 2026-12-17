@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using ReportStudio.Models;
 using ReportStudio.Tenancy;
 
 namespace ReportStudio;
@@ -12,6 +13,11 @@ public sealed class AddMemberRequest
 public sealed class MemberRoleRequest
 {
     public string? Role { get; set; }
+}
+
+public sealed class CreateRoleRequest
+{
+    public string? Name { get; set; }
 }
 
 public sealed class RenameTenantRequest
@@ -55,10 +61,60 @@ public static class TenantApi
                 name = tenant.Name,
                 createdAt = tenant.CreatedAt,
                 role = tenantRole,
-                canManage = CanManage(http, tenantRole),
+                canManage = TenantAccess.CanManage(http, tenantRole),
                 seats = members.Count,
                 members
             });
+        });
+
+        // ------------------------------------------------ tenant-defined RLS roles
+
+        // Every member may read the role list (the datasource editor shows it); only tenant
+        // administrators may create or delete roles.
+        api.MapGet("/roles", (TenantContext context, TenantRegistry tenants, HttpContext http) =>
+        {
+            var (_, _, error) = Current(context, tenants, http);
+            if (error is not null) return error;
+            return Results.Ok(RoleViews(context.Tenant!));
+        });
+
+        api.MapPost("/roles", (CreateRoleRequest request, TenantContext context, TenantRegistry tenants,
+            HttpContext http) =>
+        {
+            var (_, tenantRole, error) = Current(context, tenants, http);
+            if (error is not null) return error;
+            if (!TenantAccess.CanManage(http, tenantRole))
+                return Results.Json(new { error = "只有租户所有者可以创建角色" }, statusCode: 403);
+
+            var (role, roleError) = tenants.AddRole(context.Tenant!.Id, request.Name);
+            if (roleError is not null) return Results.BadRequest(new { error = roleError });
+            return Results.Ok(new { name = role!.Name, builtIn = false, createdAt = role.CreatedAt });
+        });
+
+        api.MapDelete("/roles/{name}", (string name, TenantContext context, TenantRegistry tenants,
+            HttpContext http) =>
+        {
+            var (_, tenantRole, error) = Current(context, tenants, http);
+            if (error is not null) return error;
+            if (!TenantAccess.CanManage(http, tenantRole))
+                return Results.Json(new { error = "只有租户所有者可以删除角色" }, statusCode: 403);
+
+            var tenant = context.Tenant!;
+            var canonical = tenants.ResolveRole(tenant.Id, name);
+            if (canonical is null) return Results.NotFound(new { error = "角色不存在" });
+            if (TenantRoles.IsBuiltIn(canonical))
+                return Results.BadRequest(new { error = "内置角色不能删除" });
+
+            var usedByRules = context.Store.DataSources.Any(source =>
+                (source.RowSecurity ?? new List<RowSecurityRule>()).Any(rule =>
+                    (rule.Roles ?? new List<string>()).Any(role =>
+                        string.Equals((role ?? "").Trim(), canonical, StringComparison.OrdinalIgnoreCase))));
+            if (usedByRules)
+                return Results.BadRequest(new { error = "该角色正在被数据源的行级安全规则使用，请先移除相关规则" });
+
+            var (removed, roleError) = tenants.RemoveRole(tenant.Id, canonical);
+            if (!removed) return Results.BadRequest(new { error = roleError });
+            return Results.Ok(new { removed = true });
         });
 
         api.MapPost("/rename", (RenameTenantRequest request, TenantContext context, TenantRegistry tenants,
@@ -66,7 +122,7 @@ public static class TenantApi
         {
             var (_, tenantRole, error) = Current(context, tenants, http);
             if (error is not null) return error;
-            if (!CanManage(http, tenantRole))
+            if (!TenantAccess.CanManage(http, tenantRole))
                 return Results.Json(new { error = "只有租户所有者可以修改名称" }, statusCode: 403);
             if (string.IsNullOrWhiteSpace(request.Name)) return Results.BadRequest(new { error = "请填写租户名称" });
 
@@ -79,7 +135,7 @@ public static class TenantApi
         {
             var (_, tenantRole, error) = Current(context, tenants, http);
             if (error is not null) return error;
-            if (!CanManage(http, tenantRole))
+            if (!TenantAccess.CanManage(http, tenantRole))
                 return Results.Json(new { error = "只有租户所有者可以邀请成员" }, statusCode: 403);
 
             var email = (request.Email ?? "").Trim().ToLowerInvariant();
@@ -93,14 +149,19 @@ public static class TenantApi
                 return Results.BadRequest(new { error = "该账号已被禁用" });
 
             var tenant = context.Tenant!;
-            if (!tenants.AddMember(tenant.Id, user.Id, request.Role))
+            var role = string.IsNullOrWhiteSpace(request.Role)
+                ? TenantRoles.Member
+                : tenants.ResolveRole(tenant.Id, request.Role);
+            if (role is null) return Results.BadRequest(new { error = $"角色不存在：{request.Role}" });
+
+            if (!tenants.AddMember(tenant.Id, user.Id, role))
                 return Results.BadRequest(new { error = "该用户已经是租户成员" });
 
             return Results.Ok(new
             {
                 userId = user.Id,
                 email = user.Email,
-                role = tenants.RoleOf(tenant.Id, user.Id),
+                role,
                 note = "对方登录后可在顶部切换到该租户"
             });
         });
@@ -110,18 +171,21 @@ public static class TenantApi
         {
             var (_, tenantRole, error) = Current(context, tenants, http);
             if (error is not null) return error;
-            if (!CanManage(http, tenantRole))
+            if (!TenantAccess.CanManage(http, tenantRole))
                 return Results.Json(new { error = "只有租户所有者可以修改角色" }, statusCode: 403);
 
             var tenant = context.Tenant!;
             var member = tenants.MemberOf(tenant.Id, userId);
             if (member is null) return Results.NotFound(new { error = "该用户不是租户成员" });
 
-            var role = string.Equals(request.Role, TenantRoles.Owner, StringComparison.OrdinalIgnoreCase)
-                ? TenantRoles.Owner
-                : TenantRoles.Member;
-            if (string.Equals(member.Role, TenantRoles.Owner, StringComparison.OrdinalIgnoreCase) &&
-                role == TenantRoles.Member && tenants.OwnerCount(tenant.Id) <= 1)
+            var role = string.IsNullOrWhiteSpace(request.Role)
+                ? TenantRoles.Member
+                : tenants.ResolveRole(tenant.Id, request.Role);
+            if (role is null) return Results.BadRequest(new { error = $"角色不存在：{request.Role}" });
+
+            var wasOwner = string.Equals(member.Role, TenantRoles.Owner, StringComparison.OrdinalIgnoreCase);
+            var staysOwner = string.Equals(role, TenantRoles.Owner, StringComparison.OrdinalIgnoreCase);
+            if (wasOwner && !staysOwner && tenants.OwnerCount(tenant.Id) <= 1)
                 return Results.BadRequest(new { error = "至少保留一个所有者" });
 
             tenants.SetMemberRole(tenant.Id, userId, role);
@@ -133,7 +197,7 @@ public static class TenantApi
         {
             var (currentUserId, tenantRole, error) = Current(context, tenants, http);
             if (error is not null) return error;
-            if (!CanManage(http, tenantRole))
+            if (!TenantAccess.CanManage(http, tenantRole))
                 return Results.Json(new { error = "只有租户所有者可以移除成员" }, statusCode: 403);
 
             var tenant = context.Tenant!;
@@ -165,7 +229,15 @@ public static class TenantApi
         return (userId, tenants.RoleOf(tenant.Id, userId), null);
     }
 
-    private static bool CanManage(HttpContext http, string? tenantRole) =>
-        string.Equals(http.User.FindFirst(ClaimTypes.Role)?.Value, "PlatformAdmin", StringComparison.OrdinalIgnoreCase) ||
-        string.Equals(tenantRole, TenantRoles.Owner, StringComparison.OrdinalIgnoreCase);
+    private static object[] RoleViews(Tenant tenant)
+    {
+        var roles = new List<object>
+        {
+            new { name = TenantRoles.Owner, builtIn = true, createdAt = (DateTime?)null },
+            new { name = TenantRoles.Member, builtIn = true, createdAt = (DateTime?)null }
+        };
+        foreach (var role in tenant.CustomRoles ?? new List<TenantRoleDefinition>())
+            roles.Add(new { name = role.Name, builtIn = false, createdAt = (DateTime?)role.CreatedAt });
+        return roles.ToArray();
+    }
 }

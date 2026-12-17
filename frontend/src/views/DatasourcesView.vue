@@ -735,11 +735,12 @@
                   </v-btn>
                 </div>
 
-                <div class="span-2">
+                <div v-if="auth.canManageTenant" class="span-2">
                   <div class="rs-form-section-title">行级安全（按角色过滤行，可选）</div>
                   <div class="text-caption rs-muted mb-2">
                     每个规则是一段 SQL 条件（DuckDB 语法），只对所选角色生效；角色留空表示对所有人生效。
-                    使用 API Key 或定时任务渲染时属于系统身份，<b>不会</b>套用按角色的规则。
+                    角色来自「租户成员 → 角色」。自定义角色是<b>默认拒绝</b>的：没有规则放行的数据源看不到任何行。
+                    使用 API Key 或以所有者/成员身份运行的定时任务属于系统身份，<b>不会</b>套用按角色的规则。
                   </div>
                   <div
                     v-for="(rule, idx) in form.rowSecurity"
@@ -791,6 +792,12 @@
                   >
                     添加安全规则
                   </v-btn>
+                </div>
+                <div v-else class="span-2">
+                  <div class="rs-form-section-title">行级安全</div>
+                  <div class="text-caption rs-muted">
+                    行级安全规则由租户所有者（管理员）维护，当前角色只能查看数据，不能修改这些规则。
+                  </div>
                 </div>
 
                 <div class="span-2">
@@ -970,6 +977,7 @@ import { fileNameOnly, formatDateTime } from '../lib/format'
 import { ALL_VALUE, normalizeAllSelection, withAllOption } from '../lib/parameters'
 import { collectDatasourceParameterRefs } from '../lib/datasourceParams'
 import { dependentParameterNames, expandReferencedParameterNames, sortParametersForCascade } from '../lib/parameterDeps'
+import { useAuthStore } from '../stores/auth'
 
 type DataSource = {
   id: string
@@ -1002,6 +1010,8 @@ type DataSource = {
   updatedAt?: string
   version?: number
 }
+
+const auth = useAuthStore()
 
 /// Fallback list: used until /api/datasources/providers answers, so the editor always works.
 const fallbackTypeOptions = [
@@ -1170,10 +1180,23 @@ const aggregateFunctions = [
 const groupByOptions = computed(() => (form.value.columns || []).map((column: any) => column.name))
 const aggregateFieldOptions = computed(() => ['', ...(form.value.columns || []).map((column: any) => column.name)])
 
-const roleOptions = [
-  { title: '所有者（Owner）', value: 'Owner' },
-  { title: '成员（Member）', value: 'Member' },
-]
+/// Tenant roles available to row-level security rules: built-ins plus roles created by the tenant
+/// administrator in 「租户成员 → 角色」. Loaded from /api/tenant/roles; built-ins are the fallback.
+const roleList = ref<{ name: string; builtIn?: boolean }[]>([
+  { name: 'Owner', builtIn: true },
+  { name: 'Member', builtIn: true },
+])
+const roleOptions = computed(() =>
+  roleList.value.map((role) => ({
+    title:
+      role.name.toLowerCase() === 'owner'
+        ? '所有者（Owner）'
+        : role.name.toLowerCase() === 'member'
+          ? '成员（Member）'
+          : role.name,
+    value: role.name,
+  })),
+)
 
 const totalRowActionOptions = [
   { title: '停止读取（默认）', value: 'stop' },
@@ -1524,6 +1547,12 @@ async function load() {
       providers.value = await apiFetch<any[]>('/api/datasources/providers')
     } catch {
       providers.value = []
+    }
+    try {
+      const roles = await apiFetch<{ name: string; builtIn?: boolean }[]>('/api/tenant/roles')
+      if (Array.isArray(roles) && roles.length) roleList.value = roles
+    } catch {
+      // keep the built-in fallback (Owner / Member)
     }
     allParameters.value = s.parameters || []
     setProjectNames([

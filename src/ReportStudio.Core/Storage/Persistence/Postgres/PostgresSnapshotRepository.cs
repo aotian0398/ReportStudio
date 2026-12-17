@@ -15,9 +15,11 @@ public sealed class PostgresSnapshotRepository : ISnapshotRepository
 {
     private const string UpsertSnapshot = """
         insert into snapshot (tenant_id, id, template_id, template_name, job_id,
-                              period_key, period_start, period_end, granularity, created_at, payload)
+                              period_key, period_start, period_end, granularity, created_at,
+                              row_security_role, payload)
         values (@tenant, @id, @template, @template_name, @job,
-                @period_key, @period_start, @period_end, @granularity, @created_at, @payload)
+                @period_key, @period_start, @period_end, @granularity, @created_at,
+                @row_security_role, @payload)
         on conflict (tenant_id, id) do update set
             template_id   = excluded.template_id,
             template_name = excluded.template_name,
@@ -27,6 +29,7 @@ public sealed class PostgresSnapshotRepository : ISnapshotRepository
             period_end    = excluded.period_end,
             granularity   = excluded.granularity,
             created_at    = excluded.created_at,
+            row_security_role = excluded.row_security_role,
             payload       = excluded.payload
         """;
 
@@ -44,7 +47,7 @@ public sealed class PostgresSnapshotRepository : ISnapshotRepository
         var entries = new List<SnapshotIndexEntry>();
         using var connection = _db.Open();
         using var command = new NpgsqlCommand(
-            "select id, template_id, template_name, job_id, period_key, period_start, period_end, granularity, created_at " +
+            "select id, template_id, template_name, job_id, period_key, period_start, period_end, granularity, created_at, row_security_role " +
             "from snapshot where tenant_id = @tenant and (@template is null or template_id = @template) " +
             "order by created_at desc", connection);
         command.Parameters.AddWithValue("@tenant", _tenantId);
@@ -66,7 +69,8 @@ public sealed class PostgresSnapshotRepository : ISnapshotRepository
                 PeriodStart = reader.IsDBNull(5) ? null : reader.GetDateTime(5),
                 PeriodEnd = reader.IsDBNull(6) ? null : reader.GetDateTime(6),
                 Granularity = reader.GetString(7),
-                CreatedAt = PostgresDatabase.FromDb(reader.GetDateTime(8))
+                CreatedAt = PostgresDatabase.FromDb(reader.GetDateTime(8)),
+                RowSecurityRole = reader.IsDBNull(9) ? null : reader.GetString(9)
             });
         }
         return entries;
@@ -114,6 +118,8 @@ public sealed class PostgresSnapshotRepository : ISnapshotRepository
             snapshot.Period.End is null ? DBNull.Value : snapshot.Period.End.Value.Date);
         command.Parameters.AddWithValue("@granularity", snapshot.Period.Granularity);
         command.Parameters.AddWithValue("@created_at", PostgresDatabase.ToDb(snapshot.CreatedAt));
+        command.Parameters.AddWithValue("@row_security_role",
+            (object?)snapshot.RowSecurityRole ?? DBNull.Value);
         command.Parameters.AddWithValue("@payload", Compress(snapshot));
         command.ExecuteNonQuery();
     }

@@ -207,9 +207,9 @@ A dashboard is a free canvas of number, chart, table, text, image and parameter-
 
 ## Security and multi-tenancy
 
-- **Tenants.** Each tenant has its own data directory, API key and definitions. Accounts are email and password (hashed with PBKDF2); the first account is the platform administrator. The roles inside a tenant are `Owner` and `Member`.
+- **Tenants.** Each tenant has its own data directory, API key and definitions. Accounts are email and password (hashed with PBKDF2); the first account is the platform administrator. A tenant has the built-in roles `Owner` and `Member`; the Owner (or a platform administrator) can also create custom roles that are used only for row-level security.
 - **Authentication.** The console uses an HttpOnly session cookie; scripts use an API key (`Authorization: Bearer rsk_…` or `X-Api-Key`). Only a salted hash of the key is stored.
-- **Row-level security.** A data source can carry role-scoped `WHERE` rules, for example "branch A only sees its own rows". For database sources these rules are pushed down into SQL.
+- **Row-level security.** A data source can carry role-scoped `WHERE` rules, for example "branch A only sees its own rows". For database sources these rules are pushed down into SQL. Custom roles are deny-by-default: without a matching rule they see no rows. Rules are maintained by the tenant Owner, and reports / schedules / alerts created by a custom role keep that role's row filter.
 - **SQL guard rails.** Hand-written SQL must be a single `SELECT` / `WITH` statement (data-source scripts may also use a whitelist of statement types), and DuckDB runs with external access disabled. Use a read-only database account for database sources; connection strings are stored in the tenant's configuration.
 - **Downloads** use HMAC-signed links that expire (after 60 minutes by default).
 - **Rate limits** are 300 requests and 30 render jobs per tenant per minute by default.

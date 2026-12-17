@@ -1,3 +1,5 @@
+using ReportStudio.Tenancy;
+
 namespace ReportStudio.Security;
 
 /// <summary>
@@ -10,10 +12,36 @@ public sealed class RowSecurityContext
     public string? Role { get; set; }
 
     public bool IsSystem => string.IsNullOrWhiteSpace(Role);
+
+    /// <summary>
+    /// Tenant-defined roles (anything other than the built-in Owner / Member) are restricted roles:
+    /// they only see rows granted by a matching rule, and nothing where no rule grants access.
+    /// </summary>
+    public bool IsRestricted => !IsSystem && !TenantRoles.IsBuiltIn(Role);
+
+    /// <summary>
+    /// Whether the current caller may see a resource produced under <paramref name="scopeRole"/>.
+    /// System / Owner / Member callers see every scope; a restricted role only sees its own.
+    /// </summary>
+    public bool CanSeeScope(string? scopeRole) => RowSecurity.CanSeeScope(Role, scopeRole);
 }
 
 public static class RowSecurity
 {
+    /// <summary>A WHERE fragment that matches no rows, used when a restricted role has no grant.</summary>
+    public const string DenyAllClause = "1 = 0";
+
+    /// <summary>
+    /// Whether <paramref name="scopeRole"/> (the role a job, schedule, alert or snapshot was produced
+    /// under; null = system / unrestricted) is visible to <paramref name="callerRole"/>.
+    /// </summary>
+    public static bool CanSeeScope(string? callerRole, string? scopeRole)
+    {
+        var caller = (callerRole ?? "").Trim();
+        if (caller.Length == 0 || TenantRoles.IsBuiltIn(caller)) return true;
+        return string.Equals((scopeRole ?? "").Trim(), caller, StringComparison.OrdinalIgnoreCase);
+    }
+
     /// <summary>True when <paramref name="roles"/> matches the caller (empty list = everyone).</summary>
     public static bool Applies(IReadOnlyList<string>? roles, string? role)
     {
@@ -32,6 +60,13 @@ public static class RowSecurity
             if (!Applies(rule.Roles, role)) continue;
             clauses.Add(rule.Clause.Trim());
         }
+
+        // Built-in Owner / Member keep the historical behaviour (a rule only narrows the roles it
+        // names). A tenant-defined role is deny-by-default: unless a rule names it — or a global
+        // rule with no roles applies to everyone — it sees no rows at all.
+        if (clauses.Count == 0 && !string.IsNullOrWhiteSpace(role) && !TenantRoles.IsBuiltIn(role))
+            clauses.Add(DenyAllClause);
+
         return clauses;
     }
 

@@ -42,6 +42,8 @@ public sealed class PostgresRepositoryTests : IDisposable
         };
         tenant.Members.Add(new TenantMember { UserId = "u_owner", Role = TenantRoles.Owner });
         tenant.Members.Add(new TenantMember { UserId = "u_member", Role = TenantRoles.Member });
+        tenant.CustomRoles.Add(new TenantRoleDefinition { Name = "华东区" });
+        tenant.Members.Add(new TenantMember { UserId = "u_east", Role = "华东区" });
 
         new PostgresTenantRepository(_db).Save(tenant);
 
@@ -52,8 +54,10 @@ public sealed class PostgresRepositoryTests : IDisposable
         Assert.Equal("rsk_abcdef", loaded.KeyPrefix);
         Assert.Equal(9, loaded.JobRetention);
         Assert.False(loaded.Disabled);
-        Assert.Equal(2, loaded.Members.Count);
+        Assert.Equal(3, loaded.Members.Count);
         Assert.Equal(TenantRoles.Owner, loaded.Members.Single(m => m.UserId == "u_owner").Role);
+        Assert.Equal("华东区", loaded.CustomRoles.Single().Name);
+        Assert.Equal("华东区", loaded.Members.Single(m => m.UserId == "u_east").Role);
         Assert.True(Math.Abs((loaded.CreatedAt - tenant.CreatedAt).TotalSeconds) < 2);
     }
 

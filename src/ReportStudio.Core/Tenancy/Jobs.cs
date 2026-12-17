@@ -14,6 +14,13 @@ public sealed class RenderJob
     public string TenantId { get; set; } = "";
     public string TemplateId { get; set; } = "";
     public string? TemplateName { get; set; }
+
+    /// <summary>
+    /// Tenant-defined row-security role of the user who submitted the job. Null means the job runs
+    /// as a system identity (Owner / Member submissions, API keys, schedules created by them).
+    /// </summary>
+    public string? RowSecurityRole { get; set; }
+
     public Dictionary<string, string> Params { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public List<string> Formats { get; set; } = new() { "docx" };
     public string? FileName { get; set; }

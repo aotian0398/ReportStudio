@@ -4,6 +4,7 @@ using ReportStudio.Docx;
 using ReportStudio.Metrics;
 using ReportStudio.Models;
 using ReportStudio.Rendering;
+using ReportStudio.Security;
 using ReportStudio.Storage;
 using ReportStudio.Storage.Persistence;
 using ReportStudio.Storage.Persistence.Postgres;
@@ -126,11 +127,13 @@ public sealed class ReportRunner
     private readonly IBlobStore _blobs;
     private readonly IConfiguration _config;
     private readonly ReportStudio.Notifications.NotificationService _notify;
+    private readonly RowSecurityContext _security;
     private readonly ILogger<ReportRunner> _logger;
 
     public ReportRunner(TenantContext context, DocxRenderer docx, PdfService pdf,
         HtmlTemplateRenderer html, PptxRenderer pptx, MetricEngine metrics, XlsxService xlsx,
         IBlobStore blobs, IConfiguration config, ReportStudio.Notifications.NotificationService notify,
+        RowSecurityContext security,
         ILogger<ReportRunner> logger)
     {
         _context = context;
@@ -143,6 +146,7 @@ public sealed class ReportRunner
         _blobs = blobs;
         _config = config;
         _notify = notify;
+        _security = security;
         _logger = logger;
     }
 
@@ -151,6 +155,10 @@ public sealed class ReportRunner
         var jobs = _context.Jobs;
         var job = jobs.Get(jobId);
         if (job is null) return;
+
+        // The submitting user's tenant-defined role travels with the job, so background rendering
+        // reads the same rows the user could see in previews (null = system / unrestricted).
+        _security.Role = job.RowSecurityRole;
 
         jobs.Update(jobId, j => { j.Status = RenderJob.Running; j.StartedAt = DateTime.Now; });
 
@@ -331,6 +339,7 @@ public sealed class ReportRunner
             var maxRows = _config.GetValue("Snapshots:MaxTableRows", SnapshotFactory.DefaultMaxTableRows);
             var snapshot = SnapshotFactory.Create(job.TemplateId, template.Name, job.Id, period, job.Params,
                 _xlsx.LoadedFiles, metrics, trace.Tables, maxRows);
+            snapshot.RowSecurityRole = job.RowSecurityRole;
             _context.Snapshots.Save(snapshot);
             return snapshot;
         }
@@ -363,7 +372,10 @@ public sealed class ReportRunner
         RenderJob job, PeriodInfo period, List<string> warnings)
     {
         var store = _context.Snapshots;
-        var entries = store.List(job.TemplateId);
+        // Restricted roles only compare against snapshots produced under their own role.
+        var entries = store.List(job.TemplateId)
+            .Where(entry => _security.CanSeeScope(entry.RowSecurityRole))
+            .ToList();
 
         SnapshotIndexEntry? previous = null;
         if (!string.IsNullOrWhiteSpace(job.ComparePrevId))

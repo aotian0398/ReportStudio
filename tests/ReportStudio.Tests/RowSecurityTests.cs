@@ -94,6 +94,57 @@ public class RowSecurityTests
         Assert.Equal(2, new XlsxService(env.Files, env.Store).Read(source).Rows.Count);
     }
 
+    // ---------------------------------------------------------------- tenant-defined roles
+
+    [Fact]
+    public void Custom_roles_are_deny_by_default()
+    {
+        using var env = new TestEnv();
+        var source = env.Store.DataSources.First(item => item.Id == TestEnv.SourceId);
+        source.RowSecurity.Add(new RowSecurityRule
+        {
+            Name = "只看甲", Clause = "\"类别\" = '甲'", Roles = new List<string> { "华东区" }
+        });
+
+        var east = new XlsxService(env.Files, env.Store, new RowSecurityContext { Role = "华东区" });
+        var south = new XlsxService(env.Files, env.Store, new RowSecurityContext { Role = "华南区" });
+        var owner = new XlsxService(env.Files, env.Store, new RowSecurityContext { Role = "Owner" });
+        var member = new XlsxService(env.Files, env.Store, new RowSecurityContext { Role = "Member" });
+
+        Assert.Equal(2, east.Read(source).Rows.Count);   // a rule names this role
+        Assert.Empty(south.Read(source).Rows);           // no rule grants this role anything
+        Assert.Equal(3, owner.Read(source).Rows.Count);  // built-ins keep the historical behaviour
+        Assert.Equal(3, member.Read(source).Rows.Count);
+        Assert.Equal(RowSecurity.DenyAllClause, Assert.Single(RowSecurity.Clauses(source, "华南区")));
+        Assert.True(new RowSecurityContext { Role = "华东区" }.IsRestricted);
+        Assert.False(new RowSecurityContext { Role = "Member" }.IsRestricted);
+    }
+
+    [Fact]
+    public void A_global_rule_grants_a_custom_role_its_filtered_rows()
+    {
+        using var env = new TestEnv();
+        var source = env.Store.DataSources.First(item => item.Id == TestEnv.SourceId);
+        source.RowSecurity.Add(new RowSecurityRule { Name = "全局", Clause = "\"数量\" > 1" });
+
+        var east = new XlsxService(env.Files, env.Store, new RowSecurityContext { Role = "华东区" });
+        Assert.Equal(2, east.Read(source).Rows.Count); // 数量 > 1 applies to everyone, including custom roles
+        Assert.DoesNotContain(RowSecurity.DenyAllClause, RowSecurity.Clauses(source, "华东区"));
+    }
+
+    [Fact]
+    public void Scope_visibility_is_limited_to_the_same_custom_role()
+    {
+        Assert.True(RowSecurity.CanSeeScope(null, "华东区"));      // system / API key
+        Assert.True(RowSecurity.CanSeeScope("Owner", null));        // Owner sees every scope
+        Assert.True(RowSecurity.CanSeeScope("Member", "华东区"));   // Member is unrestricted too
+        Assert.True(RowSecurity.CanSeeScope("华东区", "华东区"));
+        Assert.False(RowSecurity.CanSeeScope("华东区", null));      // system jobs / snapshots
+        Assert.False(RowSecurity.CanSeeScope("华南区", "华东区"));
+        Assert.False(new RowSecurityContext { Role = "华东区" }.CanSeeScope(null));
+        Assert.True(new RowSecurityContext { Role = "Owner" }.CanSeeScope(null));
+    }
+
     // ---------------------------------------------------------------- database source
 
     [Fact]
@@ -127,14 +178,19 @@ public class RowSecurityTests
             },
             RowSecurity =
             {
-                new RowSecurityRule { Name = "只看浦东", Clause = "\"company\" = '浦东'", Roles = new List<string> { "Member" } }
+                new RowSecurityRule { Name = "只看浦东", Clause = "\"company\" = '浦东'", Roles = new List<string> { "Member" } },
+                new RowSecurityRule { Name = "自定义角色也只看浦东", Clause = "\"company\" = '浦东'", Roles = new List<string> { "华东区" } }
             }
         };
 
         var member = new XlsxService(env.Files, env.Store, new RowSecurityContext { Role = "Member" });
         var owner = new XlsxService(env.Files, env.Store, new RowSecurityContext { Role = "Owner" });
+        var east = new XlsxService(env.Files, env.Store, new RowSecurityContext { Role = "华东区" });
+        var south = new XlsxService(env.Files, env.Store, new RowSecurityContext { Role = "华南区" });
 
         Assert.Equal(2, member.Read(source).Rows.Count);
         Assert.Equal(3, owner.Read(source).Rows.Count);
+        Assert.Equal(2, east.Read(source).Rows.Count);   // matched rule, pushed into SQL
+        Assert.Empty(south.Read(source).Rows);           // no grant: deny-by-default, pushed into SQL
     }
 }

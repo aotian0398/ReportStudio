@@ -2,6 +2,7 @@ using ReportStudio.Models;
 using ReportStudio.Notifications;
 using ReportStudio.Schedules;
 using ReportStudio.Scheduling;
+using ReportStudio.Security;
 using ReportStudio.Storage;
 using ReportStudio.Storage.Persistence;
 using ReportStudio.Tenancy;
@@ -20,11 +21,12 @@ public static class ScheduleApi
     {
         var api = app.MapGroup("/api");
 
-        api.MapGet("/schedules", (TenantContext context) => Results.Ok(context.Store.Schedules
+        api.MapGet("/schedules", (TenantContext context, RowSecurityContext security) => Results.Ok(context.Store.Schedules
+            .Where(schedule => security.CanSeeScope(schedule.RowSecurityRole))
             .OrderBy(schedule => schedule.Name, StringComparer.CurrentCulture)
             .Select(schedule => View(schedule, context.Store, DateTime.Now))));
 
-        api.MapPost("/schedules", (ScheduleDefinition input, TenantContext context) =>
+        api.MapPost("/schedules", (ScheduleDefinition input, TenantContext context, RowSecurityContext security) =>
         {
             var error = Validate(input, context.Store);
             if (error is not null) return Results.BadRequest(new { error });
@@ -32,29 +34,48 @@ public static class ScheduleApi
             input.Id = string.IsNullOrWhiteSpace(input.Id)
                 ? "sch_" + Guid.NewGuid().ToString("N")[..10]
                 : input.Id.Trim();
+
+            var existing = context.Store.Schedules.FirstOrDefault(item =>
+                string.Equals(item.Id, input.Id, StringComparison.OrdinalIgnoreCase));
+            if (existing is not null && !security.CanSeeScope(existing.RowSecurityRole))
+                return Results.NotFound(new { error = "定时任务不存在" });
+            // The row-security scope belongs to the creator. Later edits keep it; a tenant-defined
+            // role only ever creates schedules that run with its own scope.
+            input.RowSecurityRole = existing is not null
+                ? existing.RowSecurityRole
+                : security.IsRestricted ? security.Role : null;
+
             input.Project = ProjectDefaults.Normalize(input.Project);
             try { return Results.Ok(View(context.Store.Save(input), context.Store, DateTime.Now)); }
             catch (Exception ex) { return Results.BadRequest(new { error = ex.Message }); }
         });
 
-        api.MapDelete("/schedules/{id}", (string id, TenantContext context) =>
-            context.Store.DeleteSchedule(id)
-                ? Results.NoContent()
-                : Results.NotFound(new { error = "定时任务不存在" }));
-
-        api.MapPost("/schedules/{id}/toggle", (string id, ScheduleToggleRequest request, TenantContext context) =>
+        api.MapDelete("/schedules/{id}", (string id, TenantContext context, RowSecurityContext security) =>
         {
             var schedule = context.Store.Schedules.FirstOrDefault(item => item.Id == id);
-            if (schedule is null) return Results.NotFound(new { error = "定时任务不存在" });
+            if (schedule is null || !security.CanSeeScope(schedule.RowSecurityRole))
+                return Results.NotFound(new { error = "定时任务不存在" });
+            return context.Store.DeleteSchedule(id)
+                ? Results.NoContent()
+                : Results.NotFound(new { error = "定时任务不存在" });
+        });
+
+        api.MapPost("/schedules/{id}/toggle", (string id, ScheduleToggleRequest request, TenantContext context,
+            RowSecurityContext security) =>
+        {
+            var schedule = context.Store.Schedules.FirstOrDefault(item => item.Id == id);
+            if (schedule is null || !security.CanSeeScope(schedule.RowSecurityRole))
+                return Results.NotFound(new { error = "定时任务不存在" });
             schedule.Enabled = request.Enabled;
             return Results.Ok(View(context.Store.Save(schedule), context.Store, DateTime.Now));
         });
 
         api.MapPost("/schedules/{id}/run", (string id, TenantContext context, IJobQueue queue,
-            IConfiguration config) =>
+            IConfiguration config, RowSecurityContext security) =>
         {
             var schedule = context.Store.Schedules.FirstOrDefault(item => item.Id == id);
-            if (schedule is null) return Results.NotFound(new { error = "定时任务不存在" });
+            if (schedule is null || !security.CanSeeScope(schedule.RowSecurityRole))
+                return Results.NotFound(new { error = "定时任务不存在" });
 
             try
             {
@@ -148,6 +169,7 @@ public static class ScheduleApi
         schedule.Name,
         schedule.Project,
         schedule.TemplateId,
+        schedule.RowSecurityRole,
         templateName = store.Templates.FirstOrDefault(template =>
             string.Equals(template.Id, schedule.TemplateId, StringComparison.OrdinalIgnoreCase))?.Name,
         schedule.Formats,

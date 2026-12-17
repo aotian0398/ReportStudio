@@ -168,7 +168,7 @@
                   <v-icon icon="mdi-office-building-outline" size="17" />
                   <span class="tenant-name">{{ auth.activeTenant?.name || '未绑定租户' }}</span>
                   <span v-if="auth.activeTenant?.role" class="tenant-role">
-                    {{ auth.activeTenant.role === 'Owner' ? '所有者' : '成员' }}
+                    {{ tenantRoleLabel(auth.activeTenant.role) }}
                   </span>
                   <v-icon v-if="auth.tenants.length > 1" icon="mdi-chevron-down" size="16" />
                 </button>
@@ -182,7 +182,7 @@
                   @click="switchTenant(tenant.id)"
                 >
                   <v-list-item-title>{{ tenant.name }}</v-list-item-title>
-                  <v-list-item-subtitle>{{ tenant.role === 'Owner' ? '所有者' : '成员' }}</v-list-item-subtitle>
+                  <v-list-item-subtitle>{{ tenantRoleLabel(tenant.role) }}</v-list-item-subtitle>
                   <template #append>
                     <v-icon v-if="tenant.id === auth.activeTenant?.id" icon="mdi-check" size="16" />
                   </template>
@@ -481,6 +481,14 @@ const initials = computed(() => {
   const email = auth.user?.email || ''
   return email.slice(0, 1).toUpperCase() || 'U'
 })
+
+function tenantRoleLabel(role?: string | null) {
+  if (!role) return '成员'
+  const lower = role.toLowerCase()
+  if (lower === 'owner') return '所有者'
+  if (lower === 'member') return '成员'
+  return role
+}
 
 const roleLabel = computed(() => (auth.isPlatformAdmin ? '平台管理员' : '普通用户'))
 

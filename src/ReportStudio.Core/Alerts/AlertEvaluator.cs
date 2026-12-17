@@ -4,6 +4,7 @@ using ReportStudio.Metrics;
 using ReportStudio.Models;
 using ReportStudio.Rendering;
 using ReportStudio.Schedules;
+using ReportStudio.Security;
 using ReportStudio.Storage;
 using ReportStudio.Tenancy;
 
@@ -117,7 +118,9 @@ public static class AlertEvaluator
 
         var label = mode == "prev" ? "较上期" : "较去年同期";
         var period = PeriodParser.Parse(periodKey);
-        var entries = snapshots.List();
+        var entries = snapshots.List()
+            .Where(entry => RowSecurity.CanSeeScope(alert.RowSecurityRole, entry.RowSecurityRole))
+            .ToList();
         var candidate = mode == "prev"
             ? SnapshotResolver.FindPrevious(entries, period)
             : SnapshotResolver.FindLastYear(entries, period);

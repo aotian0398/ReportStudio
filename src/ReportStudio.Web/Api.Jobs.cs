@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.RateLimiting;
 using ReportStudio.Storage;
 using ReportStudio.Storage.Persistence;
 using ReportStudio.Rendering;
+using ReportStudio.Security;
 using ReportStudio.Tenancy;
 
 namespace ReportStudio;
@@ -37,7 +38,7 @@ public static class JobApi
         var api = app.MapGroup("/api");
 
         api.MapPost("/jobs", (JobRequest request, TenantContext context, IJobQueue queue,
-            FileLinkService links, IConfiguration config) =>
+            FileLinkService links, IConfiguration config, RowSecurityContext security) =>
         {
             if (string.IsNullOrWhiteSpace(request.TemplateId))
                 return Results.BadRequest(new { error = "请提供 templateId" });
@@ -66,6 +67,9 @@ public static class JobApi
                 TenantId = context.Tenant!.Id,
                 TemplateId = template.Id,
                 TemplateName = template.Name,
+                // A tenant-defined role keeps filtering rows while the job runs in the background;
+                // Owner / Member / API key jobs stay system renders (as before).
+                RowSecurityRole = security.IsRestricted ? security.Role : null,
                 Params = request.Params ?? new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase),
                 Formats = formats,
                 FileName = request.FileName,
@@ -81,18 +85,27 @@ public static class JobApi
             return Results.Accepted($"/api/jobs/{job.Id}", View(job, context, links, config));
         }).RequireRateLimiting("jobs");
 
-        api.MapGet("/jobs", (TenantContext context, FileLinkService links, IConfiguration config, int? limit) =>
-            Results.Ok(context.Jobs.List(limit ?? 20).Select(job => View(job, context, links, config))));
+        api.MapGet("/jobs", (TenantContext context, FileLinkService links, IConfiguration config, int? limit,
+            RowSecurityContext security) =>
+            Results.Ok(context.Jobs.List(200)
+                .Where(job => security.CanSeeScope(job.RowSecurityRole))
+                .Take(Math.Clamp(limit ?? 20, 1, 200))
+                .Select(job => View(job, context, links, config))));
 
-        api.MapGet("/jobs/{id}", (string id, TenantContext context, FileLinkService links, IConfiguration config) =>
+        api.MapGet("/jobs/{id}", (string id, TenantContext context, FileLinkService links, IConfiguration config,
+            RowSecurityContext security) =>
         {
             var job = context.Jobs.Get(id);
-            return job is null ? Results.NotFound(new { error = "作业不存在" }) : Results.Ok(View(job, context, links, config));
+            return job is null || !security.CanSeeScope(job.RowSecurityRole)
+                ? Results.NotFound(new { error = "作业不存在" })
+                : Results.Ok(View(job, context, links, config));
         });
 
-        api.MapGet("/snapshots", (TenantContext context, string? templateId, int? limit) =>
+        api.MapGet("/snapshots", (TenantContext context, string? templateId, int? limit, RowSecurityContext security) =>
         {
-            var entries = context.Snapshots.List(templateId).Take(Math.Clamp(limit ?? 50, 1, 200));
+            var entries = context.Snapshots.List(templateId)
+                .Where(entry => security.CanSeeScope(entry.RowSecurityRole))
+                .Take(Math.Clamp(limit ?? 50, 1, 200));
             return Results.Ok(entries.Select(e => new
             {
                 e.Id,
@@ -143,6 +156,24 @@ public static class JobApi
                 contentType = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
             return Results.File(blobs.OpenRead(area.Value, safe), contentType, safe);
         });
+    }
+
+    /// <summary>
+    /// File names of report outputs the caller may see. Unrestricted callers (Owner / Member / API
+    /// key) get null = every file; a tenant-defined role only gets outputs of its own jobs, so raw
+    /// report listings cannot be used to download another scope's unfiltered report.
+    /// </summary>
+    public static HashSet<string>? ReportFilesFor(RowSecurityContext security, JobStore jobs)
+    {
+        if (!security.IsRestricted) return null;
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var job in jobs.List(200))
+        {
+            if (!security.CanSeeScope(job.RowSecurityRole)) continue;
+            foreach (var file in new[] { job.DocxFile, job.PdfFile, job.HtmlFile, job.PptxFile })
+                if (!string.IsNullOrWhiteSpace(file)) names.Add(file!);
+        }
+        return names;
     }
 
     private static object View(RenderJob job, TenantContext context, FileLinkService links, IConfiguration config)

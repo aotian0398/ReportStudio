@@ -5,6 +5,7 @@ using ReportStudio.Models;
 using ReportStudio.Notifications;
 using ReportStudio.Schedules;
 using ReportStudio.Scheduling;
+using ReportStudio.Security;
 using ReportStudio.Storage;
 
 namespace ReportStudio;
@@ -21,11 +22,12 @@ public static class AlertApi
     {
         var api = app.MapGroup("/api");
 
-        api.MapGet("/alerts", (TenantContext context) => Results.Ok(context.Store.Alerts
+        api.MapGet("/alerts", (TenantContext context, RowSecurityContext security) => Results.Ok(context.Store.Alerts
+            .Where(alert => security.CanSeeScope(alert.RowSecurityRole))
             .OrderBy(alert => alert.Name, StringComparer.CurrentCulture)
             .Select(alert => View(alert, context.Store, DateTime.Now))));
 
-        api.MapPost("/alerts", (AlertDefinition input, TenantContext context) =>
+        api.MapPost("/alerts", (AlertDefinition input, TenantContext context, RowSecurityContext security) =>
         {
             var error = Validate(input, context.Store);
             if (error is not null) return Results.BadRequest(new { error });
@@ -33,6 +35,16 @@ public static class AlertApi
             input.Id = string.IsNullOrWhiteSpace(input.Id)
                 ? "alt_" + Guid.NewGuid().ToString("N")[..10]
                 : input.Id.Trim();
+
+            var existing = context.Store.Alerts.FirstOrDefault(item =>
+                string.Equals(item.Id, input.Id, StringComparison.OrdinalIgnoreCase));
+            if (existing is not null && !security.CanSeeScope(existing.RowSecurityRole))
+                return Results.NotFound(new { error = "告警不存在" });
+            // Evaluations run with the creator's row-security scope; edits keep the original scope.
+            input.RowSecurityRole = existing is not null
+                ? existing.RowSecurityRole
+                : security.IsRestricted ? security.Role : null;
+
             input.Project = ProjectDefaults.Normalize(input.Project);
 
             // A new alert should not inherit a stale firing state.
@@ -42,53 +54,72 @@ public static class AlertApi
             catch (Exception ex) { return Results.BadRequest(new { error = ex.Message }); }
         });
 
-        api.MapDelete("/alerts/{id}", (string id, TenantContext context) =>
-            context.Store.DeleteAlert(id)
-                ? Results.NoContent()
-                : Results.NotFound(new { error = "告警不存在" }));
-
-        api.MapPost("/alerts/{id}/toggle", (string id, AlertToggleRequest request, TenantContext context) =>
+        api.MapDelete("/alerts/{id}", (string id, TenantContext context, RowSecurityContext security) =>
         {
             var alert = context.Store.Alerts.FirstOrDefault(item => item.Id == id);
-            if (alert is null) return Results.NotFound(new { error = "告警不存在" });
+            if (alert is null || !security.CanSeeScope(alert.RowSecurityRole))
+                return Results.NotFound(new { error = "告警不存在" });
+            return context.Store.DeleteAlert(id)
+                ? Results.NoContent()
+                : Results.NotFound(new { error = "告警不存在" });
+        });
+
+        api.MapPost("/alerts/{id}/toggle", (string id, AlertToggleRequest request, TenantContext context,
+            RowSecurityContext security) =>
+        {
+            var alert = context.Store.Alerts.FirstOrDefault(item => item.Id == id);
+            if (alert is null || !security.CanSeeScope(alert.RowSecurityRole))
+                return Results.NotFound(new { error = "告警不存在" });
             alert.Enabled = request.Enabled;
             return Results.Ok(View(context.Store.Save(alert), context.Store, DateTime.Now));
         });
 
         // Evaluate immediately; with notify=false this doubles as the designer's "test" button.
         api.MapPost("/alerts/{id}/run", async (string id, bool? notify, TenantContext context,
-            XlsxService xlsx, MetricEngine metrics, NotificationService notifier) =>
+            XlsxService xlsx, MetricEngine metrics, NotificationService notifier, RowSecurityContext security) =>
         {
             var alert = context.Store.Alerts.FirstOrDefault(item => item.Id == id);
-            if (alert is null) return Results.NotFound(new { error = "告警不存在" });
+            if (alert is null || !security.CanSeeScope(alert.RowSecurityRole))
+                return Results.NotFound(new { error = "告警不存在" });
 
-            var previous = alert.LastStatus;
-            var outcome = AlertEvaluator.Evaluate(alert, context.Store, xlsx, metrics, DateTime.Now, context.Snapshots);
-            var failed = outcome.Value is null && outcome.MetricName.Length == 0;
-
-            alert.LastRunAt = DateTime.Now;
-            alert.LastValue = outcome.Value;
-            alert.LastMessage = outcome.Message;
-            alert.LastStatus = failed ? "failed" : outcome.Firing ? "firing" : "ok";
-
-            var sent = false;
-            if (notify == true && !failed && AlertEvaluator.ShouldNotify(alert, outcome, previous))
+            // Evaluate as the alert's own scope so an administrator's manual run produces the same
+            // numbers as the scheduled evaluation (and never sees more rows than the owner of the alert).
+            var callerRole = security.Role;
+            security.Role = alert.RowSecurityRole;
+            try
             {
-                await notifier.SendAlertAsync(AlertEvaluator.Subject(alert, outcome), outcome.Message,
-                    alert.Emails, alert.WeComWebhooks);
-                alert.LastNotifiedAt = DateTime.Now;
-                sent = true;
+                var previous = alert.LastStatus;
+                var outcome = AlertEvaluator.Evaluate(alert, context.Store, xlsx, metrics, DateTime.Now, context.Snapshots);
+                var failed = outcome.Value is null && outcome.MetricName.Length == 0;
+
+                alert.LastRunAt = DateTime.Now;
+                alert.LastValue = outcome.Value;
+                alert.LastMessage = outcome.Message;
+                alert.LastStatus = failed ? "failed" : outcome.Firing ? "firing" : "ok";
+
+                var sent = false;
+                if (notify == true && !failed && AlertEvaluator.ShouldNotify(alert, outcome, previous))
+                {
+                    await notifier.SendAlertAsync(AlertEvaluator.Subject(alert, outcome), outcome.Message,
+                        alert.Emails, alert.WeComWebhooks);
+                    alert.LastNotifiedAt = DateTime.Now;
+                    sent = true;
+                }
+
+                context.Store.Save(alert);
+                return Results.Ok(new
+                {
+                    firing = outcome.Firing,
+                    value = outcome.Value,
+                    message = outcome.Message,
+                    notified = sent,
+                    status = alert.LastStatus
+                });
             }
-
-            context.Store.Save(alert);
-            return Results.Ok(new
+            finally
             {
-                firing = outcome.Firing,
-                value = outcome.Value,
-                message = outcome.Message,
-                notified = sent,
-                status = alert.LastStatus
-            });
+                security.Role = callerRole;
+            }
         });
 
         api.MapGet("/alerts/status", (IConfiguration config) =>
@@ -167,6 +198,7 @@ public static class AlertApi
         alert.Name,
         alert.Project,
         alert.MetricId,
+        alert.RowSecurityRole,
         metricName = store.Metrics.FirstOrDefault(metric =>
             string.Equals(metric.Id, alert.MetricId, StringComparison.OrdinalIgnoreCase))?.Name,
         alert.Operator,

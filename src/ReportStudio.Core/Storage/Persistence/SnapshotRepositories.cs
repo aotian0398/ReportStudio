@@ -176,7 +176,8 @@ public static class SnapshotNormalizer
         PeriodEnd = snapshot.Period.End,
         Granularity = snapshot.Period.Granularity,
         CreatedAt = snapshot.CreatedAt,
-        JobId = snapshot.JobId
+        JobId = snapshot.JobId,
+        RowSecurityRole = snapshot.RowSecurityRole
     };
 
     public static void Normalize(ReportSnapshot snapshot)

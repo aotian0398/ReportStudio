@@ -65,6 +65,70 @@ public class MembershipTests
     }
 
     [Fact]
+    public void Tenant_admins_can_create_assign_and_remove_custom_roles()
+    {
+        var root = NewRoot();
+        try
+        {
+            var registry = new TenantRegistry(root);
+            var (tenant, _) = registry.Create("客户 A", seedSamples: false, ownerUserId: "u_owner");
+
+            var (role, error) = registry.AddRole(tenant.Id, "  华东区  ");
+            Assert.Null(error);
+            Assert.Equal("华东区", role!.Name);
+            Assert.NotNull(registry.AddRole(tenant.Id, "华东区").Error);
+            Assert.NotNull(registry.AddRole(tenant.Id, "owner").Error);
+            Assert.NotNull(registry.AddRole(tenant.Id, "  ").Error);
+            Assert.Null(registry.AddRole(tenant.Id, "Sales").Error);
+            Assert.NotNull(registry.AddRole(tenant.Id, "sales").Error); // case-insensitive duplicate
+            Assert.Equal("华东区", registry.ResolveRole(tenant.Id, "华东区"));
+            Assert.Equal("Sales", registry.ResolveRole(tenant.Id, "SALES"));
+            Assert.Null(registry.ResolveRole(tenant.Id, "不存在"));
+
+            Assert.True(registry.AddMember(tenant.Id, "u_a", "华东区"));
+            Assert.Equal("华东区", registry.RoleOf(tenant.Id, "u_a"));
+            Assert.False(registry.AddMember(tenant.Id, "u_b", "不存在"));
+            Assert.Null(registry.RoleOf(tenant.Id, "u_b"));
+
+            var inUse = registry.RemoveRole(tenant.Id, "华东区");
+            Assert.False(inUse.Removed);
+            Assert.Contains("成员", inUse.Error);
+            Assert.False(registry.SetMemberRole(tenant.Id, "u_a", "不存在"));
+            Assert.Equal("华东区", registry.RoleOf(tenant.Id, "u_a"));
+
+            Assert.True(registry.SetMemberRole(tenant.Id, "u_a", TenantRoles.Member));
+            var removed = registry.RemoveRole(tenant.Id, "华东区");
+            Assert.True(removed.Removed);
+            Assert.Null(removed.Error);
+            Assert.DoesNotContain(registry.CustomRolesFor(tenant.Id), item => item.Name == "华东区");
+
+            // Built-in roles can never be deleted.
+            Assert.False(registry.RemoveRole(tenant.Id, TenantRoles.Owner).Removed);
+            Assert.False(registry.RemoveRole(tenant.Id, TenantRoles.Member).Removed);
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
+    [Fact]
+    public void Custom_roles_and_assignments_persist_with_the_tenant()
+    {
+        var root = NewRoot();
+        try
+        {
+            var registry = new TenantRegistry(root);
+            var (tenant, _) = registry.Create("客户 A", seedSamples: false, ownerUserId: "u_owner");
+            registry.AddRole(tenant.Id, "华东区");
+            Assert.True(registry.AddMember(tenant.Id, "u_a", "华东区"));
+
+            var reloaded = new TenantRegistry(root);
+            Assert.Equal("华东区", Assert.Single(reloaded.CustomRolesFor(tenant.Id)).Name);
+            Assert.Equal("华东区", reloaded.RoleOf(tenant.Id, "u_a"));
+            Assert.True(reloaded.SetMemberRole(tenant.Id, "u_a", "Member"));
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
+    [Fact]
     public void Legacy_users_get_memberships_for_their_default_tenant()
     {
         var root = NewRoot();

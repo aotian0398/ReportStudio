@@ -47,6 +47,8 @@ public static class ScheduledJobFactory
             TenantId = context.Tenant!.Id,
             TemplateId = template.Id,
             TemplateName = template.Name,
+            // Carried from the schedule so a role-scoped schedule keeps its filtered view when it runs.
+            RowSecurityRole = schedule.RowSecurityRole,
             Params = parameters,
             Formats = formats,
             FileName = schedule.FileName,

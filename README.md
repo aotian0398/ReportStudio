@@ -88,7 +88,7 @@
 - **快照与可比性**：每次生成记录指标与表格快照；环比 / 同比自动匹配报告期，模板里直接写 `{{prev:…}}`、`{{yoy:…}}`，告警消息也能带对比。
 - **模板保真**：Word 的标签、表格循环、原生图表、页眉页脚、条件前缀与颜色都保留版式；PPTX 支持占位符与图表。
 - **大表可用**：行筛选与行级安全自动下推成 SQL `WHERE`；数据源可预聚合成 `GROUP BY`；简单指标直接在数据库里聚合。
-- **安全与多租户**：租户隔离、Owner/Member、行级安全规则、签名下载、限流、上传内容校验。
+- **安全与多租户**：租户隔离、Owner/Member 与自定义行级安全角色、行级安全规则、签名下载、限流、上传内容校验。
 - **自动化交付**：定时生成 + 邮件/企微推送，指标阈值告警（仅在状态变化时通知，避免刷屏）。
 
 ## 目录
@@ -341,6 +341,7 @@ data/
 - **注册**：`POST /api/auth/register`，邮箱 + 密码（至少 6 位）。**第一个注册的账号自动成为 `PlatformAdmin`**，加入默认示例租户；之后每个注册账号会自动创建一个独立租户并成为所有者（`Tenancy:SelfSignupCreatesTenant=true`），新租户默认不带样例（`Tenancy:SeedNewTenants=false`）。密码使用 PBKDF2-SHA256（100,000 次迭代）加盐存储。
 - **登录 / 登出 / 当前用户 / 切换租户**：`/api/auth/login`、`/api/auth/logout`、`/api/auth/me`、`/api/auth/switch-tenant`。`/me` 会返回当前租户和用户可访问的租户列表；Cookie 里的租户失效时会自动回落到一个有效租户。
 - **租户成员**：`GET /api/tenant`（租户信息与成员）、`POST /api/tenant/rename`、`POST /api/tenant/members`（按已注册邮箱邀请）、`POST /api/tenant/members/{userId}/role`、`DELETE /api/tenant/members/{userId}`。只有租户所有者（或平台管理员）可以写。
+- **租户角色**：`GET /api/tenant/roles`（Owner / Member 与自定义角色）、`POST /api/tenant/roles`（创建自定义角色）、`DELETE /api/tenant/roles/{name}`（删除未被成员或 RLS 规则使用的角色）。只有租户所有者（或平台管理员）可以创建、删除角色和分配角色。
 - **用户管理**（仅平台管理员）：`/api/admin/users` 列出账号，支持禁用/启用与重置密码（不填新密码时生成临时密码并一次性返回）。
 - **租户管理**：`/api/admin/tenants*`，可用 `X-Admin-Token`（`Auth:AdminToken`）或平台管理员 Cookie 调用；创建时可用 `ownerEmail` 指定一个已注册账号作为所有者。
 - **API Key**：每个租户一把，`rsk_` 开头，只保存加盐哈希；首次启动生成的明文写在 `data/system/bootstrap.api-key`。
@@ -353,7 +354,7 @@ data/
 ```
 
 - 一个用户可属于多个租户（`tenants.json` 里每个租户的 `members`），`DefaultTenantId` 只是当前租户；
-- 租户内角色只有 `Owner`（管理成员/改名）和 `Member`（读写数据）；
+- 租户内有内置的 `Owner`（管理成员、角色与改名）和 `Member`（读写数据），所有者还可以创建**自定义角色**；自定义角色只用于行级安全（RLS）过滤，不改变功能权限；
 - 同一租户的数据共享，不同租户的数据目录、任务、快照、看板完全隔离。
 
 > 生产部署请在反向代理层启用 HTTPS，并把 `Auth:AdminToken` 设置为足够长的随机串，避免管理接口暴露在公网。
@@ -1329,14 +1330,17 @@ ORDER BY 月份
 | 字段 | 说明 |
 | --- | --- |
 | 规则名 | 仅用于说明，例如「只看浦东」 |
-| 适用角色 | Owner / Member；**留空 = 所有人** |
+| 适用角色 | Owner / Member，或所有者在「租户成员 → 角色」里创建的自定义角色；**留空 = 所有人** |
 | 条件 | SQL WHERE 片段（DuckDB 语法），例如 `"公司" = '浦东'`、`"状态" <> '已删除'` |
 
 行为：
 
 - 多条规则命中时按 **AND** 组合，只会缩小可见范围；
 - 读**数据库**数据源时条件会**一起下推到 SQL**，被过滤的行不会传出来；读 Excel 时在读取后过滤；
-- **API Key 与定时任务渲染属于系统身份**（没有角色），按角色的规则不套用；需要连系统身份一起限制时，把规则的角色留空；
+- **自定义角色只做行级授权**：由租户所有者在「租户成员」中创建并分配。自定义角色是**默认拒绝**的——一个数据源上没有任何规则命中该角色（直接命中，或角色留空的全局规则）时，该角色看不到这个数据源的任何行。Owner / Member 保持原行为：规则只缩小它点名的角色；
+- RLS 规则只有租户所有者（或平台管理员）可以修改；其他成员保存数据源时，服务端会保留原有规则，避免通过编辑数据源绕过行级过滤；
+- 以自定义角色身份生成报告、创建定时任务与告警时，执行过程沿用创建者的角色过滤数据，快照与任务/报告列表也按角色隔离；
+- **API Key 属于系统身份**（没有角色），按角色的规则不套用；Owner / Member 提交的报告任务与由它们创建的定时任务也按系统身份运行。需要连系统身份一起限制时，把规则的角色留空；
 - 数据源缓存按「数据源 + 参数 + 角色」分开，不同角色不会拿到彼此的缓存结果；
 - 保存时校验片段：不允许分号、SQL 注释和写操作关键字。
 
@@ -1386,12 +1390,12 @@ ORDER BY 月份
 
 | 表 | 内容 |
 | --- | --- |
-| `tenant` | 租户、API Key 哈希 / 盐 / 前缀、创建时间、禁用状态、任务保留数 |
-| `tenant_member` | 租户成员与角色（Owner / Member） |
+| `tenant` | 租户、API Key 哈希 / 盐 / 前缀、创建时间、禁用状态、任务保留数、自定义 RLS 角色（`custom_roles jsonb`） |
+| `tenant_member` | 租户成员与角色（Owner / Member 或该租户的自定义角色名） |
 | `platform_user` | 平台账号；PBKDF2 哈希原样保存，与 JSON 后端完全兼容 |
 | `definition` | 五类定义：`(tenant_id, kind, id)` 主键，`version` 乐观锁，文档放 `body jsonb`，`project` / `name` 提出来做索引 |
 | `render_job` | 渲染任务：`status` / `created_at` / `started_at` / `finished_at` / `claimed_by` 提成列（队列要按状态索引与抢占，`claimed_by` 记录是哪个实例抢到的），整个任务放 `body jsonb` |
-| `snapshot` | 报表快照：期次（`period_key` / `period_start` / `period_end` / `granularity`）成列，gzip 后的快照 JSON 放 `payload bytea`（与文件后端的字节完全一致） |
+| `snapshot` | 报表快照：期次（`period_key` / `period_start` / `period_end` / `granularity`）与 `row_security_role` 成列，gzip 后的快照 JSON 放 `payload bytea`（与文件后端的字节完全一致） |
 
 ### 多实例渲染队列
 

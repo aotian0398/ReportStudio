@@ -3,6 +3,7 @@ using ReportStudio.Data;
 using ReportStudio.Metrics;
 using ReportStudio.Notifications;
 using ReportStudio.Schedules;
+using ReportStudio.Security;
 using ReportStudio.Storage;
 using ReportStudio.Tenancy;
 
@@ -70,6 +71,7 @@ public sealed class AlertWorker : BackgroundService
             var xlsx = scope.ServiceProvider.GetRequiredService<XlsxService>();
             var metrics = scope.ServiceProvider.GetRequiredService<MetricEngine>();
             var notifier = scope.ServiceProvider.GetService<NotificationService>();
+            var security = scope.ServiceProvider.GetRequiredService<RowSecurityContext>();
 
             foreach (var alert in store.Alerts.Where(item => item.Enabled).ToList())
             {
@@ -78,7 +80,18 @@ public sealed class AlertWorker : BackgroundService
                     continue;
 
                 var previousStatus = alert.LastStatus;
-                var outcome = AlertEvaluator.Evaluate(alert, store, xlsx, metrics, now, context.Snapshots);
+                AlertOutcome outcome;
+                // A tenant-defined role alert is evaluated with that role's row filter; alerts created
+                // by Owner / Member keep running as a system identity (no role), as before.
+                security.Role = alert.RowSecurityRole;
+                try
+                {
+                    outcome = AlertEvaluator.Evaluate(alert, store, xlsx, metrics, now, context.Snapshots);
+                }
+                finally
+                {
+                    security.Role = null;
+                }
                 var failed = outcome.Value is null && outcome.MetricName.Length == 0;
 
                 alert.LastRunAt = now;
