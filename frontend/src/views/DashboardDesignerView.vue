@@ -500,7 +500,7 @@
                 <v-text-field v-model="selectedCard.paramDefault" label="默认值（可留空）" density="compact" variant="outlined" hide-details class="prop-field" @update:model-value="markDirty" />
                 <div class="panel-hint">
                   在数据源 / 度量值 / 表格的 SQL 或筛选里写 <code v-pre>{{p:参数名}}</code>，这里输入的值会传给它们；
-                  数字不加引号、其它按字符串处理。
+                  数字不加引号、其它按字符串处理。枚举下拉默认包含「全部」，未填默认值时按「全部」处理。
                 </div>
               </template>
 
@@ -597,6 +597,7 @@ import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { apiFetch } from '../lib/api'
 import DashCard from '../components/dashboard/DashCard.vue'
 import { useUiStore } from '../stores/ui'
+import { ALL_VALUE } from '../lib/parameters'
 import {
   COLOR_MODE_OPTIONS,
   FONT_FAMILY_OPTIONS,
@@ -713,7 +714,9 @@ function pickParameter(name: string | null) {
           : definition.type === 'bool' ? 'bool'
             : definition.type === 'date' ? 'date' : 'text'
     card.paramOptions = definition.options || []
-    if (!card.paramDefault) card.paramDefault = definition.defaultValue || ''
+    if (!card.paramDefault) {
+      card.paramDefault = definition.defaultValue || (definition.type === 'enum' ? ALL_VALUE : '')
+    }
   }
   markDirty()
 }

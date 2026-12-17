@@ -241,6 +241,34 @@ public class MetricEngineTests
     }
 
     [Fact]
+    public void Enum_parameter_defaults_to_all_and_drops_filter()
+    {
+        using var env = new TestEnv();
+        env.Store.Save(new ParameterDefinition
+        {
+            Id = "p_metric_enum", Name = "category", Project = "默认项目", Type = "enum",
+            Options = { "甲", "乙" }
+        });
+        env.Store.Metrics.Add(new MetricDefinition
+        {
+            Id = "m_enum_default", Name = "枚举默认全部", SourceId = TestEnv.SourceId, Agg = "count",
+            Filters = { new FilterDefinition { Field = "类别", Operator = "=", Value = "{{p:category}}" } }
+        });
+
+        using var db = new DuckDbSession();
+        var engine = new MetricEngine(env.Store, new XlsxService(env.Files));
+
+        // 枚举参数未给值且未勾可选：默认值就是「全部」，条件被丢弃
+        Assert.Equal(3, Number(engine.Evaluate("m_enum_default", db, null)));
+        // 选了值：正常过滤
+        Assert.Equal(2, Number(engine.Evaluate("m_enum_default", db,
+            new Dictionary<string, string> { ["category"] = "甲" })));
+        // 显式传「全部」同样等于不筛选
+        Assert.Equal(3, Number(engine.Evaluate("m_enum_default", db,
+            new Dictionary<string, string> { ["category"] = "全部" })));
+    }
+
+    [Fact]
     public void Optional_parameter_filter_is_skipped_when_empty()
     {
         using var env = new TestEnv();

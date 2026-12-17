@@ -262,9 +262,11 @@ public static class ApiEndpoints
             }
 
             input.DefaultValue = string.IsNullOrWhiteSpace(input.DefaultValue) ? null : input.DefaultValue.Trim();
+            if (type == "enum" && input.DefaultValue is null) input.DefaultValue = SqlText.AllValue;
             if (input.DefaultValue is not null)
             {
                 if (type == "enum" && input.OptionsSource == "manual" &&
+                    !string.Equals(input.DefaultValue, SqlText.AllValue, StringComparison.OrdinalIgnoreCase) &&
                     !input.Options.Contains(input.DefaultValue, StringComparer.OrdinalIgnoreCase))
                     return Results.BadRequest(new { error = $"默认值「{input.DefaultValue}」不在枚举选项里" });
                 try { SqlText.Literal(name, input.DefaultValue, type); }
@@ -1057,13 +1059,18 @@ public static class ApiEndpoints
             catch (Exception ex) { error = ex.Message; }
         }
 
+        var defaultValue = parameter.DefaultValue;
+        if (string.Equals(parameter.Type, "enum", StringComparison.OrdinalIgnoreCase) &&
+            string.IsNullOrWhiteSpace(defaultValue))
+            defaultValue = SqlText.AllValue;
+
         return new
         {
             parameter.Id,
             parameter.Name,
             parameter.Project,
             parameter.Type,
-            parameter.DefaultValue,
+            DefaultValue = defaultValue,
             parameter.Optional,
             parameter.Multiple,
             parameter.Description,

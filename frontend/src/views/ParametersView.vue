@@ -42,12 +42,12 @@
           <td><code v-pre>{{p:</code>{{ parameter.name }}<code v-pre>}}</code></td>
           <td>{{ parameter.project }}</td>
           <td>{{ typeLabel(parameter.type) }}</td>
-          <td>{{ parameter.defaultValue || '暂无' }}</td>
+          <td>{{ parameter.defaultValue || (parameter.type === 'enum' ? '全部' : '暂无') }}</td>
           <td>
             <template v-if="parameter.optionsSource === 'datasource'">
               <v-chip size="x-small" variant="tonal" color="primary">来自 {{ sourceLabel(parameter) }}</v-chip>
             </template>
-            <template v-else>{{ (parameter.options || []).join(' / ') || '暂无' }}</template>
+            <template v-else>{{ optionsLabel(parameter) }}</template>
           </td>
           <td>{{ parameter.description || '暂无' }}<v-chip v-if="parameter.optional" size="x-small" variant="tonal" class="ml-2">可选</v-chip></td>
           <td class="text-right">
@@ -78,7 +78,14 @@
           <v-text-field v-model="form.name" label="参数名（SQL 里的 {{p:名称}}）" class="mb-2" />
           <div class="d-flex ga-2 flex-wrap mb-2">
             <v-select v-model="form.type" :items="typeOptions" item-title="title" item-value="value" label="类型" style="max-width: 170px" />
-            <v-text-field v-model="form.defaultValue" label="默认值" class="flex-grow-1" />
+            <v-combobox
+              v-if="form.type === 'enum'"
+              v-model="form.defaultValue"
+              :items="enumDefaultOptions"
+              label="默认值（枚举）"
+              class="flex-grow-1"
+            />
+            <v-text-field v-else v-model="form.defaultValue" label="默认值" class="flex-grow-1" />
           </div>
           <template v-if="form.type === 'enum'">
             <div class="d-flex ga-2 flex-wrap align-center mb-2">
@@ -130,7 +137,7 @@
             <v-text-field
               v-if="form.optionsSource === 'manual'"
               v-model="form.optionsText"
-              label="枚举选项（逗号分隔）"
+              label="枚举选项（逗号分隔，全部自动提供）"
               placeholder="甲,乙,丙"
               class="mb-2"
             />
@@ -140,6 +147,7 @@
               </template>
               <template v-else>点「读取选项」预览数据源里该列去重后的值。</template>
             </div>
+            <div class="text-caption rs-muted mb-2">枚举下拉默认包含「全部」，未填写默认值时按「全部」处理（查询中默认按全部）。</div>
           </template>
           <v-checkbox v-model="form.optional" label="可选参数（值为空时不过滤）" density="compact" hide-details class="mb-2" />
           <v-text-field v-model="form.description" label="说明（可选）" />
@@ -159,6 +167,7 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { apiFetch } from '../lib/api'
 import { useProjectFilter } from '../lib/projectFilter'
+import { ALL_VALUE, withAllOption } from '../lib/parameters'
 
 type Parameter = {
   id: string
@@ -206,6 +215,27 @@ const optionsSources = [
   { title: '手动填写', value: 'manual' },
   { title: '数据源列（去重）', value: 'datasource' },
 ]
+
+const enumDefaultOptions = computed(() => {
+  const raw = form.value.optionsSource === 'datasource'
+    ? previewOptions.value
+    : form.value.optionsText.split(',')
+  return withAllOption(raw)
+})
+
+/// Enums always imply "全部" as the first option; never show it twice.
+function optionsLabel(parameter: Parameter) {
+  const raw = (parameter.options || []).map((item) => String(item ?? '').trim()).filter(Boolean)
+  if (parameter.type === 'enum') return withAllOption(raw).join(' / ')
+  return raw.join(' / ') || '暂无'
+}
+
+watch(
+  () => form.value.type,
+  (type) => {
+    if (type === 'enum' && !form.value.defaultValue.trim()) form.value.defaultValue = ALL_VALUE
+  },
+)
 
 const datasources = ref<any[]>([])
 const sourceFields = ref<string[]>([])
@@ -355,7 +385,7 @@ function openEdit(parameter: Parameter) {
     name: parameter.name,
     project: parameter.project || '默认项目',
     type: parameter.type || 'text',
-    defaultValue: parameter.defaultValue || '',
+    defaultValue: parameter.type === 'enum' ? (parameter.defaultValue || ALL_VALUE) : (parameter.defaultValue || ''),
     optionsText: parameter.optionsSource === 'datasource' ? '' : (parameter.options || []).join(','),
     description: parameter.description || '',
     optional: !!parameter.optional,
@@ -387,9 +417,9 @@ async function save() {
         name: form.value.name.trim(),
         project: form.value.project,
         type: form.value.type,
-        defaultValue: form.value.defaultValue,
+        defaultValue: form.value.type === 'enum' ? (form.value.defaultValue || ALL_VALUE) : form.value.defaultValue,
         options: form.value.type === 'enum' && form.value.optionsSource === 'manual'
-          ? form.value.optionsText.split(',').map((item) => item.trim()).filter(Boolean)
+          ? form.value.optionsText.split(',').map((item) => item.trim()).filter((item) => item && item !== ALL_VALUE)
           : [],
         optionsSource: form.value.optionsSource,
         optionsSourceId: form.value.optionsSource === 'datasource' ? form.value.optionsSourceId : null,

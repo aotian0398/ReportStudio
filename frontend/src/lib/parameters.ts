@@ -1,0 +1,52 @@
+/// Shared rules for enum parameters: the "全部" option is always offered, and when it
+/// is the default the query is expected to skip the condition instead of matching a literal.
+export const ALL_VALUE = '全部'
+
+/// Prepends "全部" and removes duplicate / blank entries.
+export function withAllOption(options: Array<string | null | undefined>): string[] {
+  const result: string[] = [ALL_VALUE]
+  const seen = new Set<string>([ALL_VALUE])
+  for (const raw of options || []) {
+    const value = String(raw ?? '').trim()
+    if (!value || seen.has(value)) continue
+    seen.add(value)
+    result.push(value)
+  }
+  return result
+}
+
+/// A multi-select that has "全部" selected alongside other values collapses to a single
+/// state: picking 全部 clears the others; picking another value while 全部 was active
+/// drops 全部.
+export function normalizeAllSelection(next: string[], previous: string[]): string[] {
+  const hasAll = next.includes(ALL_VALUE)
+  if (hasAll && next.length > 1) {
+    return previous.includes(ALL_VALUE) ? next.filter((value) => value !== ALL_VALUE) : [ALL_VALUE]
+  }
+  if (!next.length) return [ALL_VALUE]
+  return next
+}
+
+/// Enum defaults fall back to "全部" when no explicit value is saved.
+export function enumDefaultValue(raw: unknown): string {
+  const text = String(raw ?? '').trim()
+  return text || ALL_VALUE
+}
+
+/// Normalizes a single / multi enum value (plain string or JSON array) for display.
+export function enumSelection(raw: unknown, multiple: boolean): string[] {
+  const text = String(raw ?? '').trim()
+  if (!text || text === ALL_VALUE) return [ALL_VALUE]
+  if (multiple && text.startsWith('[')) {
+    try {
+      const parsed = JSON.parse(text)
+      if (Array.isArray(parsed)) {
+        const values = parsed.map((item) => String(item ?? '').trim()).filter(Boolean)
+        return values.length ? values : [ALL_VALUE]
+      }
+    } catch {
+      // fall through to a plain single value
+    }
+  }
+  return [text]
+}

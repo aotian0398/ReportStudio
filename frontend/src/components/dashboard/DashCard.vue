@@ -112,6 +112,7 @@
 import { computed } from 'vue'
 import DashChart from './DashChart.vue'
 import { useUiStore } from '../../stores/ui'
+import { ALL_VALUE, enumSelection, normalizeAllSelection, withAllOption } from '../../lib/parameters'
 import {
   cardBackgroundMode,
   cardTextColorMode,
@@ -136,32 +137,37 @@ const emit = defineEmits<{
 
 const ui = useUiStore()
 
-const currentParam = computed(() => props.paramValue ?? props.card?.paramDefault ?? '')
+const currentParam = computed(() => {
+  const raw = String(props.paramValue ?? props.card?.paramDefault ?? '')
+  const input = props.data?.paramInput || props.card?.paramInput || 'text'
+  return input === 'select' && !raw.trim() ? ALL_VALUE : raw
+})
 
 /// The evaluator resolves the control from the project parameter type; fall back to the card.
 const paramInput = computed(() => props.data?.paramInput || props.card?.paramInput || 'text')
 
 const paramSelectOptions = computed(() => {
   const resolved = props.data?.paramOptions
-  if (Array.isArray(resolved) && resolved.length) return resolved
-  return props.card?.paramOptions || []
+  const raw = Array.isArray(resolved) && resolved.length ? resolved : (props.card?.paramOptions || [])
+  return withAllOption(Array.isArray(raw) ? raw : [])
 })
 
 const paramMultiple = computed(() => !!(props.data?.paramMultiple ?? props.card?.paramMultiple))
 
 const multiParamValues = computed<string[]>(() => {
   const values = props.data?.paramValues
-  if (Array.isArray(values)) return values
-  try {
-    const parsed = JSON.parse(currentParam.value || '[]')
-    return Array.isArray(parsed) ? parsed.map((item: any) => String(item)) : []
-  } catch {
-    return []
-  }
+  if (Array.isArray(values) && values.length) return values.map((item: any) => String(item ?? ''))
+  return enumSelection(currentParam.value, true)
 })
 
 function onSelectParam(value: unknown) {
-  emit('update:param', Array.isArray(value) ? JSON.stringify(value) : String(value ?? ''))
+  if (paramMultiple.value) {
+    const nextRaw = Array.isArray(value) ? value.map((item) => String(item ?? '')) : (value ? [String(value)] : [])
+    const next = normalizeAllSelection(nextRaw, multiParamValues.value)
+    emit('update:param', JSON.stringify(next))
+    return
+  }
+  emit('update:param', String(value ?? '').trim() || ALL_VALUE)
 }
 
 function emitParam(value: unknown) {

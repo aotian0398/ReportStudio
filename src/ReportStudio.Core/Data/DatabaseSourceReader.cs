@@ -182,10 +182,13 @@ public sealed class DatabaseSourceReader
             .ToDictionary(group => group.Key, group => group.First().Type, StringComparer.OrdinalIgnoreCase);
         if (known.Count == 0) return conditions;
 
-        var dropped = (optional ?? new HashSet<string>(StringComparer.OrdinalIgnoreCase))
-            .Where(name => parameters is null ||
-                           !parameters.TryGetValue(name, out var value) ||
-                           SqlText.IsEmptyValue(value))
+        var candidates = new HashSet<string>(optional ?? Enumerable.Empty<string>(), StringComparer.OrdinalIgnoreCase);
+        if (types is not null)
+            foreach (var pair in types)
+                if (string.Equals((pair.Value ?? "").Trim(), "enum", StringComparison.OrdinalIgnoreCase))
+                    candidates.Add(pair.Key);
+        var dropped = candidates
+            .Where(name => SqlText.IsUnsetOrAll(name, parameters, types, optional))
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
         foreach (var filter in filters)

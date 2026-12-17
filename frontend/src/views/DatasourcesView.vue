@@ -965,6 +965,7 @@ import { foldersFor, inFolder, loadFolders, useFolderFilter } from '../lib/folde
 import FolderMoveDialog from '../components/FolderMoveDialog.vue'
 import ParamPicker from '../components/ParamPicker.vue'
 import { fileNameOnly, formatDateTime } from '../lib/format'
+import { ALL_VALUE, normalizeAllSelection, withAllOption } from '../lib/parameters'
 
 type DataSource = {
   id: string
@@ -1284,33 +1285,64 @@ function preparePreviewParams(project: string) {
   )
   previewParams.value = {}
   for (const parameter of previewParamDefs.value) {
-    previewParams.value[parameter.name] = parameter.type === 'bool'
-      ? (parameter.defaultValue === 'true' ? 'true' : 'false')
-      : parameter.multiple
-        ? JSON.stringify(parameter.defaultValue ? [parameter.defaultValue] : [])
-        : (parameter.defaultValue || '')
+    if (parameter.type === 'bool') {
+      previewParams.value[parameter.name] = parameter.defaultValue === 'true' ? 'true' : 'false'
+      continue
+    }
+    if (parameter.type === 'enum') {
+      const def = String(parameter.defaultValue || '').trim() || ALL_VALUE
+      if (parameter.multiple) {
+        let values = [def]
+        if (def.startsWith('[')) {
+          try {
+            const parsed = JSON.parse(def)
+            values = Array.isArray(parsed) ? parsed.map(String).filter(Boolean) : [def]
+          } catch {
+            values = [def]
+          }
+        }
+        previewParams.value[parameter.name] = JSON.stringify(values.length ? values : [ALL_VALUE])
+      } else {
+        previewParams.value[parameter.name] = def
+      }
+      continue
+    }
+    previewParams.value[parameter.name] = parameter.multiple
+      ? JSON.stringify(parameter.defaultValue ? [parameter.defaultValue] : [])
+      : (parameter.defaultValue || '')
   }
 }
 
 function previewEnumValue(parameter: any) {
-  const raw = previewParams.value[parameter.name] || ''
-  if (!parameter.multiple) return raw
+  const raw = String(previewParams.value[parameter.name] ?? '').trim()
+  if (!parameter.multiple) return raw || ALL_VALUE
+  if (!raw || raw === ALL_VALUE) return [ALL_VALUE]
   try {
-    const parsed = JSON.parse(raw || '[]')
-    return Array.isArray(parsed) ? parsed.map((item: any) => String(item)) : []
+    const parsed = JSON.parse(raw)
+    if (Array.isArray(parsed)) {
+      const values = parsed.map((item: any) => String(item ?? '').trim()).filter(Boolean)
+      return values.length ? values : [ALL_VALUE]
+    }
   } catch {
-    return []
+    // fall through to a plain value
   }
+  return [raw]
 }
 
 function setPreviewEnum(parameter: any, value: any) {
-  previewParams.value[parameter.name] = Array.isArray(value) ? JSON.stringify(value) : String(value ?? '')
+  if (Array.isArray(value)) {
+    const previousRaw = previewEnumValue(parameter)
+    const previous = Array.isArray(previousRaw) ? previousRaw : [String(previousRaw ?? '')]
+    const next = normalizeAllSelection(value.map((item) => String(item ?? '')), previous)
+    previewParams.value[parameter.name] = JSON.stringify(next)
+    return
+  }
+  previewParams.value[parameter.name] = String(value ?? '').trim() || ALL_VALUE
 }
 
-/// Enum parameters that are optional also offer "全部" (empty value = no filter).
+/// Every enum dropdown offers 全部 by default, plus the configured / datasource options.
 function enumOptions(parameter: any) {
-  const options = (parameter.options || []).map((option: string) => ({ title: option, value: option }))
-  return parameter.optional ? [{ title: '（全部）', value: '' }, ...options] : options
+  return withAllOption(parameter.options || []).map((option: string) => ({ title: option, value: option }))
 }
 
 async function reloadPreview() {

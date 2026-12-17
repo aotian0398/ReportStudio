@@ -453,7 +453,9 @@ public sealed class TableEngine
 
             var index = result.Columns.Count;
             if (column.IsExpression) AddExpressionColumn(result, name, column, expressionIndexes);
-            else if (column.IsAgg) AddAggColumn(result, select, args, scope, definition, name, column, parameters);
+            else if (column.IsAgg)
+                AddAggColumn(result, select, args, scope, definition, name, column, parameters,
+                    _store.OptionalParameterNames(definition.Project), _store.ParameterTypes(definition.Project));
             else AddFieldColumn(result, select, scope, definition, name, column);
 
             if (!column.IsExpression) sqlIndexes.Add(index);
@@ -499,7 +501,7 @@ public sealed class TableEngine
 
         var (where, whereArgs) = FilterBuilder.Build(definition.Filters ?? new List<FilterDefinition>(),
             field => ResolveField(scope, field), parameters,
-            _store.OptionalParameterNames(definition.Project));
+            _store.OptionalParameterNames(definition.Project), _store.ParameterTypes(definition.Project));
         args.AddRange(whereArgs);
 
         var orderIndex = ResolveOrder(definition, result);
@@ -911,7 +913,8 @@ public sealed class TableEngine
 
     private static void AddAggColumn(TableData result, List<string> select, List<object?> args,
         List<LoadedSource> scope, TableDefinition definition, string name, TableColumn column,
-        IReadOnlyDictionary<string, string>? parameters)
+        IReadOnlyDictionary<string, string>? parameters, IReadOnlySet<string>? optional = null,
+        IReadOnlyDictionary<string, string>? types = null)
     {
         if (!definition.IsGrouped)
             throw new InvalidOperationException($"列「{name}」使用了聚合方式，但表格没有配置分组字段；明细表请使用明细列。");
@@ -930,7 +933,7 @@ public sealed class TableEngine
         }
 
         var (condition, conditionArgs) = FilterBuilder.Condition(column.Filters ?? new List<FilterDefinition>(),
-            f => ResolveField(scope, f), parameters);
+            f => ResolveField(scope, f), parameters, optional, types);
 
         var fieldSql = string.IsNullOrWhiteSpace(field) ? null : ResolveField(scope, field).Sql;
         var rowOrder = $"{DuckDbSession.Q(scope[0].Alias)}.{DuckDbSession.Q(DuckDbSession.RowColumn)}";
