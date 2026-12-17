@@ -802,10 +802,12 @@ const pointColumnOptions = computed(() => {
 const canvasStyle = computed(() => {
   const dash = dashboard.value
   if (!dash) return {}
+  const rawBackground = String(dash.background || '').trim()
+  const autoBackground = !rawBackground || rawBackground.toLowerCase() === '#eef2f6'
   return {
     width: dash.width + 'px',
     height: dash.height + 'px',
-    background: dash.background || '#eef2f6',
+    background: autoBackground ? 'var(--rs-dash-canvas-bg)' : rawBackground,
     transform: `scale(${scale.value})`,
     transformOrigin: 'top left',
   }
@@ -1669,7 +1671,7 @@ onBeforeUnmount(() => {
   position: relative;
   overflow: hidden;
   border-radius: 12px;
-  box-shadow: 0 12px 32px rgba(var(--rs-ink-900-rgb), 0.12);
+  box-shadow: 0 0 0 1px var(--rs-border-lighter), 0 12px 32px rgba(var(--rs-ink-900-rgb), 0.12);
 }
 
 .canvas-card {
@@ -1837,7 +1839,7 @@ onBeforeUnmount(() => {
 }
 
 .is-preview .canvas {
-  box-shadow: 0 18px 44px rgba(var(--rs-ink-900-rgb), 0.16);
+  box-shadow: 0 0 0 1px var(--rs-border-lighter), 0 18px 44px rgba(var(--rs-ink-900-rgb), 0.16);
 }
 
 @media (max-width: 1100px) {

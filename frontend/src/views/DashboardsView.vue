@@ -36,7 +36,7 @@
     <v-row v-else>
       <v-col v-for="item in filteredDashboards" :key="item.id" cols="12" sm="6" lg="4">
         <v-card class="dash-card" variant="outlined" @click="openDesigner(item.id)">
-          <div class="dash-thumb" :style="{ background: item.background || 'var(--rs-thumb-bg)' }">
+          <div class="dash-thumb" :style="{ background: thumbBackground(item) }">
             <div class="thumb-grid">
               <span class="thumb-chip big" />
               <span class="thumb-chip" />
@@ -120,6 +120,11 @@ const folderOptions = computed(() => foldersFor('dashboard', projectFilter.value
 function askFolder(item: any) {
   folderTarget.value = item
   folderDialog.value = true
+}
+
+function thumbBackground(item: any) {
+  const raw = String(item?.background || '').trim()
+  return !raw || raw.toLowerCase() === '#eef2f6' ? 'var(--rs-dash-canvas-bg)' : raw
 }
 
 const filteredDashboards = computed(() => {
@@ -278,7 +283,8 @@ onMounted(load)
 .thumb-chip {
   display: block;
   border-radius: 6px;
-  background: rgba(var(--rs-white-rgb), 0.86);
+  background: var(--rs-dash-card-bg);
+  border: 1px solid var(--rs-dash-card-border);
   box-shadow: 0 2px 8px rgba(var(--rs-ink-900-rgb), 0.08);
 }
 

@@ -98,6 +98,22 @@
   --rs-violet-rgb: 124, 77, 255;
   --rs-danger-deep: #b91c1c;
   --rs-danger-bg: #fef2f2;
+  /* dashboard content defaults (dark theme remaps these) */
+  --rs-dash-canvas-bg: #eef2f6;
+  --rs-dash-card-bg: #ffffff;
+  --rs-dash-card-border: #e5e7eb;
+  /* fixed light content palette, used by cards with a custom background */
+  --rs-ink-fixed-900: #0e1626;
+  --rs-ink-fixed-600: #475569;
+  --rs-ink-fixed-500: #5f6f85;
+  --rs-ink-fixed-400: #94a3b8;
+  --rs-ink-fixed-300: #cbd5e1;
+  --rs-ink-fixed-100: #f1f5f9;
+  --rs-ink-fixed-50: #f7f9fb;
+  --rs-line-fixed-soft: #eef2f7;
+  --rs-row-fixed-alt: #fbfcfe;
+  --rs-danger-fixed-deep: #b91c1c;
+  --rs-danger-fixed-bg: #fef2f2;
   --rs-neutral-rgb: 128, 128, 128;
   --rs-scroll-thumb: #c0c4cc;
   --rs-font-sans: Inter, 'Helvetica Neue', Helvetica, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', Arial, sans-serif;
@@ -123,6 +139,26 @@
   --rs-shadow-card: 0 0 12px rgba(0, 0, 0, 0.36);
   --rs-shadow-hover: 0 8px 24px rgba(0, 0, 0, 0.46);
   --rs-shadow-float: 0 16px 48px rgba(0, 0, 0, 0.58);
+
+  /* dashboard content defaults */
+  --rs-dash-canvas-bg: #16181d;
+  --rs-dash-card-bg: #1f2228;
+  --rs-dash-card-border: #353a44;
+
+  --rs-ink-900: #e5eaf3;
+  --rs-ink-750: #cfd4de;
+  --rs-ink-700: #cfd3dc;
+  --rs-ink-600: #b6bcc8;
+  --rs-ink-500: #a3a9b6;
+  --rs-ink-400: #8f95a2;
+  --rs-ink-300: #464b56;
+  --rs-ink-200: #383d47;
+  --rs-ink-100: #2e323a;
+  --rs-ink-50: #282c34;
+  --rs-line-soft: #2e323b;
+  --rs-row-alt: #242830;
+  --rs-danger-deep: #f0a0a0;
+  --rs-danger-bg: #3a2020;
 }
 
 html,

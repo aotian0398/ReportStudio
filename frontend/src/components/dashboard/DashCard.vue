@@ -1,5 +1,5 @@
 <template>
-  <div class="dash-card" :style="frameStyle">
+  <div class="dash-card" :class="cardClass" :style="frameStyle">
     <div class="card-inner" :style="innerStyle">
       <v-progress-linear v-if="loading && hasData" class="card-refresh-bar" indeterminate color="primary" height="2" />
       <div v-if="card.title" class="card-title">{{ card.title }}</div>
@@ -10,7 +10,7 @@
           <div class="metric" :style="{ alignItems: alignItems, textAlign: card.align }">
             <div
               class="metric-value"
-              :style="{ fontSize: (card.valueSize || 42) + 'px', color: card.color || 'var(--rs-ink-900)' }"
+              :style="{ fontSize: (card.valueSize || 42) + 'px', color: metricColor(card) }"
             >{{ (card.prefix || '') + (metric?.display || '暂无') + (card.suffix || '') }}</div>
             <div v-if="metric?.unit" class="metric-unit">{{ metric.unit }}</div>
           </div>
@@ -167,6 +167,24 @@ const hasData = computed(() => {
 })
 const table = computed(() => props.data?.table)
 
+/// Cards saved before the theme-aware content layer carry these literal defaults.
+function isAutoBackground(value: unknown) {
+  const v = String(value ?? '').trim().toLowerCase()
+  return !v || v === '#ffffff'
+}
+function isAutoBorder(value: unknown) {
+  const v = String(value ?? '').trim().toLowerCase()
+  return !v || v === '#e5e7eb'
+}
+function isAutoTextColor(value: unknown) {
+  const v = String(value ?? '').trim().toLowerCase()
+  return !v || v === '#111827' || v === '#0e1626'
+}
+function metricColor(card: any) {
+  return isAutoTextColor(card?.color) ? 'var(--rs-ink-900)' : card.color
+}
+const cardClass = computed(() => (isAutoBackground(props.card?.background) ? 'dash-card--auto' : 'dash-card--custom'))
+
 /// Frozen columns: the first N stick to the left while the rest scrolls.
 function frozenOffset(column: number) {
   const widths = table.value?.widths || []
@@ -179,7 +197,12 @@ function frozenOffset(column: number) {
 function frozenStyle(column: number, header: boolean): string | undefined {
   const freeze = Number(table.value?.freezeColumns || 0)
   if (column >= freeze) return undefined
-  const background = header ? '#f8fafc' : '#ffffff'
+  const card = props.card
+  const autoBg = isAutoBackground(card?.background)
+  const bodyBg = autoBg
+    ? (card?.transparent ? 'var(--rs-dash-canvas-bg)' : 'var(--rs-dash-card-bg)')
+    : card.background
+  const background = header ? 'var(--rs-ink-50)' : bodyBg
   return `position:sticky;left:${frozenOffset(column)}px;z-index:${header ? 3 : 2};background:${background}`
 }
 
@@ -198,9 +221,13 @@ const alignItems = computed(() => {
 
 const frameStyle = computed(() => {
   const card = props.card
+  const autoBg = isAutoBackground(card.background)
+  const border = card.borderColor
+    ? `1px solid ${autoBg && isAutoBorder(card.borderColor) ? 'var(--rs-dash-card-border)' : card.borderColor}`
+    : 'none'
   return {
-    background: card.transparent ? 'transparent' : card.background || '#ffffff',
-    border: card.borderColor ? `1px solid ${card.borderColor}` : 'none',
+    background: card.transparent ? 'transparent' : autoBg ? 'var(--rs-dash-card-bg)' : card.background,
+    border,
     borderRadius: Math.max(0, Math.min(48, card.cornerRadius ?? 10)) + 'px',
     boxShadow: card.transparent || card.shadow === false ? 'none' : '0 6px 18px rgba(15,23,42,.08)',
   }
@@ -223,7 +250,7 @@ const renderedText = computed(() => {
 
 const textStyle = computed(() => ({
   fontSize: Math.max(8, Math.min(96, props.card.fontSize || 15)) + 'px',
-  color: props.card.color || '#111827',
+  color: isAutoTextColor(props.card.color) ? 'var(--rs-ink-900)' : props.card.color,
   textAlign: props.card.align || 'left',
   fontWeight: props.card.bold ? 700 : 400,
   fontStyle: props.card.italic ? 'italic' : 'normal',
@@ -242,6 +269,21 @@ const imageUrl = computed(() => {
   overflow: hidden;
   color: var(--rs-ink-900);
   transition: box-shadow 0.12s ease;
+}
+
+/* A card with an explicit background keeps the fixed light content palette. */
+.dash-card--custom {
+  --rs-ink-900: var(--rs-ink-fixed-900);
+  --rs-ink-600: var(--rs-ink-fixed-600);
+  --rs-ink-500: var(--rs-ink-fixed-500);
+  --rs-ink-400: var(--rs-ink-fixed-400);
+  --rs-ink-300: var(--rs-ink-fixed-300);
+  --rs-ink-100: var(--rs-ink-fixed-100);
+  --rs-ink-50: var(--rs-ink-fixed-50);
+  --rs-line-soft: var(--rs-line-fixed-soft);
+  --rs-row-alt: var(--rs-row-fixed-alt);
+  --rs-danger-deep: var(--rs-danger-fixed-deep);
+  --rs-danger-bg: var(--rs-danger-fixed-bg);
 }
 
 .card-inner {

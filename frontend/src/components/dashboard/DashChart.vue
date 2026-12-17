@@ -29,7 +29,7 @@
 
       <template v-else-if="isPoint">
         <g v-for="(line, i) in pointGrid" :key="'pg' + i">
-          <line :x1="plot.left" :y1="line.y" :x2="plot.left + plot.w" :y2="line.y" stroke="#e5e7eb" stroke-width="1" />
+          <line :x1="plot.left" :y1="line.y" :x2="plot.left + plot.w" :y2="line.y" class="chart-grid-line" stroke-width="1" />
           <text :x="plot.left - 6" :y="line.y + 4" class="axis" text-anchor="end">{{ line.label }}</text>
         </g>
         <text
@@ -129,7 +129,7 @@
             :y1="link.y"
             :x2="link.x2"
             :y2="link.y"
-            stroke="#cbd5e1"
+            class="chart-link-line"
             stroke-width="1"
             stroke-dasharray="3 3"
           />
@@ -179,7 +179,7 @@
         </template>
 
         <template v-else-if="isGauge">
-          <path :d="gaugeTrack" fill="none" stroke="#e2e8f0" stroke-width="14" stroke-linecap="round" />
+          <path :d="gaugeTrack" fill="none" class="chart-gauge-track" stroke-width="14" stroke-linecap="round" />
           <path
             v-if="gaugeRatio > 0"
             :d="gaugeArc"
@@ -952,6 +952,18 @@ const heatYLabels = computed(() => {
 .value {
   font-size: 10px;
   font-family: inherit;
+}
+
+.chart-grid-line {
+  stroke: var(--rs-ink-100);
+}
+
+.chart-link-line {
+  stroke: var(--rs-ink-300);
+}
+
+.chart-gauge-track {
+  stroke: var(--rs-ink-100);
 }
 
 .axis {
