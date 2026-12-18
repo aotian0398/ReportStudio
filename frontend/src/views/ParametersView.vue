@@ -100,7 +100,7 @@
               />
               <template v-if="form.optionsSource === 'datasource'">
                 <v-select
-                  v-model="form.optionsSourceId"
+                  :model-value="form.optionsSourceId"
                   :items="datasourceOptions"
                   item-title="name"
                   item-value="id"
@@ -109,7 +109,7 @@
                   variant="outlined"
                   hide-details
                   style="max-width: 220px"
-                  @update:model-value="form.optionsField = null"
+                  @update:model-value="onOptionsSourceChange"
                 />
                 <v-select
                   v-model="form.optionsField"
@@ -283,34 +283,42 @@ const fieldOptions = computed(() => {
   return (source?.columns || []).map((column: any) => column?.name).filter(Boolean)
 })
 
+let fieldsRequest = 0
+
 /// Older datasources have no saved column snapshot, so read the columns on demand.
 async function loadSourceFields() {
+  const request = ++fieldsRequest
   sourceFields.value = []
   const id = form.value.optionsSourceId
-  if (!id) return
+  if (!id) {
+    loadingFields.value = false
+    return
+  }
   loadingFields.value = true
   try {
     const res = await apiFetch<{ columns: { name: string }[] }>('/api/sources/columns', {
       method: 'POST',
       body: JSON.stringify({ kind: 'datasource', id }),
     })
+    if (request !== fieldsRequest) return
     sourceFields.value = (res.columns || []).map((column) => column.name).filter(Boolean)
   } catch (e: any) {
+    if (request !== fieldsRequest) return
     formError.value = e?.message || t('读取数据源列失败')
   } finally {
-    loadingFields.value = false
+    if (request === fieldsRequest) loadingFields.value = false
   }
 }
 
-watch(
-  () => form.value.optionsSourceId,
-  async (value, previous) => {
-    if (value === previous) return
-    form.value.optionsField = null
-    previewOptions.value = []
-    await loadSourceFields()
-  },
-)
+/// Only a user-driven datasource change clears the column; opening Edit keeps the saved one.
+async function onOptionsSourceChange(value: unknown) {
+  const next = String(value ?? '').trim() || null
+  if (next === form.value.optionsSourceId) return
+  form.value.optionsSourceId = next
+  form.value.optionsField = null
+  previewOptions.value = []
+  await loadSourceFields()
+}
 
 function sourceLabel(parameter: Parameter) {
   const source = (datasources.value || []).find((item) => item.id === (parameter as any).optionsSourceId)
