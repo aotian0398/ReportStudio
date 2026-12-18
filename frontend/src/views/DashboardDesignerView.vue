@@ -584,7 +584,7 @@ import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { apiFetch } from '../lib/api'
 import DashCard from '../components/dashboard/DashCard.vue'
 import LocaleSwitcher from '../components/LocaleSwitcher.vue'
-import { t } from '../i18n'
+import { locale, t } from '../i18n'
 import { useUiStore } from '../stores/ui'
 import { ALL_VALUE, parameterOptionTitle } from '../lib/parameters'
 import { dependentParameterNames } from '../lib/parameterDeps'
@@ -1222,7 +1222,7 @@ async function exportFile(format: 'html' | 'pdf' | 'png', all: boolean) {
     const id = encodeURIComponent(dashboard.value.id)
     const canvas = encodeURIComponent(currentCanvas.value?.id || '')
     const url = `/api/dashboards/${id}/export?format=${format}&canvasId=${canvas}${all ? '&all=1' : ''}`
-    const res = await fetch(url, { credentials: 'include' })
+    const res = await fetch(url, { credentials: 'include', headers: { 'Accept-Language': locale.value } })
     if (!res.ok) {
       const data = await res.json().catch(() => null)
       throw new Error(data?.error || t('导出失败：{status}', { status: res.status }))
@@ -1537,7 +1537,7 @@ async function onImageSelected(event: Event) {
   try {
     const body = new FormData()
     body.append('file', file)
-    const res = await fetch('/api/dashboard-images', { method: 'POST', body, credentials: 'include' })
+    const res = await fetch('/api/dashboard-images', { method: 'POST', body, credentials: 'include', headers: { 'Accept-Language': locale.value } })
     const data = await res.json().catch(() => null)
     if (!res.ok) throw new Error(data?.error || t('上传失败'))
     selectedCard.value.imageName = data.name

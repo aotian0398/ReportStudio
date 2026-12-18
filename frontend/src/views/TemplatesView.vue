@@ -305,7 +305,7 @@ import { projectFilterTitle, useProjectFilter } from '../lib/projectFilter'
 import { foldersFor, inFolder, loadFolders, useFolderFilter } from '../lib/folders'
 import FolderMoveDialog from '../components/FolderMoveDialog.vue'
 import { fileExtension, formatBytes, formatDateTime } from '../lib/format'
-import { t as tr } from '../i18n'
+import { locale, t as tr } from '../i18n'
 import { metricDisplayText } from '../lib/format'
 
 const loading = ref(true)
@@ -515,6 +515,7 @@ async function onFileSelected(e: Event) {
       method: 'POST',
       body: fd,
       credentials: 'include',
+      headers: { 'Accept-Language': locale.value },
     })
     const text = await res.text()
     let data: any = null

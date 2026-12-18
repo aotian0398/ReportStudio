@@ -1,13 +1,14 @@
-import { t } from '../i18n'
+import { locale, t } from '../i18n'
 
 export async function apiFetch<T = any>(url: string, options: RequestInit = {}): Promise<T> {
   const res = await fetch(url, {
     credentials: 'include',
-    headers: {
-      'Content-Type': 'application/json',
-      ...(options.headers || {}),
-    },
     ...options,
+    headers: {
+      ...(options.headers || {}),
+      'Content-Type': 'application/json',
+      'Accept-Language': locale.value,
+    },
   })
   const text = await res.text()
   let data: any = null

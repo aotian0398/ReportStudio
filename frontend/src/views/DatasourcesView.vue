@@ -905,7 +905,7 @@ import { foldersFor, inFolder, loadFolders, useFolderFilter } from '../lib/folde
 import FolderMoveDialog from '../components/FolderMoveDialog.vue'
 import ParamPicker from '../components/ParamPicker.vue'
 import { fileNameOnly, formatDateTime } from '../lib/format'
-import { t } from '../i18n'
+import { locale, t } from '../i18n'
 import { ALL_VALUE, normalizeAllSelection, parameterOptionTitle, withAllOption } from '../lib/parameters'
 import { collectDatasourceParameterRefs } from '../lib/datasourceParams'
 import { dependentParameterNames, expandReferencedParameterNames, sortParametersForCascade } from '../lib/parameterDeps'
@@ -1693,7 +1693,7 @@ function triggerExtraUpload() {
 async function uploadFileToServer(file: File): Promise<string> {
   const fd = new FormData()
   fd.append('file', file)
-  const res = await fetch('/api/uploads', { method: 'POST', body: fd, credentials: 'include' })
+  const res = await fetch('/api/uploads', { method: 'POST', body: fd, credentials: 'include', headers: { 'Accept-Language': locale.value } })
   const text = await res.text()
   let data: any = null
   try { data = text ? JSON.parse(text) : null } catch { data = text }
@@ -1752,6 +1752,7 @@ async function onFileSelected(e: Event) {
       method: 'POST',
       body: fd,
       credentials: 'include',
+      headers: { 'Accept-Language': locale.value },
     })
     const text = await res.text()
     let data: any = null
@@ -2109,7 +2110,7 @@ async function downloadExport(url: string, payload: any, fallbackName: string) {
   const res = await fetch(url, {
     method: 'POST',
     credentials: 'include',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', 'Accept-Language': locale.value },
     body: JSON.stringify(payload),
   })
   if (!res.ok) {

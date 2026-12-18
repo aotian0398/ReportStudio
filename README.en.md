@@ -230,6 +230,17 @@ export default locale
 
 Locale files are discovered automatically by Vite (`import.meta.glob('./locales/*.ts')`), so no code changes are needed — rebuild the frontend and the new language appears in every switcher. `zh-CN.ts` is the source locale (keys are the Chinese text), and `en-US.ts` is the English translation map.
 
+### Server-side localization with Accept-Language
+
+The frontend sends the selected language in the `Accept-Language` header on every API request (including uploads, exports and form posts). The server resolves that header and localizes API responses:
+
+- `LocalizationMiddleware` buffers and translates only `application/json` responses; file downloads, PDF/PNG and other binary responses pass straight through.
+- Message-bearing fields are localized: `error`, `message`, `note`, `warnings` / `warning`, `lastMessage`, `displayName`, `connectionHint`, `location` — covering login and validation errors, data source / metric / table preview warnings, snapshot and job warnings, dashboard card errors and tenant administration.
+- `Accept-Language` honors q weights (e.g. `en-GB,en;q=0.9,zh-CN;q=0.8` resolves to English); missing or unsupported languages fall back to Chinese. Responses carry `Content-Language`, and Chinese requests have no translation overhead.
+- Chinese source messages are the catalog keys; `{0}` placeholders and nested error messages are translated recursively.
+
+Server resources are embedded from `src/ReportStudio.Core/Localization/messages.<code>.json` (for example `messages.en-US.json`). To add a server language, add another `messages.<code>.json` file in that folder: keys are the Chinese source templates (formatted variables use `{0}`, `{1}`) and values are the translated templates. It is discovered and embedded automatically; untranslated keys fall back to Chinese.
+
 ## Schedules and alerts
 
 - **Schedules** generate a template daily, weekly or monthly and deliver it by email (SMTP) or to a WeCom (企业微信) group robot. The reporting period is passed to the template as the `period` parameter.

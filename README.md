@@ -402,6 +402,17 @@ export default locale
 
 `frontend/src/i18n/index.ts` 通过 Vite 的 `import.meta.glob('./locales/*.ts')` 自动发现语言文件，无需改代码；添加后重新构建前端即可在下拉列表中选择。`zh-CN.ts` 是源语言（键名即中文原文），`en-US.ts` 是英文对照表，另一个文件可以直接照着 `en-US.ts` 复制翻译。
 
+### 服务端按 Accept-Language 本地化
+
+前端会在所有 API 请求（包括文件上传、导出和表单提交）里带上当前语言对应的 `Accept-Language`，服务端按它解析语言并本地化响应：
+
+- `LocalizationMiddleware` 只对 `application/json` 响应做缓冲与字段翻译，文件下载/PDF/PNG 等二进制响应直接透传；
+- 翻译 API 响应中的 `error`、`message`、`note`、`warnings` / `warning`、`lastMessage`、`displayName`、`connectionHint`、`location` 等消息字段，覆盖登录、校验错误、数据源/度量值/表格预览警告、快照与任务警告、看板卡片错误、租户管理等；
+- `Accept-Language` 支持 q 权重，例如 `en-GB,en;q=0.9,zh-CN;q=0.8` 命中英文；未声明或未知语言默认中文；响应带 `Content-Language`；中文请求零额外开销；
+- 中文原文作为键，支持 `{0}` 占位符与嵌套错误消息递归翻译（如“数据源「X」读取失败：数据源「X」中不存在列「Y」”）。
+
+服务端语言资源是内嵌在 Core 里的 `src/ReportStudio.Core/Localization/messages.<code>.json`（例如 `messages.en-US.json`）。新增一种服务端语言只需在该目录新增一个 `messages.<code>.json` 文件，键为中文源消息模板（已格式化的变量用 `{0}`、`{1}` 表示），值为目标语言模板；构建时自动内嵌并在 `Accept-Language` 中识别，未翻译的消息回退中文。
+
 ## 界面皮肤（Liquid Glass）
 
 `frontend/src/styles/glass.css` 在现有设计系统之上叠了一层「液态玻璃」外观：

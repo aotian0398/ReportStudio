@@ -720,7 +720,7 @@ import { projectFilterTitle, useProjectFilter } from '../lib/projectFilter'
 import { foldersFor, inFolder, loadFolders, useFolderFilter } from '../lib/folders'
 import FolderMoveDialog from '../components/FolderMoveDialog.vue'
 import ParamPicker from '../components/ParamPicker.vue'
-import { t as tr } from '../i18n'
+import { locale, t as tr } from '../i18n'
 
 const loading = ref(true)
 const error = ref('')
@@ -1347,7 +1347,7 @@ async function exportPreview(format: 'xlsx' | 'csv') {
     const res = await fetch('/api/tables/export', {
       method: 'POST',
       credentials: 'include',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', 'Accept-Language': locale.value },
       body: JSON.stringify({ table: previewTable.value, params: {}, format }),
     })
     if (!res.ok) {
