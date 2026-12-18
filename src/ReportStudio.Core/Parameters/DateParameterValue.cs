@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using ReportStudio.Models;
 
 namespace ReportStudio.Parameters;
 
@@ -135,14 +136,18 @@ public static class DateParameterValue
     /// <summary>
     /// Try to evaluate a date/time expression. Returns false when the text is not an
     /// expression (for example a plain ISO date or an invalid variable).
+    /// The optional period cycle controls day/week/month boundaries and the shared
+    /// boundary time-of-day (e.g. day 07:00–07:00, week Thursday–Thursday, month 25th–25th).
     /// </summary>
-    public static bool TryEvaluate(string? expression, DateTime now, out string value)
+    public static bool TryEvaluate(string? expression, DateTime now, out string value,
+        PeriodCycleDefinition? cycle = null)
     {
         value = "";
         if (string.IsNullOrWhiteSpace(expression) || expression.Length > 120) return false;
 
         var text = Normalize(expression);
         if (text.Length == 0) return false;
+        var settings = CycleSettings.From(cycle);
 
         try
         {
@@ -150,11 +155,11 @@ public static class DateParameterValue
             DateTime current;
             bool hasTime;
 
-            if (TryReadBase(text, ref position, now, out current, out hasTime))
+            if (TryReadBase(text, ref position, now, settings, out current, out hasTime))
             {
                 // Base keyword followed by zero or more signed offsets.
             }
-            else if (TryReadPureRelative(text, ref position, now, out current, out hasTime))
+            else if (TryReadPureRelative(text, ref position, now, settings, out current, out hasTime))
             {
                 // 前7天 / 后2时 / -30m ...
             }
@@ -183,6 +188,68 @@ public static class DateParameterValue
         }
     }
 
+    /// <summary>Effective boundary settings for resolving day/week/month variables.</summary>
+    private readonly record struct CycleSettings(TimeSpan DayTime, int WeekStartDay, TimeSpan WeekTime,
+        int MonthStartDay, TimeSpan MonthTime)
+    {
+        public bool DayHasTime => DayTime != TimeSpan.Zero;
+        public bool WeekHasTime => WeekTime != TimeSpan.Zero;
+        public bool MonthHasTime => MonthTime != TimeSpan.Zero;
+
+        public static CycleSettings From(PeriodCycleDefinition? cycle)
+        {
+            var normalized = PeriodCycleDefinition.Normalize(cycle);
+            _ = PeriodCycleDefinition.TryParseBoundaryTime(normalized.DayBoundaryTime, out var dayTime, out _);
+            _ = PeriodCycleDefinition.TryParseBoundaryTime(normalized.WeekBoundaryTime, out var weekTime, out _);
+            _ = PeriodCycleDefinition.TryParseBoundaryTime(normalized.MonthBoundaryTime, out var monthTime, out _);
+            return new CycleSettings(dayTime, normalized.WeekStartDay, weekTime,
+                normalized.MonthStartDay, monthTime);
+        }
+
+        /// <summary>Start of the day cycle containing <paramref name="now"/>.</summary>
+        public DateTime DayStartAt(DateTime now)
+        {
+            var boundary = now.Date + DayTime;
+            return now >= boundary ? boundary : boundary.AddDays(-1);
+        }
+
+        /// <summary>Most recent week boundary (configured weekday at the week boundary time).</summary>
+        public DateTime WeekStartAt(DateTime now)
+        {
+            var current = ((int)now.DayOfWeek + 6) % 7 + 1;
+            var daysBack = (current - WeekStartDay + 7) % 7;
+            var candidate = now.Date.AddDays(-daysBack) + WeekTime;
+            return candidate > now ? candidate.AddDays(-7) : candidate;
+        }
+
+        public DateTime MonthAnchorFor(int year, int month)
+        {
+            var day = Math.Min(MonthStartDay, DateTime.DaysInMonth(year, month));
+            return new DateTime(year, month, day) + MonthTime;
+        }
+
+        /// <summary>Most recent month boundary (configured day at the month boundary time).</summary>
+        public DateTime MonthStartAt(DateTime now)
+        {
+            var candidate = MonthAnchorFor(now.Year, now.Month);
+            if (candidate <= now) return candidate;
+            var previous = new DateTime(now.Year, now.Month, 1).AddMonths(-1);
+            return MonthAnchorFor(previous.Year, previous.Month);
+        }
+
+        public DateTime PreviousMonthStart(DateTime anchor)
+        {
+            var previous = new DateTime(anchor.Year, anchor.Month, 1).AddMonths(-1);
+            return MonthAnchorFor(previous.Year, previous.Month);
+        }
+
+        public DateTime NextMonthStart(DateTime anchor)
+        {
+            var next = new DateTime(anchor.Year, anchor.Month, 1).AddMonths(1);
+            return MonthAnchorFor(next.Year, next.Month);
+        }
+    }
+
     private static string Normalize(string expression)
     {
         var sb = new StringBuilder(expression.Length);
@@ -199,14 +266,14 @@ public static class DateParameterValue
         return sb.ToString();
     }
 
-    private static bool TryReadBase(string text, ref int position, DateTime now,
+    private static bool TryReadBase(string text, ref int position, DateTime now, CycleSettings settings,
         out DateTime current, out bool hasTime)
     {
         foreach (var item in Keywords)
         {
             if (!text.AsSpan(position).StartsWith(item.Text, StringComparison.Ordinal)) continue;
             position += item.Text.Length;
-            (current, hasTime) = ResolveBase(item.Kind, now);
+            (current, hasTime) = ResolveBase(item.Kind, now, settings);
             return true;
         }
         current = default;
@@ -214,32 +281,32 @@ public static class DateParameterValue
         return false;
     }
 
-    private static (DateTime Current, bool HasTime) ResolveBase(BaseKind kind, DateTime now)
+    private static (DateTime Current, bool HasTime) ResolveBase(BaseKind kind, DateTime now, CycleSettings settings)
     {
-        var today = now.Date;
-        var monday = today.AddDays(-(((int)today.DayOfWeek + 6) % 7));
-        var monthStart = new DateTime(today.Year, today.Month, 1);
-        var yearStart = new DateTime(today.Year, 1, 1);
+        var dayStart = settings.DayStartAt(now);
+        var weekStart = settings.WeekStartAt(now);
+        var monthStart = settings.MonthStartAt(now);
+        var yearStart = new DateTime(now.Year, 1, 1);
         return kind switch
         {
             BaseKind.Now => (now, true),
-            BaseKind.Today => (today, false),
-            BaseKind.Yesterday => (today.AddDays(-1), false),
-            BaseKind.Tomorrow => (today.AddDays(1), false),
-            BaseKind.ThisWeek => (monday, false),
-            BaseKind.LastWeek => (monday.AddDays(-7), false),
-            BaseKind.NextWeek => (monday.AddDays(7), false),
-            BaseKind.ThisMonth => (monthStart, false),
-            BaseKind.LastMonth => (monthStart.AddMonths(-1), false),
-            BaseKind.NextMonth => (monthStart.AddMonths(1), false),
+            BaseKind.Today => (dayStart, settings.DayHasTime),
+            BaseKind.Yesterday => (dayStart.AddDays(-1), settings.DayHasTime),
+            BaseKind.Tomorrow => (dayStart.AddDays(1), settings.DayHasTime),
+            BaseKind.ThisWeek => (weekStart, settings.WeekHasTime),
+            BaseKind.LastWeek => (weekStart.AddDays(-7), settings.WeekHasTime),
+            BaseKind.NextWeek => (weekStart.AddDays(7), settings.WeekHasTime),
+            BaseKind.ThisMonth => (monthStart, settings.MonthHasTime),
+            BaseKind.LastMonth => (settings.PreviousMonthStart(monthStart), settings.MonthHasTime),
+            BaseKind.NextMonth => (settings.NextMonthStart(monthStart), settings.MonthHasTime),
             BaseKind.ThisYear => (yearStart, false),
             BaseKind.LastYear => (yearStart.AddYears(-1), false),
             BaseKind.NextYear => (yearStart.AddYears(1), false),
-            _ => (today, false),
+            _ => (dayStart, settings.DayHasTime),
         };
     }
 
-    private static bool TryReadPureRelative(string text, ref int position, DateTime now,
+    private static bool TryReadPureRelative(string text, ref int position, DateTime now, CycleSettings settings,
         out DateTime current, out bool hasTime)
     {
         current = default;
@@ -250,7 +317,8 @@ public static class DateParameterValue
         if (!TryReadUnit(text, ref position, out var unit)) return false;
 
         hasTime = IsTimeUnit(unit);
-        current = hasTime ? now : now.Date;
+        current = hasTime ? now : settings.DayStartAt(now);
+        if (!hasTime) hasTime = settings.DayHasTime;
         Apply(ref current, ref hasTime, sign, amount, unit);
         return true;
     }

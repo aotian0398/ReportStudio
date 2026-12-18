@@ -24,6 +24,16 @@ public sealed class ParameterOptionsRequest
     public Dictionary<string, string>? Values { get; set; }
 }
 
+public sealed class PeriodCycleRequest
+{
+    public string? Project { get; set; }
+    public string? DayBoundaryTime { get; set; } = "00:00";
+    public int WeekStartDay { get; set; } = 1;
+    public string? WeekBoundaryTime { get; set; } = "00:00";
+    public int MonthStartDay { get; set; } = 1;
+    public string? MonthBoundaryTime { get; set; } = "00:00";
+}
+
 public sealed class SavedPreviewRequest
 {
     public Dictionary<string, string>? Params { get; set; }
@@ -140,6 +150,7 @@ public static class ApiEndpoints
                 // every datasource on every page load.
                 parameters = context.Store.Parameters,
                 parameterDefaults = context.Store.ResolvedParameterDefaults(),
+                periodCycles = context.Store.PeriodCycles(),
                 projectNames = context.Store.ProjectNames(),
                 reports,
                 wordAvailable = PdfService.WordAvailable,
@@ -183,6 +194,30 @@ public static class ApiEndpoints
             }
         });
 
+        api.MapPost("/projects/period-cycle", (PeriodCycleRequest request, ReportStore store) =>
+        {
+            if (string.IsNullOrWhiteSpace(request.Project))
+                return Results.BadRequest(new { error = "请选择项目" });
+            try
+            {
+                var saved = store.SavePeriodCycle(request.Project, new PeriodCycleDefinition
+                {
+                    DayBoundaryTime = request.DayBoundaryTime ?? "00:00",
+                    WeekStartDay = request.WeekStartDay,
+                    WeekBoundaryTime = request.WeekBoundaryTime ?? "00:00",
+                    MonthStartDay = request.MonthStartDay,
+                    MonthBoundaryTime = request.MonthBoundaryTime ?? "00:00",
+                });
+                return Results.Ok(new
+                {
+                    project = ProjectDefaults.Normalize(request.Project),
+                    periodCycle = saved,
+                });
+            }
+            catch (ArgumentException ex) { return Results.BadRequest(new { error = ex.Message }); }
+            catch (InvalidOperationException ex) { return Results.BadRequest(new { error = ex.Message }); }
+        });
+
         // ------------------------------------------------------------ project parameters
 
         api.MapGet("/parameters", (bool? resolve, ReportStore store, ParameterOptionsResolver options) => Results.Ok(
@@ -190,8 +225,8 @@ public static class ApiEndpoints
                 .OrderBy(parameter => parameter.Project, StringComparer.CurrentCulture)
                 .ThenBy(parameter => parameter.Name, StringComparer.CurrentCulture)
                 .Select(parameter => resolve == true
-                    ? ParameterResponse(parameter, options)
-                    : ParameterResponse(parameter, null))));
+                    ? ParameterResponse(parameter, options, store)
+                    : ParameterResponse(parameter, null, store))));
 
         // Distinct values of a datasource column, for enum parameters whose options come from data.
         api.MapGet("/parameters/{id}/options", (string id, string? values, ReportStore store, ParameterOptionsResolver options) =>
@@ -1091,7 +1126,8 @@ public static class ApiEndpoints
         return list;
     }
 
-    private static object ParameterResponse(ParameterDefinition parameter, ParameterOptionsResolver? resolver)
+    private static object ParameterResponse(ParameterDefinition parameter, ParameterOptionsResolver? resolver,
+        ReportStore? store = null)
     {
         var options = parameter.Options ?? new List<string>();
         string? error = null;
@@ -1114,7 +1150,9 @@ public static class ApiEndpoints
             parameter.Project,
             parameter.Type,
             DefaultValue = defaultValue,
-            ResolvedDefaultValue = ReportStore.ResolveDateParameter(parameter, defaultValue),
+            ResolvedDefaultValue = store is null
+                ? ReportStore.ResolveDateParameter(parameter, defaultValue)
+                : store.ResolveParameterDate(parameter, defaultValue),
             parameter.Optional,
             parameter.Multiple,
             parameter.Description,

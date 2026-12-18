@@ -278,6 +278,7 @@ public sealed class ReportStore
         IReadOnlyDictionary<string, string>? values = null, DateTime? now = null)
     {
         var clock = now ?? DateTime.Now;
+        var cycle = PeriodCycle(project);
         var definitions = ProjectParameters(project)
             .GroupBy(parameter => parameter.Name.Trim(), StringComparer.OrdinalIgnoreCase)
             .ToDictionary(group => group.Key, group => group.First(), StringComparer.OrdinalIgnoreCase);
@@ -288,7 +289,7 @@ public sealed class ReportStore
             {
                 var value = pair.Value ?? "";
                 if (definitions.TryGetValue(pair.Key.Trim(), out var definition))
-                    value = ResolveDateParameter(definition, value, clock);
+                    value = ResolveDateParameter(definition, value, clock, cycle);
                 merged[pair.Key] = value;
             }
         }
@@ -301,7 +302,7 @@ public sealed class ReportStore
                 string.Equals(parameter.Type, "enum", StringComparison.OrdinalIgnoreCase))
                 fallback = SqlText.AllValue;
             if (!string.IsNullOrWhiteSpace(fallback))
-                merged[name] = ResolveDateParameter(parameter, fallback!, clock);
+                merged[name] = ResolveDateParameter(parameter, fallback!, clock, cycle);
         }
         return merged;
     }
@@ -323,19 +324,64 @@ public sealed class ReportStore
                 string.Equals(parameter.Type, "enum", StringComparison.OrdinalIgnoreCase))
                 value = SqlText.AllValue;
             if (string.IsNullOrWhiteSpace(value)) continue;
-            result[id] = ResolveDateParameter(parameter, value!, clock);
+            result[id] = ResolveDateParameter(parameter, value!, clock, PeriodCycle(parameter.Project));
         }
         return result;
     }
 
+    /// <summary>The project's effective period cycle (defaults: 00:00, Monday, 1st).</summary>
+    public PeriodCycleDefinition PeriodCycle(string? project)
+    {
+        var name = ProjectDefaults.Normalize(project);
+        var definition = Projects.FirstOrDefault(item =>
+            string.Equals(item.Id, name, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(item.Name, name, StringComparison.OrdinalIgnoreCase));
+        return PeriodCycleDefinition.Normalize(definition?.PeriodCycle);
+    }
+
+    /// <summary>All projects' effective period cycles keyed by project id.</summary>
+    public Dictionary<string, PeriodCycleDefinition> PeriodCycles()
+    {
+        var result = new Dictionary<string, PeriodCycleDefinition>(StringComparer.OrdinalIgnoreCase);
+        foreach (var project in Projects)
+            result[project.Id] = PeriodCycleDefinition.Normalize(project.PeriodCycle);
+        return result;
+    }
+
+    /// <summary>Updates a project's day / week / month cycle settings.</summary>
+    public PeriodCycleDefinition SavePeriodCycle(string? project, PeriodCycleDefinition cycle)
+    {
+        var validationError = PeriodCycleDefinition.Validate(cycle);
+        if (validationError is not null) throw new ArgumentException(validationError);
+        var normalized = PeriodCycleDefinition.Normalize(cycle);
+        var name = ProjectDefaults.Normalize(project);
+        lock (_gate)
+        {
+            var existing = Projects.FirstOrDefault(item =>
+                string.Equals(item.Id, name, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(item.Name, name, StringComparison.OrdinalIgnoreCase));
+            if (existing is null) throw new InvalidOperationException("项目不存在");
+            existing.PeriodCycle = normalized;
+            existing.Version++;
+            existing.UpdatedAt = DateTime.Now;
+            _repository.Save(ToDocument(DefinitionKind.Project, existing));
+            return normalized;
+        }
+    }
+
+    /// <summary>Evaluate a date parameter value for its project's period cycle.</summary>
+    public string ResolveParameterDate(ParameterDefinition? definition, string? value, DateTime? now = null) =>
+        ResolveDateParameter(definition, value, now, PeriodCycle(definition?.Project));
+
     /// <summary>Evaluate a date parameter value that uses a relative date expression.</summary>
-    public static string ResolveDateParameter(ParameterDefinition? definition, string? value, DateTime? now = null)
+    public static string ResolveDateParameter(ParameterDefinition? definition, string? value, DateTime? now = null,
+        PeriodCycleDefinition? cycle = null)
     {
         var text = value ?? "";
         if (definition is null || !string.Equals(definition.Type, "date", StringComparison.OrdinalIgnoreCase))
             return text;
         if (string.IsNullOrWhiteSpace(text)) return text;
-        return DateParameterValue.TryEvaluate(text, now ?? DateTime.Now, out var resolved) ? resolved : text;
+        return DateParameterValue.TryEvaluate(text, now ?? DateTime.Now, out var resolved, cycle) ? resolved : text;
     }
 
     /// <summary>Names of optional parameters (empty value = do not filter).</summary>
@@ -356,7 +402,7 @@ public sealed class ReportStore
     public sealed record ProjectSummary(
         string Id, string Name, string? Description, bool IsDefault, int Total,
         int Datasources, int Metrics, int Tables, int Templates, int Dashboards, int Parameters,
-        int Schedules, int Alerts, DateTime UpdatedAt);
+        int Schedules, int Alerts, PeriodCycleDefinition PeriodCycle, DateTime UpdatedAt);
 
     public List<ProjectSummary> ProjectSummaries()
     {
@@ -376,7 +422,7 @@ public sealed class ReportStore
                 string.Equals(project.Id, ProjectDefaults.DefaultName, StringComparison.OrdinalIgnoreCase),
                 datasources + metrics + tables + templates + dashboards + parameters + schedules + alerts,
                 datasources, metrics, tables, templates, dashboards, parameters, schedules, alerts,
-                project.UpdatedAt));
+                PeriodCycleDefinition.Normalize(project.PeriodCycle), project.UpdatedAt));
         }
         return summaries
             .OrderByDescending(project => string.Equals(project.Id, ProjectDefaults.DefaultName, StringComparison.Ordinal))

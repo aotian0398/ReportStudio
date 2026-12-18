@@ -495,5 +495,10 @@
   "手填表格": "Hand-entered table",
   "请填写 SQLite 数据库文件路径。": "Enter the SQLite database file path.",
   "请填写 MySQL 连接字符串。": "Enter the MySQL connection string.",
-  "请填写 PostgreSQL 连接字符串。": "Enter the PostgreSQL connection string."
+  "请填写 PostgreSQL 连接字符串。": "Enter the PostgreSQL connection string.",
+  "周期配置不能为空": "Period cycle configuration cannot be empty",
+  "周期切分时刻格式应为 HH:mm（00:00–23:59）": "Cycle boundary time must use HH:mm (00:00–23:59)",
+  "周周期起始日必须在 1–7 之间（1=周一，7=周日）": "Week cycle start day must be between 1 and 7 (1=Monday, 7=Sunday)",
+  "月周期起始日必须在 1–31 之间": "Month cycle start day must be between 1 and 31",
+  "请选择项目": "Please select a project"
 }

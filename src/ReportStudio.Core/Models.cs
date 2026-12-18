@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json.Serialization;
 
 namespace ReportStudio.Models;
@@ -18,12 +19,91 @@ public static class ProjectDefaults
 /// identity (id == name), so existing definitions that store a project name keep working and the
 /// UI can show readable chips; renaming a project rewrites its definitions in one server-side step.
 /// </summary>
+/// <summary>
+/// Configurable day / week / month reporting cycle for a project. Each cycle has its own
+/// boundary time-of-day: day runs from its boundary to the same time next day; week starts on
+/// <see cref="WeekStartDay"/> at <see cref="WeekBoundaryTime"/>; month starts on
+/// <see cref="MonthStartDay"/> (clamped to month end) at <see cref="MonthBoundaryTime"/>.
+/// </summary>
+public sealed class PeriodCycleDefinition
+{
+    /// <summary>Day cycle boundary time-of-day (HH:mm); "07:00" means 07:00–next day 07:00.</summary>
+    public string DayBoundaryTime { get; set; } = "00:00";
+
+    /// <summary>ISO weekday of the week cycle start: 1=Monday ... 7=Sunday.</summary>
+    public int WeekStartDay { get; set; } = 1;
+
+    /// <summary>Week cycle boundary time-of-day (HH:mm).</summary>
+    public string WeekBoundaryTime { get; set; } = "00:00";
+
+    /// <summary>Day of month the month cycle starts on (1–31; clamped to the month's last day).</summary>
+    public int MonthStartDay { get; set; } = 1;
+
+    /// <summary>Month cycle boundary time-of-day (HH:mm).</summary>
+    public string MonthBoundaryTime { get; set; } = "00:00";
+
+    public PeriodCycleDefinition Clone() => new()
+    {
+        DayBoundaryTime = DayBoundaryTime,
+        WeekStartDay = WeekStartDay,
+        WeekBoundaryTime = WeekBoundaryTime,
+        MonthStartDay = MonthStartDay,
+        MonthBoundaryTime = MonthBoundaryTime,
+    };
+
+    public static bool TryParseBoundaryTime(string? text, out TimeSpan time, out string normalized)
+    {
+        time = default;
+        normalized = "00:00";
+        var raw = (text ?? "").Trim();
+        if (raw.Length == 0) return false;
+        if (!TimeSpan.TryParseExact(raw, @"hh\:mm", CultureInfo.InvariantCulture, out time) &&
+            !TimeSpan.TryParseExact(raw, @"h\:mm", CultureInfo.InvariantCulture, out time))
+            return false;
+        if (time < TimeSpan.Zero || time >= TimeSpan.FromDays(1)) return false;
+        normalized = $"{time.Hours:00}:{time.Minutes:00}";
+        return true;
+    }
+
+    public static string? Validate(PeriodCycleDefinition? cycle)
+    {
+        if (cycle is null) return "周期配置不能为空";
+        if (!TryParseBoundaryTime(cycle.DayBoundaryTime, out _, out _) ||
+            !TryParseBoundaryTime(cycle.WeekBoundaryTime, out _, out _) ||
+            !TryParseBoundaryTime(cycle.MonthBoundaryTime, out _, out _))
+            return "周期切分时刻格式应为 HH:mm（00:00–23:59）";
+        if (cycle.WeekStartDay is < 1 or > 7)
+            return "周周期起始日必须在 1–7 之间（1=周一，7=周日）";
+        if (cycle.MonthStartDay is < 1 or > 31)
+            return "月周期起始日必须在 1–31 之间";
+        return null;
+    }
+
+    public static PeriodCycleDefinition Normalize(PeriodCycleDefinition? cycle)
+    {
+        if (cycle is null) return new PeriodCycleDefinition();
+        static string Time(string? text) =>
+            TryParseBoundaryTime(text, out _, out var normalized) ? normalized : "00:00";
+        return new PeriodCycleDefinition
+        {
+            DayBoundaryTime = Time(cycle.DayBoundaryTime),
+            WeekStartDay = Math.Clamp(cycle.WeekStartDay, 1, 7),
+            WeekBoundaryTime = Time(cycle.WeekBoundaryTime),
+            MonthStartDay = Math.Clamp(cycle.MonthStartDay, 1, 31),
+            MonthBoundaryTime = Time(cycle.MonthBoundaryTime),
+        };
+    }
+}
+
 public sealed class ProjectDefinition : IDefinition
 {
     public string Id { get; set; } = "";
     public string Name { get; set; } = "";
 
     public string? Description { get; set; }
+
+    /// <summary>Configurable day / week / month reporting cycle (defaults: 00:00, Monday, 1st).</summary>
+    public PeriodCycleDefinition PeriodCycle { get; set; } = new();
 
     /// <summary>Kept for <see cref="IDefinition"/>; a project belongs to no project.</summary>
     public string Project { get; set; } = "";
