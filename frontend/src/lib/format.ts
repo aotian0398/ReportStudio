@@ -1,3 +1,5 @@
+import { t } from '../i18n'
+
 export function formatDateTime(value?: string | null): string {
   if (!value) return '—'
   const date = new Date(value)
@@ -23,4 +25,14 @@ export function fileExtension(name?: string | null): string {
 export function fileNameOnly(path?: string | null): string {
   if (!path) return '—'
   return path.replace(/\\/g, '/').split('/').pop() || path
+}
+
+/// Series metrics are displayed as “N 个分类” by the evaluator; localize the count for
+/// non-Chinese locales while passing through any other display text unchanged.
+export function metricDisplayText(value: unknown, fallbackCount?: number): string {
+  const text = String(value ?? '').trim()
+  const match = /^(\d+)\s*个分类$/.exec(text)
+  if (match) return t('{count} 个分类', { count: Number(match[1]) })
+  if (text) return text
+  return fallbackCount !== undefined ? t('{count} 个分类', { count: fallbackCount }) : ''
 }

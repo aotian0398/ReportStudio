@@ -1,9 +1,17 @@
 import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { apiFetch } from './api'
+import { t } from '../i18n'
 
 export const ALL_FOLDERS = '全部分组'
 export const NO_FOLDER_LABEL = '（未分类）'
+
+/// Display label for the folder filter (keeps the stored sentinel value unchanged).
+export function folderFilterTitle(value: string) {
+  if (value === ALL_FOLDERS) return t('全部分组')
+  if (value === NO_FOLDER_LABEL) return t('（未分类）')
+  return value
+}
 
 export type FolderInfo = { kind: string; project: string; name: string; count: number }
 
@@ -46,7 +54,7 @@ export async function moveToFolder(kind: string, id: string, folder: string | nu
     await loadFolders()
     return true
   } catch (e: any) {
-    alert(e?.message || '移动失败')
+    alert(e?.message || t('移动失败'))
     return false
   }
 }
@@ -61,7 +69,7 @@ export async function renameFolder(kind: string, project: string, from: string, 
     await loadFolders()
     return result?.moved || 0
   } catch (e: any) {
-    alert(e?.message || '重命名失败')
+    alert(e?.message || t('重命名失败'))
     return 0
   }
 }

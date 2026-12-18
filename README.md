@@ -368,6 +368,40 @@ data/
 - 主题偏好保存在浏览器 `localStorage`，不会影响其他用户
 - 登录页也可以直接切换主题
 
+## 多语言（中文 / English）
+
+界面支持简体中文与英文，切换后立即生效并保存在浏览器 `localStorage` 的 `rs-ui-locale` 中：
+
+- 登录 / 注册页右上角、登录后顶栏、主题设置面板和看板设计工具栏都有语言切换入口；
+- 首次使用默认简体中文，切换后刷新页面仍保持所选语言；
+- 界面语言与 Vuetify 内置控件文案、日期/数字格式一起切换。
+
+新增一种语言只需要在 `frontend/src/i18n/locales/` 下新增一个语言文件（例如 `ja-JP.ts`）：
+
+```ts
+import type { LocaleModule } from '../index'
+
+const locale: LocaleModule = {
+  meta: {
+    code: 'ja-JP',
+    name: '日本語',
+    englishName: 'Japanese',
+    shortLabel: 'JA',
+    htmlLang: 'ja',
+    vuetify: 'ja', // 可选：Vuetify 内置语言包名称；未知语言可省略（回落英文）
+    order: 2,
+  },
+  messages: {
+    '切换语言': '言語を切り替える',
+    // 键名是中文源文案；未翻译的键会回退到中文
+  },
+}
+
+export default locale
+```
+
+`frontend/src/i18n/index.ts` 通过 Vite 的 `import.meta.glob('./locales/*.ts')` 自动发现语言文件，无需改代码；添加后重新构建前端即可在下拉列表中选择。`zh-CN.ts` 是源语言（键名即中文原文），`en-US.ts` 是英文对照表，另一个文件可以直接照着 `en-US.ts` 复制翻译。
+
 ## 界面皮肤（Liquid Glass）
 
 `frontend/src/styles/glass.css` 在现有设计系统之上叠了一层「液态玻璃」外观：

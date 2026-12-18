@@ -2,14 +2,12 @@
   <div class="rs-page">
     <div class="rs-page-header">
       <div>
-        <h1 class="rs-page-title">租户成员</h1>
-        <p class="rs-page-subtitle">管理当前租户的成员与角色；不同租户的数据完全隔离。</p>
+        <h1 class="rs-page-title">{{ $t('租户成员') }}</h1>
+        <p class="rs-page-subtitle">{{ $t('管理当前租户的成员与角色；不同租户的数据完全隔离。') }}</p>
       </div>
       <div class="rs-page-actions">
-        <v-btn variant="outlined" prepend-icon="mdi-refresh" :loading="loading" @click="load">刷新</v-btn>
-        <v-btn v-if="info?.canManage" color="primary" prepend-icon="mdi-account-plus" @click="openInvite">
-          邀请成员
-        </v-btn>
+        <v-btn variant="outlined" prepend-icon="mdi-refresh" :loading="loading" @click="load">{{ $t('刷新') }}</v-btn>
+        <v-btn v-if="info?.canManage" color="primary" prepend-icon="mdi-account-plus" @click="openInvite"> {{ $t('邀请成员') }} </v-btn>
       </div>
     </div>
 
@@ -23,22 +21,16 @@
           <div class="tenant-head">
             <div>
               <div class="tenant-title">{{ info.name }}</div>
-              <div class="tenant-sub">
-                租户 ID：{{ info.id }}，创建于 {{ formatDateTime(info.createdAt) }}，
-                我的角色：{{ roleLabel(info.role) }}
+              <div class="tenant-sub"> {{ $t('租户 ID：') }}{{ info.id }}{{ $t('，创建于') }} {{ formatDateTime(info.createdAt) }}{{ $t('， 我的角色：') }}{{ roleLabel(info.role) }}
               </div>
             </div>
-            <v-btn v-if="info.canManage" variant="outlined" prepend-icon="mdi-pencil-outline" @click="openRename">
-              重命名
-            </v-btn>
+            <v-btn v-if="info.canManage" variant="outlined" prepend-icon="mdi-pencil-outline" @click="openRename"> {{ $t('重命名') }} </v-btn>
           </div>
         </v-card-text>
       </v-card>
 
       <v-card class="tenant-card" variant="outlined">
-        <v-card-title class="member-title">
-          角色
-          <v-chip size="x-small" variant="tonal" color="primary">{{ roleList.length }} 个</v-chip>
+        <v-card-title class="member-title"> {{ $t('角色') }} <v-chip size="x-small" variant="tonal" color="primary">{{ roleList.length }} {{ $t('个') }}</v-chip>
           <v-spacer />
           <v-btn
             v-if="info.canManage"
@@ -47,21 +39,16 @@
             color="primary"
             prepend-icon="mdi-plus"
             @click="openCreateRole"
-          >
-            新建角色
-          </v-btn>
+          > {{ $t('新建角色') }} </v-btn>
         </v-card-title>
         <v-card-text>
-          <div class="text-caption rs-muted mb-3">
-            自定义角色只用于<b>行级安全（RLS）</b>：到「数据源 → 编辑 → 行级安全」里为角色添加过滤条件。
-            自定义角色没有功能权限差异，只决定能看到哪些数据行——没有规则放行的数据源，一行也看不到。
-          </div>
+          <div class="text-caption rs-muted mb-3"> {{ $t('自定义角色只用于') }}<b>{{ $t('行级安全（RLS）') }}</b>{{ $t('：到「数据源 → 编辑 → 行级安全」里为角色添加过滤条件。 自定义角色没有功能权限差异，只决定能看到哪些数据行——没有规则放行的数据源，一行也看不到。') }} </div>
           <v-table density="compact">
             <thead>
               <tr>
-                <th>角色</th>
-                <th style="width: 100px">类型</th>
-                <th style="width: 90px">成员数</th>
+                <th>{{ $t('角色') }}</th>
+                <th style="width: 100px">{{ $t('类型') }}</th>
+                <th style="width: 90px">{{ $t('成员数') }}</th>
                 <th v-if="info.canManage" style="width: 70px"></th>
               </tr>
             </thead>
@@ -70,7 +57,7 @@
                 <td>{{ roleLabel(role.name) }}</td>
                 <td>
                   <v-chip size="small" variant="tonal" :color="role.builtIn ? 'blue' : 'teal'">
-                    {{ role.builtIn ? '内置' : '自定义' }}
+                    {{ role.builtIn ? $t('内置') : $t('自定义') }}
                   </v-chip>
                 </td>
                 <td>{{ memberCount(role.name) }}</td>
@@ -81,36 +68,30 @@
                     variant="text"
                     color="error"
                     icon="mdi-delete-outline"
-                    title="删除角色"
+                    :title="$t('删除角色')"
                     @click="removeRole(role)"
                   />
                 </td>
               </tr>
               <tr v-if="!roleList.length">
-                <td :colspan="info.canManage ? 4 : 3" class="text-center text-caption text-medium-emphasis py-4">
-                  暂无角色
-                </td>
+                <td :colspan="info.canManage ? 4 : 3" class="text-center text-caption text-medium-emphasis py-4"> {{ $t('暂无角色') }} </td>
               </tr>
             </tbody>
           </v-table>
-          <div class="text-caption rs-muted mt-2">
-            只有租户所有者（或平台管理员）可以创建、删除角色以及把角色分配给成员。
-          </div>
+          <div class="text-caption rs-muted mt-2"> {{ $t('只有租户所有者（或平台管理员）可以创建、删除角色以及把角色分配给成员。') }} </div>
         </v-card-text>
       </v-card>
 
       <v-card variant="outlined">
-        <v-card-title class="member-title">
-          成员
-          <v-chip size="x-small" variant="tonal" color="primary">{{ info.seats }} 人</v-chip>
+        <v-card-title class="member-title"> {{ $t('成员') }} <v-chip size="x-small" variant="tonal" color="primary">{{ info.seats }} {{ $t('人') }}</v-chip>
         </v-card-title>
         <v-card-text>
           <v-table density="compact">
             <thead>
               <tr>
-                <th>邮箱</th>
-                <th style="width: 180px">角色</th>
-                <th style="width: 160px">加入时间</th>
+                <th>{{ $t('邮箱') }}</th>
+                <th style="width: 180px">{{ $t('角色') }}</th>
+                <th style="width: 160px">{{ $t('加入时间') }}</th>
                 <th style="width: 90px"></th>
               </tr>
             </thead>
@@ -119,7 +100,7 @@
                 <td>
                   <div class="member-email">
                     {{ member.email }}
-                    <v-chip v-if="member.isSelf" size="x-small" variant="text" color="primary">你</v-chip>
+                    <v-chip v-if="member.isSelf" size="x-small" variant="text" color="primary">{{ $t('你') }}</v-chip>
                   </div>
                 </td>
                 <td>
@@ -145,93 +126,87 @@
                     variant="text"
                     color="error"
                     icon="mdi-account-remove-outline"
-                    title="移除成员"
+                    :title="$t('移除成员')"
                     @click="removeMember(member)"
                   />
                 </td>
               </tr>
               <tr v-if="!info.members.length">
-                <td colspan="4" class="text-center text-caption text-medium-emphasis py-6">暂无成员</td>
+                <td colspan="4" class="text-center text-caption text-medium-emphasis py-6">{{ $t('暂无成员') }}</td>
               </tr>
             </tbody>
           </v-table>
 
-          <v-alert type="info" variant="tonal" density="compact" class="mt-4">
-            邀请使用“已注册邮箱”。对方需要先在本系统注册账号，加入后登录，在顶部租户菜单中即可切换到本租户。
-          </v-alert>
+          <v-alert type="info" variant="tonal" density="compact" class="mt-4"> {{ $t('邀请使用“已注册邮箱”。对方需要先在本系统注册账号，加入后登录，在顶部租户菜单中即可切换到本租户。') }} </v-alert>
         </v-card-text>
       </v-card>
     </template>
 
     <v-dialog v-model="inviteOpen" max-width="520" persistent>
       <v-card>
-        <v-card-title>邀请成员</v-card-title>
+        <v-card-title>{{ $t('邀请成员') }}</v-card-title>
         <v-card-text>
           <v-text-field
             v-model="inviteEmail"
-            label="对方注册邮箱"
+            :label="$t('对方注册邮箱')"
             type="email"
             autofocus
             class="mb-3"
             @keyup.enter="invite"
           />
-          <v-select v-model="inviteRole" :items="roleOptions" label="角色" />
-          <div class="text-caption rs-muted">
-            所有者可以管理成员与租户设置；其他角色可以查看和编辑该租户的数据，但可见的数据行由各自的行级安全规则决定。
-          </div>
+          <v-select v-model="inviteRole" :items="roleOptions" :label="$t('角色')" />
+          <div class="text-caption rs-muted"> {{ $t('所有者可以管理成员与租户设置；其他角色可以查看和编辑该租户的数据，但可见的数据行由各自的行级安全规则决定。') }} </div>
           <v-alert v-if="dialogError" type="error" variant="tonal" density="compact" class="mt-3">
             {{ dialogError }}
           </v-alert>
         </v-card-text>
         <v-card-actions>
           <v-spacer />
-          <v-btn variant="text" @click="inviteOpen = false">取消</v-btn>
-          <v-btn color="primary" :loading="saving" @click="invite">添加</v-btn>
+          <v-btn variant="text" @click="inviteOpen = false">{{ $t('取消') }}</v-btn>
+          <v-btn color="primary" :loading="saving" @click="invite">{{ $t('添加') }}</v-btn>
         </v-card-actions>
       </v-card>
     </v-dialog>
 
     <v-dialog v-model="roleOpen" max-width="480" persistent>
       <v-card>
-        <v-card-title>新建角色</v-card-title>
+        <v-card-title>{{ $t('新建角色') }}</v-card-title>
         <v-card-text>
           <v-text-field
             v-model="newRoleName"
-            label="角色名称"
+            :label="$t('角色名称')"
             maxlength="30"
             counter
             autofocus
             class="mb-2"
             @keyup.enter="createRole"
           />
-          <div class="text-caption rs-muted">
-            角色只用于数据源的行级安全（RLS）过滤，不改变功能权限。创建后请到「数据源 → 编辑 → 行级安全」里为该角色添加规则，再为成员分配这个角色。
-          </div>
+          <div class="text-caption rs-muted"> {{ $t('角色只用于数据源的行级安全（RLS）过滤，不改变功能权限。创建后请到「数据源 → 编辑 → 行级安全」里为该角色添加规则，再为成员分配这个角色。') }} </div>
           <v-alert v-if="dialogError" type="error" variant="tonal" density="compact" class="mt-3">
             {{ dialogError }}
           </v-alert>
         </v-card-text>
         <v-card-actions>
           <v-spacer />
-          <v-btn variant="text" @click="roleOpen = false">取消</v-btn>
-          <v-btn color="primary" :loading="saving" @click="createRole">创建</v-btn>
+          <v-btn variant="text" @click="roleOpen = false">{{ $t('取消') }}</v-btn>
+          <v-btn color="primary" :loading="saving" @click="createRole">{{ $t('创建') }}</v-btn>
         </v-card-actions>
       </v-card>
     </v-dialog>
 
     <v-dialog v-model="renameOpen" max-width="480" persistent>
       <v-card>
-        <v-card-title>重命名租户</v-card-title>
+        <v-card-title>{{ $t('重命名租户') }}</v-card-title>
         <v-card-text>
-          <v-text-field v-model="tenantName" label="租户名称" autofocus @keyup.enter="rename" />
+          <v-text-field v-model="tenantName" :label="$t('租户名称')" autofocus @keyup.enter="rename" />
           <v-alert v-if="dialogError" type="error" variant="tonal" density="compact" class="mt-3">
             {{ dialogError }}
           </v-alert>
         </v-card-text>
         <v-card-actions>
           <v-spacer />
-          <v-btn variant="text" @click="renameOpen = false">取消</v-btn>
-          <v-btn color="primary" :loading="saving" @click="rename">保存</v-btn>
+          <v-btn variant="text" @click="renameOpen = false">{{ $t('取消') }}</v-btn>
+          <v-btn color="primary" :loading="saving" @click="rename">{{ $t('保存') }}</v-btn>
         </v-card-actions>
       </v-card>
     </v-dialog>
@@ -243,6 +218,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { apiFetch } from '../lib/api'
+import { t } from '../i18n'
 import { formatDateTime } from '../lib/format'
 import { useAuthStore } from '../stores/auth'
 
@@ -272,10 +248,10 @@ const snackText = ref('')
 const roleOptions = computed(() => roleList.value.map((role) => ({ title: roleLabel(role.name), value: role.name })))
 
 function roleLabel(role: string | null | undefined) {
-  if (!role) return '成员'
+  if (!role) return t('成员')
   const lower = role.toLowerCase()
-  if (lower === 'owner') return '所有者'
-  if (lower === 'member') return '成员'
+  if (lower === 'owner') return t('所有者')
+  if (lower === 'member') return t('成员')
   return role
 }
 
@@ -295,7 +271,7 @@ async function load() {
     info.value = tenant
     roleList.value = roles || []
   } catch (e: any) {
-    error.value = e?.message || '加载失败'
+    error.value = e?.message || t('加载失败')
   } finally {
     loading.value = false
   }
@@ -322,7 +298,7 @@ function openCreateRole() {
 async function createRole() {
   const name = newRoleName.value.trim()
   if (!name) {
-    dialogError.value = '请填写角色名称'
+    dialogError.value = t('请填写角色名称')
     return
   }
   saving.value = true
@@ -333,29 +309,29 @@ async function createRole() {
       body: JSON.stringify({ name }),
     })
     roleOpen.value = false
-    notify(`角色「${name}」已创建`)
+    notify(t('角色「{name}」已创建', { name }))
     await load()
   } catch (e: any) {
-    dialogError.value = e?.message || '创建角色失败'
+    dialogError.value = e?.message || t('创建角色失败')
   } finally {
     saving.value = false
   }
 }
 
 async function removeRole(role: TenantRoleInfo) {
-  if (!confirm(`删除角色「${role.name}」？`)) return
+  if (!confirm(t('删除角色「{name}」？', { name: role.name }))) return
   try {
     await apiFetch(`/api/tenant/roles/${encodeURIComponent(role.name)}`, { method: 'DELETE' })
-    notify('已删除角色')
+    notify(t('已删除角色'))
     await load()
   } catch (e: any) {
-    notify(e?.message || '删除角色失败')
+    notify(e?.message || t('删除角色失败'))
   }
 }
 
 async function invite() {
   if (!inviteEmail.value.trim()) {
-    dialogError.value = '请填写对方注册邮箱'
+    dialogError.value = t('请填写对方注册邮箱')
     return
   }
   saving.value = true
@@ -366,11 +342,11 @@ async function invite() {
       body: JSON.stringify({ email: inviteEmail.value.trim(), role: inviteRole.value }),
     })
     inviteOpen.value = false
-    notify('已添加成员，对方登录后可在顶部切换租户')
+    notify(t('已添加成员，对方登录后可在顶部切换租户'))
     await load()
     await auth.fetchMe(true)
   } catch (e: any) {
-    dialogError.value = e?.message || '添加失败'
+    dialogError.value = e?.message || t('添加失败')
   } finally {
     saving.value = false
   }
@@ -386,13 +362,13 @@ async function changeRole(member: any, role: string) {
     await load()
     await auth.fetchMe(true)
   } catch (e: any) {
-    notify(e?.message || '修改角色失败')
+    notify(e?.message || t('修改角色失败'))
     await load()
   }
 }
 
 async function removeMember(member: any) {
-  if (!confirm(`移除成员「${member.email}」？对方将失去本租户的数据访问权限。`)) return
+  if (!confirm(t('移除成员「{email}」？对方将失去本租户的数据访问权限。', { email: member.email }))) return
   try {
     const result = await apiFetch<any>(`/api/tenant/members/${encodeURIComponent(member.userId)}`, {
       method: 'DELETE',
@@ -403,9 +379,9 @@ async function removeMember(member: any) {
       window.location.reload()
       return
     }
-    notify('已移除成员')
+    notify(t('已移除成员'))
   } catch (e: any) {
-    notify(e?.message || '移除失败')
+    notify(e?.message || t('移除失败'))
   }
 }
 
@@ -417,7 +393,7 @@ function openRename() {
 
 async function rename() {
   if (!tenantName.value.trim()) {
-    dialogError.value = '请填写租户名称'
+    dialogError.value = t('请填写租户名称')
     return
   }
   saving.value = true
@@ -430,9 +406,9 @@ async function rename() {
     renameOpen.value = false
     await load()
     await auth.fetchMe(true)
-    notify('已更新租户名称')
+    notify(t('已更新租户名称'))
   } catch (e: any) {
-    dialogError.value = e?.message || '保存失败'
+    dialogError.value = e?.message || t('保存失败')
   } finally {
     saving.value = false
   }

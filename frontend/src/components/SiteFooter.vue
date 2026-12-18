@@ -5,6 +5,6 @@
       href="http://beian.miit.gov.cn/"
       target="_blank"
       rel="noopener noreferrer"
-    >鲁ICP备2026079071号</a>
+    >{{ $t('鲁ICP备2026079071号') }}</a>
   </footer>
 </template>

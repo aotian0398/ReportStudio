@@ -2,14 +2,14 @@
   <div class="rs-page">
     <div class="rs-page-header">
       <div>
-        <h1 class="rs-page-title">看板</h1>
-        <p class="rs-page-subtitle">在一张画布上拖放数字、图表、表格、文本与图片卡片，支持多画布与离线导出。</p>
+        <h1 class="rs-page-title">{{ $t('看板') }}</h1>
+        <p class="rs-page-subtitle">{{ $t('在一张画布上拖放数字、图表、表格、文本与图片卡片，支持多画布与离线导出。') }}</p>
       </div>
       <div class="rs-page-actions">
         <v-select
           v-model="projectFilter"
-          :items="projectOptions"
-          label="按项目筛选"
+          :items="projectOptions" :item-title="projectFilterTitle"
+          :label="$t('按项目筛选')"
           density="compact"
           variant="outlined"
           hide-details
@@ -17,8 +17,8 @@
           style="max-width: 190px"
           @update:model-value="onProjectChange"
         />
-        <v-btn variant="outlined" prepend-icon="mdi-refresh" :loading="loading" @click="load">刷新</v-btn>
-        <v-btn color="primary" prepend-icon="mdi-plus" @click="openNew">新建看板</v-btn>
+        <v-btn variant="outlined" prepend-icon="mdi-refresh" :loading="loading" @click="load">{{ $t('刷新') }}</v-btn>
+        <v-btn color="primary" prepend-icon="mdi-plus" @click="openNew">{{ $t('新建看板') }}</v-btn>
       </div>
     </div>
 
@@ -28,9 +28,9 @@
 
     <div v-else-if="!filteredDashboards.length" class="dash-empty">
       <v-icon icon="mdi-view-dashboard-outline" size="46" />
-      <div class="dash-empty-title">还没有看板</div>
-      <div class="dash-empty-sub">新建一个画布，把度量值、表格和图片组合成一页驾驶舱。</div>
-      <v-btn color="primary" prepend-icon="mdi-plus" @click="openNew">新建看板</v-btn>
+      <div class="dash-empty-title">{{ $t('还没有看板') }}</div>
+      <div class="dash-empty-sub">{{ $t('新建一个画布，把度量值、表格和图片组合成一页驾驶舱。') }}</div>
+      <v-btn color="primary" prepend-icon="mdi-plus" @click="openNew">{{ $t('新建看板') }}</v-btn>
     </div>
 
     <v-row v-else>
@@ -49,14 +49,13 @@
           <v-card-text>
             <div class="dash-name">{{ item.name }}</div>
             <div class="dash-meta">
-              {{ item.project }}，{{ item.canvasCount }} 张画布，{{ item.cardCount }} 个卡片
-            </div>
-            <div class="dash-meta">更新于 {{ formatDateTime(item.updatedAt) }}</div>
+              {{ item.project }}，{{ item.canvasCount }} {{ $t('张画布，') }}{{ item.cardCount }} {{ $t('个卡片') }} </div>
+            <div class="dash-meta">{{ $t('更新于') }} {{ formatDateTime(item.updatedAt) }}</div>
           </v-card-text>
           <v-card-actions class="dash-actions">
-            <v-btn size="small" variant="text" prepend-icon="mdi-pencil-outline" @click.stop="openDesigner(item.id)">设计</v-btn>
-            <v-btn size="small" variant="text" prepend-icon="mdi-eye-outline" @click.stop="openPreview(item.id)">预览</v-btn>
-            <v-btn size="small" variant="text" icon="mdi-folder-outline" title="移动到文件夹" @click.stop="askFolder(item)" />
+            <v-btn size="small" variant="text" prepend-icon="mdi-pencil-outline" @click.stop="openDesigner(item.id)">{{ $t('设计') }}</v-btn>
+            <v-btn size="small" variant="text" prepend-icon="mdi-eye-outline" @click.stop="openPreview(item.id)">{{ $t('预览') }}</v-btn>
+            <v-btn size="small" variant="text" icon="mdi-folder-outline" :title="$t('移动到文件夹')" @click.stop="askFolder(item)" />
             <v-spacer />
             <v-btn size="small" variant="text" color="error" icon="mdi-delete-outline" @click.stop="remove(item)" />
           </v-card-actions>
@@ -66,23 +65,23 @@
 
     <v-dialog v-model="dialogOpen" max-width="560" persistent>
       <v-card>
-        <v-card-title>新建看板</v-card-title>
+        <v-card-title>{{ $t('新建看板') }}</v-card-title>
         <v-card-text>
-          <v-text-field v-model="form.name" label="看板名称" autofocus class="mb-3" />
-          <v-select v-model="form.project" :items="projectChoices" label="所属项目" density="compact" variant="outlined" hide-details class="mb-3" />
+          <v-text-field v-model="form.name" :label="$t('看板名称')" autofocus class="mb-3" />
+          <v-select v-model="form.project" :items="projectChoices" :label="$t('所属项目')" density="compact" variant="outlined" hide-details class="mb-3" />
           <div class="d-flex ga-3">
-            <v-text-field v-model.number="form.width" type="number" label="画布宽度（px）" class="mb-3" />
-            <v-text-field v-model.number="form.height" type="number" label="画布高度（px）" class="mb-3" />
+            <v-text-field v-model.number="form.width" type="number" :label="$t('画布宽度（px）')" class="mb-3" />
+            <v-text-field v-model.number="form.height" type="number" :label="$t('画布高度（px）')" class="mb-3" />
           </div>
-          <div class="text-caption rs-muted">创建后可以继续添加画布，并给卡片设置画布跳转。</div>
+          <div class="text-caption rs-muted">{{ $t('创建后可以继续添加画布，并给卡片设置画布跳转。') }}</div>
           <v-alert v-if="dialogError" type="error" variant="tonal" density="compact" class="mt-3">
             {{ dialogError }}
           </v-alert>
         </v-card-text>
         <v-card-actions>
           <v-spacer />
-          <v-btn variant="text" @click="dialogOpen = false">取消</v-btn>
-          <v-btn color="primary" :loading="creating" @click="create">创建</v-btn>
+          <v-btn variant="text" @click="dialogOpen = false">{{ $t('取消') }}</v-btn>
+          <v-btn color="primary" :loading="creating" @click="create">{{ $t('创建') }}</v-btn>
         </v-card-actions>
       </v-card>
     </v-dialog>
@@ -102,8 +101,9 @@ import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { apiFetch } from '../lib/api'
 import { canvasBackgroundCss } from '../lib/dashboardStyle'
-import { useProjectFilter } from '../lib/projectFilter'
+import { projectFilterTitle, useProjectFilter } from '../lib/projectFilter'
 import { foldersFor, inFolder, loadFolders, useFolderFilter } from '../lib/folders'
+import { t } from '../i18n'
 import FolderMoveDialog from '../components/FolderMoveDialog.vue'
 import { formatDateTime } from '../lib/format'
 
@@ -151,7 +151,7 @@ async function load() {
       ...dashboards.value.map((dashboard: any) => dashboard.project || '默认项目'),
     ])
   } catch (e: any) {
-    error.value = e?.message || '加载失败'
+    error.value = e?.message || t('加载失败')
   } finally {
     loading.value = false
   }
@@ -176,7 +176,7 @@ function newId(prefix: string) {
 
 async function create() {
   if (!form.value.name.trim()) {
-    dialogError.value = '请填写看板名称'
+    dialogError.value = t('请填写看板名称')
     return
   }
   creating.value = true
@@ -193,7 +193,7 @@ async function create() {
       canvases: [
         {
           id: newId('canvas'),
-          name: '画布 1',
+          name: t('画布 1'),
           isStart: true,
           cards: [],
         },
@@ -203,7 +203,7 @@ async function create() {
     dialogOpen.value = false
     router.push(`/dashboards/${encodeURIComponent(saved.id)}`)
   } catch (e: any) {
-    dialogError.value = e?.message || '创建失败'
+    dialogError.value = e?.message || t('创建失败')
   } finally {
     creating.value = false
   }
@@ -218,12 +218,12 @@ function openPreview(id: string) {
 }
 
 async function remove(item: any) {
-  if (!confirm(`删除看板「${item.name}」？画布内容会一起删除。`)) return
+  if (!confirm(t('删除看板「{name}」？画布内容会一起删除。', { name: item.name }))) return
   try {
     await apiFetch(`/api/dashboards/${encodeURIComponent(item.id)}`, { method: 'DELETE' })
     await load()
   } catch (e: any) {
-    alert(e?.message || '删除失败')
+    alert(e?.message || t('删除失败'))
   }
 }
 

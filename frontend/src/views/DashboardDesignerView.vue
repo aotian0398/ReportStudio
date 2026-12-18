@@ -6,14 +6,14 @@
     <div
       v-if="preview && toolbarHidden"
       class="preview-edge"
-      title="显示工具栏"
+      :title="$t('显示工具栏')"
       @mouseenter="showToolbar"
       @click="showToolbar"
     />
 
     <template v-if="dashboard">
       <div class="designer-toolbar" @mouseenter="keepToolbarVisible" @mouseleave="scheduleToolbarHide">
-        <v-btn icon="mdi-arrow-left" variant="text" title="返回看板列表" @click="goBack" />
+        <v-btn icon="mdi-arrow-left" variant="text" :title="$t('返回看板列表')" @click="goBack" />
         <div class="designer-title">
           <v-text-field
             v-if="!preview"
@@ -35,12 +35,12 @@
           variant="tonal"
           color="primary"
           class="cross-chip"
-          :title="crossFilter.values.length > 1 ? '已选 ' + crossFilter.values.length + ' 项（Ctrl+点击可增减）' : '按住 Ctrl 点击可多选'"
+          :title="crossFilter.values.length > 1 ? $t('已选 {count} 项（Ctrl+点击可增减）', { count: crossFilter.values.length }) : $t('按住 Ctrl 点击可多选')"
           @click:close="clearCrossFilter"
         >
-          {{ crossFilter.field }}：{{ crossFilter.values.join('、') }}
-          <span v-if="crossFilter.values.length > 1">（{{ crossFilter.values.length }} 项）</span>
-          <span v-if="!crossSourceOnThisCanvas" class="cross-chip-note">· 来自其它画布</span>
+          {{ crossFilter.field }}{{ $t('：') }}{{ crossFilter.values.join($t('、')) }}
+          <span v-if="crossFilter.values.length > 1">{{ $t('（{count} 项）', { count: crossFilter.values.length }) }}</span>
+          <span v-if="!crossSourceOnThisCanvas" class="cross-chip-note">{{ $t('· 来自其它画布') }}</span>
         </v-chip>
 
         <div class="canvas-tabs">
@@ -53,9 +53,9 @@
             @click="selectCanvas(canvas.id)"
           >
             {{ canvas.name }}
-            <span v-if="canvas.isStart" class="tab-star">起始</span>
+            <span v-if="canvas.isStart" class="tab-star">{{ $t('起始') }}</span>
           </button>
-          <button v-if="!preview" type="button" class="canvas-tab add" title="新增画布" @click="addCanvas">＋</button>
+          <button v-if="!preview" type="button" class="canvas-tab add" :title="$t('新增画布')" @click="addCanvas">＋</button>
         </div>
 
         <v-spacer />
@@ -65,8 +65,8 @@
           variant="text"
           :icon="ui.isDark ? 'mdi-white-balance-sunny' : 'mdi-weather-night'"
           :ripple="false"
-          :title="ui.isDark ? '切换到浅色模式' : '切换到深色模式'"
-          :aria-label="ui.isDark ? '切换到浅色模式' : '切换到深色模式'"
+          :title="ui.isDark ? $t('切换到浅色模式') : $t('切换到深色模式')"
+          :aria-label="ui.isDark ? $t('切换到浅色模式') : $t('切换到深色模式')"
           @click="ui.toggleDark"
         />
         <v-btn
@@ -74,40 +74,41 @@
           variant="text"
           icon="mdi-palette-outline"
           :ripple="false"
-          title="主题设置"
-          aria-label="主题设置"
+          :title="$t('主题设置')"
+          :aria-label="$t('主题设置')"
           @click="ui.themeDrawer = true"
         />
-        <v-btn v-if="!preview" variant="text" prepend-icon="mdi-eye-outline" @click="togglePreview">预览</v-btn>
-        <v-btn v-else color="primary" variant="tonal" prepend-icon="mdi-pencil-outline" @click="togglePreview">退出预览</v-btn>
+        <LocaleSwitcher />
+        <v-btn v-if="!preview" variant="text" prepend-icon="mdi-eye-outline" @click="togglePreview">{{ $t('预览') }}</v-btn>
+        <v-btn v-else color="primary" variant="tonal" prepend-icon="mdi-pencil-outline" @click="togglePreview">{{ $t('退出预览') }}</v-btn>
         <v-btn
           v-if="preview"
           variant="text"
           icon="mdi-chevron-up"
-          title="隐藏工具栏（鼠标移到顶部边缘可重新显示）"
+          :title="$t('隐藏工具栏（鼠标移到顶部边缘可重新显示）')"
           @click="hideToolbar"
         />
-        <v-btn v-if="!preview" color="primary" :loading="saving" prepend-icon="mdi-content-save-outline" @click="save()">保存</v-btn>
+        <v-btn v-if="!preview" color="primary" :loading="saving" prepend-icon="mdi-content-save-outline" @click="save()">{{ $t('保存') }}</v-btn>
         <v-menu location="bottom end">
           <template #activator="{ props }">
-            <v-btn v-bind="props" variant="outlined" prepend-icon="mdi-download-outline" :loading="exporting">导出</v-btn>
+            <v-btn v-bind="props" variant="outlined" prepend-icon="mdi-download-outline" :loading="exporting">{{ $t('导出') }}</v-btn>
           </template>
           <v-list density="compact">
             <v-list-item @click="exportFile('html', false)">
-              <v-list-item-title>当前画布（HTML）</v-list-item-title>
-              <v-list-item-subtitle>单页离线查看</v-list-item-subtitle>
+              <v-list-item-title>{{ $t('当前画布（HTML）') }}</v-list-item-title>
+              <v-list-item-subtitle>{{ $t('单页离线查看') }}</v-list-item-subtitle>
             </v-list-item>
             <v-list-item @click="exportFile('html', true)">
-              <v-list-item-title>全部画布（HTML）</v-list-item-title>
-              <v-list-item-subtitle>带画布导航的多页文件</v-list-item-subtitle>
+              <v-list-item-title>{{ $t('全部画布（HTML）') }}</v-list-item-title>
+              <v-list-item-subtitle>{{ $t('带画布导航的多页文件') }}</v-list-item-subtitle>
             </v-list-item>
             <v-list-item @click="exportFile('png', false)">
-              <v-list-item-title>当前画布（PNG）</v-list-item-title>
-              <v-list-item-subtitle>2 倍分辨率，需要服务器有 Chromium / Edge</v-list-item-subtitle>
+              <v-list-item-title>{{ $t('当前画布（PNG）') }}</v-list-item-title>
+              <v-list-item-subtitle>{{ $t('2 倍分辨率，需要服务器有 Chromium / Edge') }}</v-list-item-subtitle>
             </v-list-item>
             <v-list-item @click="exportFile('pdf', false)">
-              <v-list-item-title>当前画布（PDF）</v-list-item-title>
-              <v-list-item-subtitle>需要服务器有 Chromium / Edge</v-list-item-subtitle>
+              <v-list-item-title>{{ $t('当前画布（PDF）') }}</v-list-item-title>
+              <v-list-item-subtitle>{{ $t('需要服务器有 Chromium / Edge') }}</v-list-item-subtitle>
             </v-list-item>
           </v-list>
         </v-menu>
@@ -115,17 +116,14 @@
 
       <div class="designer-body">
         <aside v-if="!preview" class="pa-panel">
-          <div class="panel-title">添加卡片</div>
+          <div class="panel-title">{{ $t('添加卡片') }}</div>
           <button v-for="item in cardTypes" :key="item.type" type="button" class="palette-btn" @click="addCard(item.type)">
             <v-icon :icon="item.icon" size="20" />
             <span>{{ item.title }}</span>
           </button>
-          <div class="panel-hint">
-            拖动卡片移动位置，拖动四角缩放。数字卡片绑定标量度量值，图表卡片绑定序列度量值。
-          </div>
-          <div class="panel-hint">
-            画布缩放：{{ Math.round(scale * 100) }}%
-            <v-btn size="x-small" variant="text" @click="fitCanvas">适应窗口</v-btn>
+          <div class="panel-hint"> {{ $t('拖动卡片移动位置，拖动四角缩放。数字卡片绑定标量度量值，图表卡片绑定序列度量值。') }} </div>
+          <div class="panel-hint"> {{ $t('画布缩放：') }}{{ Math.round(scale * 100) }}%
+            <v-btn size="x-small" variant="text" @click="fitCanvas">{{ $t('适应窗口') }}</v-btn>
           </div>
         </aside>
 
@@ -169,20 +167,18 @@
             </div>
           </div>
 
-          <div v-if="!preview && !(currentCanvas?.cards || []).length" class="canvas-empty">
-            从左侧添加卡片开始设计
-          </div>
+          <div v-if="!preview && !(currentCanvas?.cards || []).length" class="canvas-empty"> {{ $t('从左侧添加卡片开始设计') }} </div>
         </div>
 
         <aside v-if="!preview" class="props-panel">
           <div class="props-scroll">
             <template v-if="selectedCard">
-              <div class="panel-title">卡片设置</div>
+              <div class="panel-title">{{ $t('卡片设置') }}</div>
               <div class="prop-type">{{ typeLabel(selectedCard.type) }}</div>
 
               <v-text-field
                 v-model="selectedCard.title"
-                label="标题"
+                :label="$t('标题')"
                 density="compact"
                 variant="outlined"
                 hide-details
@@ -193,14 +189,14 @@
               <div class="prop-grid">
                 <v-text-field v-model.number="selectedCard.x" type="number" label="X" density="compact" variant="outlined" hide-details @change="clampCard(selectedCard)" />
                 <v-text-field v-model.number="selectedCard.y" type="number" label="Y" density="compact" variant="outlined" hide-details @change="clampCard(selectedCard)" />
-                <v-text-field v-model.number="selectedCard.w" type="number" label="宽" density="compact" variant="outlined" hide-details @change="clampCard(selectedCard)" />
-                <v-text-field v-model.number="selectedCard.h" type="number" label="高" density="compact" variant="outlined" hide-details @change="clampCard(selectedCard)" />
+                <v-text-field v-model.number="selectedCard.w" type="number" :label="$t('宽')" density="compact" variant="outlined" hide-details @change="clampCard(selectedCard)" />
+                <v-text-field v-model.number="selectedCard.h" type="number" :label="$t('高')" density="compact" variant="outlined" hide-details @change="clampCard(selectedCard)" />
               </div>
 
               <v-select
                 v-model="selectedCard.linkCanvasId"
                 :items="linkOptions"
-                label="点击跳转到画布"
+                :label="$t('点击跳转到画布')"
                 density="compact"
                 variant="outlined"
                 hide-details
@@ -213,22 +209,22 @@
                 <v-select
                   v-model="selectedCard.metricId"
                   :items="scalarMetricOptions"
-                  label="度量值（标量）"
+                  :label="$t('度量值（标量）')"
                   density="compact"
                   variant="outlined"
                   hide-details
                   class="prop-field"
                   @update:model-value="touchCardData"
                 />
-                <v-text-field v-model="selectedCard.format" label="格式（可留空）" placeholder="0.00%" density="compact" variant="outlined" hide-details class="prop-field" @update:model-value="touchCardData" />
+                <v-text-field v-model="selectedCard.format" :label="$t('格式（可留空）')" placeholder="0.00%" density="compact" variant="outlined" hide-details class="prop-field" @update:model-value="touchCardData" />
                 <div class="prop-grid">
-                  <v-text-field v-model="selectedCard.prefix" label="前缀" density="compact" variant="outlined" hide-details @update:model-value="markDirty" />
-                  <v-text-field v-model="selectedCard.suffix" label="后缀" density="compact" variant="outlined" hide-details @update:model-value="markDirty" />
+                  <v-text-field v-model="selectedCard.prefix" :label="$t('前缀')" density="compact" variant="outlined" hide-details @update:model-value="markDirty" />
+                  <v-text-field v-model="selectedCard.suffix" :label="$t('后缀')" density="compact" variant="outlined" hide-details @update:model-value="markDirty" />
                 </div>
                 <v-combobox
                   v-model="selectedCard.filterColumn"
                   :items="metricColumnOptions"
-                  label="响应联动字段（可选）"
+                  :label="$t('响应联动字段（可选）')"
                   density="compact"
                   variant="outlined"
                   hide-details
@@ -236,21 +232,19 @@
                   class="prop-field"
                   @update:model-value="markDirty"
                 />
-                <div class="panel-hint">
-                  填了字段后，点击其它图表上的该分类时，这张数字卡会只统计该分类的数据。
-                </div>
-                <v-text-field v-model.number="selectedCard.valueSize" type="number" label="数值字号" density="compact" variant="outlined" hide-details class="prop-field" @update:model-value="markDirty" />
-                <v-select v-model="selectedCard.align" :items="alignOptions" label="对齐" density="compact" variant="outlined" hide-details class="prop-field" @update:model-value="markDirty" />
+                <div class="panel-hint"> {{ $t('填了字段后，点击其它图表上的该分类时，这张数字卡会只统计该分类的数据。') }} </div>
+                <v-text-field v-model.number="selectedCard.valueSize" type="number" :label="$t('数值字号')" density="compact" variant="outlined" hide-details class="prop-field" @update:model-value="markDirty" />
+                <v-select v-model="selectedCard.align" :items="alignOptions" :label="$t('对齐')" density="compact" variant="outlined" hide-details class="prop-field" @update:model-value="markDirty" />
               </template>
 
               <template v-else-if="selectedCard.type === 'chart'">
-                <v-select v-model="selectedCard.chartType" :items="chartTypeOptions" label="图表类型" density="compact" variant="outlined" hide-details class="prop-field" @update:model-value="touchCardData" />
+                <v-select v-model="selectedCard.chartType" :items="chartTypeOptions" :label="$t('图表类型')" density="compact" variant="outlined" hide-details class="prop-field" @update:model-value="touchCardData" />
 
                 <template v-if="isPointChart">
                   <v-select
                     v-model="selectedCard.tableId"
                     :items="tableOptions"
-                    label="数据表格（X / Y 从此表取）"
+                    :label="$t('数据表格（X / Y 从此表取）')"
                     density="compact"
                     variant="outlined"
                     hide-details
@@ -261,7 +255,7 @@
                     <v-combobox
                       v-model="selectedCard.xColumn"
                       :items="pointColumnOptions"
-                      label="X 列（数值）"
+                      :label="$t('X 列（数值）')"
                       density="compact"
                       variant="outlined"
                       hide-details
@@ -271,7 +265,7 @@
                     <v-combobox
                       v-model="selectedCard.yColumn"
                       :items="pointColumnOptions"
-                      label="Y 列（数值）"
+                      :label="$t('Y 列（数值）')"
                       density="compact"
                       variant="outlined"
                       hide-details
@@ -284,7 +278,7 @@
                       v-if="isBubbleChart"
                       v-model="selectedCard.sizeColumn"
                       :items="pointColumnOptions"
-                      label="气泡大小列"
+                      :label="$t('气泡大小列')"
                       density="compact"
                       variant="outlined"
                       hide-details
@@ -294,7 +288,7 @@
                     <v-combobox
                       v-model="selectedCard.labelColumn"
                       :items="pointColumnOptions"
-                      label="标签列（可选）"
+                      :label="$t('标签列（可选）')"
                       density="compact"
                       variant="outlined"
                       hide-details
@@ -302,7 +296,7 @@
                       @update:model-value="touchCardData"
                     />
                   </div>
-                  <div class="panel-hint">不选列时自动取表格的前两个数值列；气泡图再取一个数值列作大小，取不到就固定半径。</div>
+                  <div class="panel-hint">{{ $t('不选列时自动取表格的前两个数值列；气泡图再取一个数值列作大小，取不到就固定半径。') }}</div>
                 </template>
 
                 <template v-else>
@@ -315,15 +309,15 @@
                     class="mb-2"
                     @update:model-value="onChartSourceChange"
                   >
-                    <v-btn value="metric" size="small">度量值</v-btn>
-                    <v-btn value="table" size="small">表格</v-btn>
+                    <v-btn value="metric" size="small">{{ $t('度量值') }}</v-btn>
+                    <v-btn value="table" size="small">{{ $t('表格') }}</v-btn>
                   </v-btn-toggle>
 
                   <template v-if="chartSource === 'metric'">
                     <v-select
                       v-model="selectedCard.metricId"
                       :items="metricOptions"
-                      label="度量值（分组序列）"
+                      :label="$t('度量值（分组序列）')"
                       density="compact"
                       variant="outlined"
                       hide-details
@@ -336,7 +330,7 @@
                     <v-select
                       v-model="selectedCard.tableId"
                       :items="tableOptions"
-                      label="数据表格"
+                      :label="$t('数据表格')"
                       density="compact"
                       variant="outlined"
                       hide-details
@@ -347,7 +341,7 @@
                       <v-combobox
                         v-model="selectedCard.seriesColumn"
                         :items="pointColumnOptions"
-                        label="行 / 系列列（Y 轴）"
+                        :label="$t('行 / 系列列（Y 轴）')"
                         density="compact"
                         variant="outlined"
                         hide-details
@@ -359,7 +353,7 @@
                       <v-combobox
                         v-model="selectedCard.categoryColumn"
                         :items="pointColumnOptions"
-                        label="分类列（X 轴）"
+                        :label="$t('分类列（X 轴）')"
                         density="compact"
                         variant="outlined"
                         hide-details
@@ -369,7 +363,7 @@
                       <v-combobox
                         v-model="selectedCard.valueColumn"
                         :items="pointColumnOptions"
-                        label="数值列（Y 轴）"
+                        :label="$t('数值列（Y 轴）')"
                         density="compact"
                         variant="outlined"
                         hide-details
@@ -377,29 +371,25 @@
                         @update:model-value="touchCardData"
                       />
                     </div>
-                    <div class="panel-hint">
-                      不选列时自动取表格第一个文本列作分类、第一个数值列作数值；数值列必须是数字类型。
-                    </div>
-                    <div v-if="isHeatmapChart" class="panel-hint">
-                      热力图需要三列：分类列（横轴）、行 / 系列列（纵轴）、数值列；同一组「行 × 列」会求和。
-                    </div>
+                    <div class="panel-hint"> {{ $t('不选列时自动取表格第一个文本列作分类、第一个数值列作数值；数值列必须是数字类型。') }} </div>
+                    <div v-if="isHeatmapChart" class="panel-hint"> {{ $t('热力图需要三列：分类列（横轴）、行 / 系列列（纵轴）、数值列；同一组「行 × 列」会求和。') }} </div>
                   </template>
                 </template>
 
-                <v-text-field v-model="selectedCard.format" label="数值格式（可留空）" density="compact" variant="outlined" hide-details class="prop-field" @update:model-value="touchCardData" />
+                <v-text-field v-model="selectedCard.format" :label="$t('数值格式（可留空）')" density="compact" variant="outlined" hide-details class="prop-field" @update:model-value="touchCardData" />
                 <div class="prop-grid">
-                  <v-checkbox v-if="!isPointChart" v-model="selectedCard.showLegend" label="图例" density="compact" hide-details @update:model-value="markDirty" />
-                  <v-checkbox v-model="selectedCard.showValues" label="显示数值" density="compact" hide-details @update:model-value="markDirty" />
+                  <v-checkbox v-if="!isPointChart" v-model="selectedCard.showLegend" :label="$t('图例')" density="compact" hide-details @update:model-value="markDirty" />
+                  <v-checkbox v-model="selectedCard.showValues" :label="$t('显示数值')" density="compact" hide-details @update:model-value="markDirty" />
                 </div>
-                <v-checkbox v-model="chartFollowsTheme" label="主色跟随主题色" density="compact" hide-details class="prop-field" />
-                <v-text-field v-model="selectedCard.chartColor" type="color" label="自定义主色" :disabled="chartFollowsTheme" density="compact" variant="outlined" hide-details class="prop-field" @update:model-value="markDirty" />
+                <v-checkbox v-model="chartFollowsTheme" :label="$t('主色跟随主题色')" density="compact" hide-details class="prop-field" />
+                <v-text-field v-model="selectedCard.chartColor" type="color" :label="$t('自定义主色')" :disabled="chartFollowsTheme" density="compact" variant="outlined" hide-details class="prop-field" @update:model-value="markDirty" />
               </template>
 
               <template v-else-if="selectedCard.type === 'table'">
                 <v-select
                   v-model="selectedCard.tableId"
                   :items="tableOptions"
-                  label="表格"
+                  :label="$t('表格')"
                   density="compact"
                   variant="outlined"
                   hide-details
@@ -407,44 +397,44 @@
                   @update:model-value="touchCardData"
                 />
                 <div class="prop-grid">
-                  <v-text-field v-model.number="selectedCard.maxRows" type="number" label="最大行数" density="compact" variant="outlined" hide-details @update:model-value="touchCardData" />
-                  <v-text-field v-model.number="selectedCard.fontSize" type="number" label="字号" density="compact" variant="outlined" hide-details @update:model-value="markDirty" />
+                  <v-text-field v-model.number="selectedCard.maxRows" type="number" :label="$t('最大行数')" density="compact" variant="outlined" hide-details @update:model-value="touchCardData" />
+                  <v-text-field v-model.number="selectedCard.fontSize" type="number" :label="$t('字号')" density="compact" variant="outlined" hide-details @update:model-value="markDirty" />
                 </div>
                 <v-select
                   v-model="selectedCard.freezeColumns"
                   :items="freezeOptions"
-                  label="冻结前几列"
+                  :label="$t('冻结前几列')"
                   density="compact"
                   variant="outlined"
                   hide-details
                   class="prop-field"
                   @update:model-value="markDirty"
                 />
-                <div class="panel-hint">宽表向右滚动时，前 N 列保持可见；列宽在表格定义里设置。</div>
+                <div class="panel-hint">{{ $t('宽表向右滚动时，前 N 列保持可见；列宽在表格定义里设置。') }}</div>
               </template>
 
               <template v-else-if="selectedCard.type === 'text'">
-                <v-textarea v-model="selectedCard.text" label="文本内容" density="compact" variant="outlined" rows="5" class="prop-field" @update:model-value="markDirty" />
+                <v-textarea v-model="selectedCard.text" :label="$t('文本内容')" density="compact" variant="outlined" rows="5" class="prop-field" @update:model-value="markDirty" />
                 <div class="prop-grid">
-                  <v-text-field v-model.number="selectedCard.fontSize" type="number" label="字号" density="compact" variant="outlined" hide-details @update:model-value="markDirty" />
-                  <v-select v-model="selectedCard.align" :items="alignOptions" label="对齐" density="compact" variant="outlined" hide-details @update:model-value="markDirty" />
+                  <v-text-field v-model.number="selectedCard.fontSize" type="number" :label="$t('字号')" density="compact" variant="outlined" hide-details @update:model-value="markDirty" />
+                  <v-select v-model="selectedCard.align" :items="alignOptions" :label="$t('对齐')" density="compact" variant="outlined" hide-details @update:model-value="markDirty" />
                 </div>
                 <div class="prop-grid">
-                  <v-checkbox v-model="selectedCard.bold" label="加粗" density="compact" hide-details @update:model-value="markDirty" />
-                  <v-checkbox v-model="selectedCard.italic" label="斜体" density="compact" hide-details @update:model-value="markDirty" />
+                  <v-checkbox v-model="selectedCard.bold" :label="$t('加粗')" density="compact" hide-details @update:model-value="markDirty" />
+                  <v-checkbox v-model="selectedCard.italic" :label="$t('斜体')" density="compact" hide-details @update:model-value="markDirty" />
                 </div>
 
-                <div class="prop-title">占位符</div>
-                <div class="panel-hint">在文本里写 <code v-pre>{{key}}</code>，下面给每个 key 绑定一个标量度量值。</div>
+                <div class="prop-title">{{ $t('占位符') }}</div>
+                <div class="panel-hint">{{ $t('在文本里写') }} <code v-pre>{{key}}</code>{{ $t('，下面给每个 key 绑定一个标量度量值。') }}</div>
                 <div v-for="(ph, i) in selectedCard.placeholders || []" :key="i" class="placeholder-row">
                   <v-text-field v-model="ph.key" label="key" density="compact" variant="outlined" hide-details @update:model-value="markDirty" />
-                  <v-select v-model="ph.metricId" :items="scalarMetricOptions" label="度量值" density="compact" variant="outlined" hide-details @update:model-value="touchCardData" />
-                  <v-text-field v-model="ph.format" label="格式" density="compact" variant="outlined" hide-details @update:model-value="touchCardData" />
-                  <v-btn icon="mdi-close" size="x-small" variant="text" title="删除占位符" @click="removePlaceholder(i)" />
+                  <v-select v-model="ph.metricId" :items="scalarMetricOptions" :label="$t('度量值')" density="compact" variant="outlined" hide-details @update:model-value="touchCardData" />
+                  <v-text-field v-model="ph.format" :label="$t('格式')" density="compact" variant="outlined" hide-details @update:model-value="touchCardData" />
+                  <v-btn icon="mdi-close" size="x-small" variant="text" :title="$t('删除占位符')" @click="removePlaceholder(i)" />
                 </div>
                 <div class="d-flex ga-2 mt-2">
-                  <v-btn size="small" variant="outlined" prepend-icon="mdi-plus" @click="addPlaceholder">添加占位符</v-btn>
-                  <v-btn size="small" variant="text" prepend-icon="mdi-format-text" :disabled="!(selectedCard.placeholders || []).length" @click="insertPlaceholderTokens">插入到文本</v-btn>
+                  <v-btn size="small" variant="outlined" prepend-icon="mdi-plus" @click="addPlaceholder">{{ $t('添加占位符') }}</v-btn>
+                  <v-btn size="small" variant="text" prepend-icon="mdi-format-text" :disabled="!(selectedCard.placeholders || []).length" @click="insertPlaceholderTokens">{{ $t('插入到文本') }}</v-btn>
                 </div>
               </template>
 
@@ -452,20 +442,20 @@
                 <input ref="imageInput" type="file" accept="image/png,image/jpeg,image/gif,image/webp" hidden @change="onImageSelected" />
                 <div class="image-preview">
                   <img v-if="selectedCard.imageName" :src="imageUrl(selectedCard.imageName)" alt="" />
-                  <div v-else class="image-empty">未选择图片</div>
+                  <div v-else class="image-empty">{{ $t('未选择图片') }}</div>
                 </div>
                 <div class="d-flex ga-2 mt-2">
-                  <v-btn size="small" variant="outlined" prepend-icon="mdi-upload" :loading="uploading" @click="pickImage">上传图片</v-btn>
-                  <v-btn v-if="selectedCard.imageName" size="small" variant="text" color="error" @click="selectedCard.imageName = null; markDirty()">移除</v-btn>
+                  <v-btn size="small" variant="outlined" prepend-icon="mdi-upload" :loading="uploading" @click="pickImage">{{ $t('上传图片') }}</v-btn>
+                  <v-btn v-if="selectedCard.imageName" size="small" variant="text" color="error" @click="selectedCard.imageName = null; markDirty()">{{ $t('移除') }}</v-btn>
                 </div>
-                <v-select v-model="selectedCard.fit" :items="fitOptions" label="填充方式" density="compact" variant="outlined" hide-details class="prop-field" @update:model-value="markDirty" />
+                <v-select v-model="selectedCard.fit" :items="fitOptions" :label="$t('填充方式')" density="compact" variant="outlined" hide-details class="prop-field" @update:model-value="markDirty" />
               </template>
 
               <template v-else-if="selectedCard.type === 'param'">
                 <v-select
                   :items="projectParameterNames"
                   :model-value="selectedCard.paramName || null"
-                  label="参数（来自项目参数定义）"
+                  :label="$t('参数（来自项目参数定义）')"
                   density="compact"
                   variant="outlined"
                   hide-details
@@ -473,13 +463,13 @@
                   class="prop-field"
                   @update:model-value="pickParameter"
                 />
-                <v-text-field v-model="selectedCard.paramLabel" label="显示标签" placeholder="统计月份" density="compact" variant="outlined" hide-details class="prop-field" @update:model-value="markDirty" />
+                <v-text-field v-model="selectedCard.paramLabel" :label="$t('显示标签')" :placeholder="$t('统计月份')" density="compact" variant="outlined" hide-details class="prop-field" @update:model-value="markDirty" />
                 <v-select
                   v-model="selectedCard.paramInput"
                   :items="paramInputOptions"
                   item-title="title"
                   item-value="value"
-                  label="控件类型"
+                  :label="$t('控件类型')"
                   density="compact"
                   variant="outlined"
                   hide-details
@@ -489,7 +479,7 @@
                 <v-text-field
                   v-if="selectedCard.paramInput === 'select'"
                   :model-value="(selectedCard.paramOptions || []).join(',')"
-                  label="下拉选项（逗号分隔）"
+                  :label="$t('下拉选项（逗号分隔）')"
                   placeholder="2026-09,2026-10,2026-11"
                   density="compact"
                   variant="outlined"
@@ -497,70 +487,67 @@
                   class="prop-field"
                   @update:model-value="(value) => setParamOptions(value)"
                 />
-                <v-text-field v-model="selectedCard.paramDefault" label="默认值（可留空）" density="compact" variant="outlined" hide-details class="prop-field" @update:model-value="markDirty" />
-                <div class="panel-hint">
-                  在数据源 / 度量值 / 表格的 SQL 或筛选里写 <code v-pre>{{p:参数名}}</code>，这里输入的值会传给它们；
-                  数字不加引号、其它按字符串处理。枚举下拉默认包含「全部」，未填默认值时按「全部」处理。
-                </div>
+                <v-text-field v-model="selectedParamDefault" :label="$t('默认值（可留空）')" density="compact" variant="outlined" hide-details class="prop-field" @update:model-value="markDirty" />
+                <div class="panel-hint"> {{ $t('在数据源 / 度量值 / 表格的 SQL 或筛选里写') }} <code v-pre>{{p:参数名}}</code>{{ $t('，这里输入的值会传给它们； 数字不加引号、其它按字符串处理。枚举下拉默认包含「全部」，未填默认值时按「全部」处理。') }} </div>
               </template>
 
-              <div class="prop-title">外观（图表 / 文字 / 表格通用）</div>
+              <div class="prop-title">{{ $t('外观（图表 / 文字 / 表格通用）') }}</div>
               <v-select
                 v-model="selectedBackgroundMode"
-                :items="COLOR_MODE_OPTIONS"
-                label="背景模式"
+                :items="colorModeOptions"
+                :label="$t('背景模式')"
                 density="compact"
                 variant="outlined"
                 hide-details
                 class="prop-field"
               />
               <div class="prop-grid">
-                <v-text-field v-model="selectedCard.background" type="color" label="背景色" :disabled="selectedCard.transparent || selectedBackgroundMode !== 'custom'" density="compact" variant="outlined" hide-details @update:model-value="markDirty" />
-                <v-text-field v-model="selectedCard.borderColor" type="color" label="边框" density="compact" variant="outlined" hide-details @update:model-value="markDirty" />
+                <v-text-field v-model="selectedCard.background" type="color" :label="$t('背景色')" :disabled="selectedCard.transparent || selectedBackgroundMode !== 'custom'" density="compact" variant="outlined" hide-details @update:model-value="markDirty" />
+                <v-text-field v-model="selectedCard.borderColor" type="color" :label="$t('边框')" density="compact" variant="outlined" hide-details @update:model-value="markDirty" />
               </div>
               <v-select
                 v-model="selectedTextColorMode"
-                :items="COLOR_MODE_OPTIONS"
-                label="文字颜色模式"
+                :items="colorModeOptions"
+                :label="$t('文字颜色模式')"
                 density="compact"
                 variant="outlined"
                 hide-details
                 class="prop-field"
               />
               <div class="prop-grid">
-                <v-text-field v-model="selectedCard.color" type="color" label="文字颜色" :disabled="selectedTextColorMode !== 'custom'" density="compact" variant="outlined" hide-details @update:model-value="markDirty" />
-                <v-select v-model="selectedCard.fontFamily" :items="FONT_FAMILY_OPTIONS" item-title="title" item-value="value" label="字体" density="compact" variant="outlined" hide-details @update:model-value="markDirty" />
+                <v-text-field v-model="selectedCard.color" type="color" :label="$t('文字颜色')" :disabled="selectedTextColorMode !== 'custom'" density="compact" variant="outlined" hide-details @update:model-value="markDirty" />
+                <v-select v-model="selectedCard.fontFamily" :items="fontFamilyOptions" item-title="title" item-value="value" :label="$t('字体')" density="compact" variant="outlined" hide-details @update:model-value="markDirty" />
               </div>
               <div class="prop-grid">
-                <v-text-field v-model.number="selectedCard.cornerRadius" type="number" label="圆角" density="compact" variant="outlined" hide-details @update:model-value="markDirty" />
-                <v-checkbox v-model="selectedCard.shadow" label="阴影" density="compact" hide-details @update:model-value="markDirty" />
+                <v-text-field v-model.number="selectedCard.cornerRadius" type="number" :label="$t('圆角')" density="compact" variant="outlined" hide-details @update:model-value="markDirty" />
+                <v-checkbox v-model="selectedCard.shadow" :label="$t('阴影')" density="compact" hide-details @update:model-value="markDirty" />
               </div>
               <div class="prop-grid">
-                <v-checkbox v-model="selectedCard.transparent" label="透明背景" density="compact" hide-details @update:model-value="markDirty" />
-                <v-text-field v-model.number="selectedCard.padding" type="number" min="0" max="64" label="内边距" density="compact" variant="outlined" hide-details @update:model-value="markDirty" />
+                <v-checkbox v-model="selectedCard.transparent" :label="$t('透明背景')" density="compact" hide-details @update:model-value="markDirty" />
+                <v-text-field v-model.number="selectedCard.padding" type="number" min="0" max="64" :label="$t('内边距')" density="compact" variant="outlined" hide-details @update:model-value="markDirty" />
               </div>
 
               <div class="prop-actions">
-                <v-btn size="small" variant="text" prepend-icon="mdi-content-copy" @click="duplicateSelected">复制</v-btn>
-                <v-btn size="small" variant="text" prepend-icon="mdi-arrow-up-bold-box-outline" @click="moveLayer(1)">置顶</v-btn>
-                <v-btn size="small" variant="text" prepend-icon="mdi-arrow-down-bold-box-outline" @click="moveLayer(-1)">置底</v-btn>
-                <v-btn size="small" variant="text" color="error" prepend-icon="mdi-delete-outline" @click="removeSelected">删除</v-btn>
+                <v-btn size="small" variant="text" prepend-icon="mdi-content-copy" @click="duplicateSelected">{{ $t('复制') }}</v-btn>
+                <v-btn size="small" variant="text" prepend-icon="mdi-arrow-up-bold-box-outline" @click="moveLayer(1)">{{ $t('置顶') }}</v-btn>
+                <v-btn size="small" variant="text" prepend-icon="mdi-arrow-down-bold-box-outline" @click="moveLayer(-1)">{{ $t('置底') }}</v-btn>
+                <v-btn size="small" variant="text" color="error" prepend-icon="mdi-delete-outline" @click="removeSelected">{{ $t('删除') }}</v-btn>
               </div>
             </template>
 
             <template v-else>
-              <div class="panel-title">画布设置</div>
-              <v-text-field v-model="currentCanvas.name" label="画布名称" density="compact" variant="outlined" hide-details class="prop-field" @update:model-value="markDirty" />
-              <v-checkbox v-model="currentCanvas.isStart" label="设为起始画布" density="compact" hide-details @update:model-value="setStartCanvas(currentCanvas)" />
-              <div class="prop-title">看板</div>
-              <v-text-field v-model="dashboard.project" label="项目" density="compact" variant="outlined" hide-details class="prop-field" @update:model-value="markDirty" />
+              <div class="panel-title">{{ $t('画布设置') }}</div>
+              <v-text-field v-model="currentCanvas.name" :label="$t('画布名称')" density="compact" variant="outlined" hide-details class="prop-field" @update:model-value="markDirty" />
+              <v-checkbox v-model="currentCanvas.isStart" :label="$t('设为起始画布')" density="compact" hide-details @update:model-value="setStartCanvas(currentCanvas)" />
+              <div class="prop-title">{{ $t('看板') }}</div>
+              <v-text-field v-model="dashboard.project" :label="$t('项目')" density="compact" variant="outlined" hide-details class="prop-field" @update:model-value="markDirty" />
               <div class="prop-grid">
-                <v-text-field v-model.number="dashboard.width" type="number" label="宽度 px" density="compact" variant="outlined" hide-details @update:model-value="onSizeChange" />
-                <v-text-field v-model.number="dashboard.height" type="number" label="高度 px" density="compact" variant="outlined" hide-details @update:model-value="onSizeChange" />
+                <v-text-field v-model.number="dashboard.width" type="number" :label="$t('宽度 px')" density="compact" variant="outlined" hide-details @update:model-value="onSizeChange" />
+                <v-text-field v-model.number="dashboard.height" type="number" :label="$t('高度 px')" density="compact" variant="outlined" hide-details @update:model-value="onSizeChange" />
               </div>
-              <v-select v-model="canvasBackgroundMode" :items="COLOR_MODE_OPTIONS" label="画布背景模式" density="compact" variant="outlined" hide-details class="prop-field" />
-              <v-text-field v-model="dashboard.background" type="color" label="画布背景色" :disabled="canvasBackgroundMode !== 'custom'" density="compact" variant="outlined" hide-details class="prop-field" @update:model-value="markDirty" />
-              <div class="panel-hint">画布大小与背景对整张看板生效；卡片坐标相对画布左上角。</div>
+              <v-select v-model="canvasBackgroundMode" :items="colorModeOptions" :label="$t('画布背景模式')" density="compact" variant="outlined" hide-details class="prop-field" />
+              <v-text-field v-model="dashboard.background" type="color" :label="$t('画布背景色')" :disabled="canvasBackgroundMode !== 'custom'" density="compact" variant="outlined" hide-details class="prop-field" @update:model-value="markDirty" />
+              <div class="panel-hint">{{ $t('画布大小与背景对整张看板生效；卡片坐标相对画布左上角。') }}</div>
               <v-btn
                 v-if="dashboard.canvases.length > 1"
                 size="small"
@@ -568,7 +555,7 @@
                 color="error"
                 prepend-icon="mdi-delete-outline"
                 @click="deleteCanvas"
-              >删除当前画布</v-btn>
+              >{{ $t('删除当前画布') }}</v-btn>
             </template>
           </div>
         </aside>
@@ -578,14 +565,14 @@
     <v-snackbar v-model="snack" :timeout="2600" location="bottom">
       {{ snackText }}
       <template #actions>
-        <v-btn variant="text" @click="snack = false">关闭</v-btn>
+        <v-btn variant="text" @click="snack = false">{{ $t('关闭') }}</v-btn>
       </template>
     </v-snackbar>
 
     <div v-if="exporting" class="export-mask">
       <div class="export-box">
         <v-progress-circular indeterminate color="primary" />
-        <div>正在生成文件…</div>
+        <div>{{ $t('正在生成文件…') }}</div>
       </div>
     </div>
   </div>
@@ -596,8 +583,10 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { apiFetch } from '../lib/api'
 import DashCard from '../components/dashboard/DashCard.vue'
+import LocaleSwitcher from '../components/LocaleSwitcher.vue'
+import { t } from '../i18n'
 import { useUiStore } from '../stores/ui'
-import { ALL_VALUE } from '../lib/parameters'
+import { ALL_VALUE, parameterOptionTitle } from '../lib/parameters'
 import { dependentParameterNames } from '../lib/parameterDeps'
 import {
   COLOR_MODE_OPTIONS,
@@ -677,14 +666,14 @@ const snackText = ref('')
 
 const handles = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w']
 
-const cardTypes = [
-  { type: 'metric', title: '数字卡片', icon: 'mdi-numeric' },
-  { type: 'chart', title: '图表卡片', icon: 'mdi-chart-bar' },
-  { type: 'table', title: '表格卡片', icon: 'mdi-table' },
-  { type: 'text', title: '文本卡片', icon: 'mdi-text-box-outline' },
-  { type: 'image', title: '图像卡片', icon: 'mdi-image-outline' },
-  { type: 'param', title: '参数输入', icon: 'mdi-form-textbox' },
-]
+const cardTypes = computed(() => [
+  { type: 'metric', title: t('数字卡片'), icon: 'mdi-numeric' },
+  { type: 'chart', title: t('图表卡片'), icon: 'mdi-chart-bar' },
+  { type: 'table', title: t('表格卡片'), icon: 'mdi-table' },
+  { type: 'text', title: t('文本卡片'), icon: 'mdi-text-box-outline' },
+  { type: 'image', title: t('图像卡片'), icon: 'mdi-image-outline' },
+  { type: 'param', title: t('参数输入'), icon: 'mdi-form-textbox' },
+])
 
 /// Parameters of this dashboard's project — the only ones a card can bind to.
 const projectParameterNames = computed(() =>
@@ -722,11 +711,11 @@ function pickParameter(name: string | null) {
   markDirty()
 }
 
-const paramInputOptions = [
-  { title: '文本输入', value: 'text' },
-  { title: '下拉选择', value: 'select' },
-  { title: '日期', value: 'date' },
-]
+const paramInputOptions = computed(() => [
+  { title: t('文本输入'), value: 'text' },
+  { title: t('下拉选择'), value: 'select' },
+  { title: t('日期'), value: 'date' },
+])
 
 function setParamOptions(value: unknown) {
   const card = selectedCard.value
@@ -738,38 +727,40 @@ function setParamOptions(value: unknown) {
   markDirty()
 }
 
-const chartTypeOptions = [
-  { title: '柱状图', value: 'bar' },
-  { title: '横向柱状图', value: 'barh' },
-  { title: '折线图', value: 'line' },
-  { title: '面积图', value: 'area' },
-  { title: '饼图', value: 'pie' },
-  { title: '环形图', value: 'donut' },
-  { title: '散点图', value: 'scatter' },
-  { title: '气泡图', value: 'bubble' },
-  { title: '瀑布图', value: 'waterfall' },
-  { title: '漏斗图', value: 'funnel' },
-  { title: '仪表盘', value: 'gauge' },
-  { title: '矩形树图', value: 'treemap' },
-  { title: '热力图', value: 'heatmap' },
-]
-const freezeOptions = [
-  { title: '不冻结', value: 0 },
-  { title: '冻结第 1 列', value: 1 },
-  { title: '冻结前 2 列', value: 2 },
-  { title: '冻结前 3 列', value: 3 },
-  { title: '冻结前 4 列', value: 4 },
-  { title: '冻结前 5 列', value: 5 },
-]
-const alignOptions = [
-  { title: '左对齐', value: 'left' },
-  { title: '居中', value: 'center' },
-  { title: '右对齐', value: 'right' },
-]
-const fitOptions = [
-  { title: '裁剪填满', value: 'cover' },
-  { title: '完整显示', value: 'contain' },
-]
+const chartTypeOptions = computed(() => [
+  { title: t('柱状图'), value: 'bar' },
+  { title: t('横向柱状图'), value: 'barh' },
+  { title: t('折线图'), value: 'line' },
+  { title: t('面积图'), value: 'area' },
+  { title: t('饼图'), value: 'pie' },
+  { title: t('环形图'), value: 'donut' },
+  { title: t('散点图'), value: 'scatter' },
+  { title: t('气泡图'), value: 'bubble' },
+  { title: t('瀑布图'), value: 'waterfall' },
+  { title: t('漏斗图'), value: 'funnel' },
+  { title: t('仪表盘'), value: 'gauge' },
+  { title: t('矩形树图'), value: 'treemap' },
+  { title: t('热力图'), value: 'heatmap' },
+])
+const freezeOptions = computed(() => [
+  { title: t('不冻结'), value: 0 },
+  { title: t('冻结第 1 列'), value: 1 },
+  { title: t('冻结前 2 列'), value: 2 },
+  { title: t('冻结前 3 列'), value: 3 },
+  { title: t('冻结前 4 列'), value: 4 },
+  { title: t('冻结前 5 列'), value: 5 },
+])
+const alignOptions = computed(() => [
+  { title: t('左对齐'), value: 'left' },
+  { title: t('居中'), value: 'center' },
+  { title: t('右对齐'), value: 'right' },
+])
+const fitOptions = computed(() => [
+  { title: t('裁剪填满'), value: 'cover' },
+  { title: t('完整显示'), value: 'contain' },
+])
+const colorModeOptions = computed(() => COLOR_MODE_OPTIONS.map((option) => ({ ...option, title: t(option.title) })))
+const fontFamilyOptions = computed(() => FONT_FAMILY_OPTIONS.map((option) => ({ ...option, title: t(option.title) })))
 
 const metricOptions = computed(() =>
   (state.value?.metrics || []).map((m: any) => ({ title: `${m.name}（${m.id}）`, value: m.id })),
@@ -794,6 +785,16 @@ const currentCanvas = computed(() => {
 const selectedCard = computed(() => {
   const cards = currentCanvas.value?.cards || []
   return cards.find((c: any) => c.id === selectedCardId.value) || null
+})
+
+/// Enum defaults display “All” while the dashboard still stores the API sentinel “全部”.
+const selectedParamDefault = computed({
+  get: () => parameterOptionTitle(selectedCard.value?.paramDefault || ''),
+  set: (value: unknown) => {
+    if (!selectedCard.value) return
+    const text = String(value ?? '').trim()
+    selectedCard.value.paramDefault = !text ? '' : (text === t('全部') ? ALL_VALUE : text)
+  },
 })
 
 /// Scatter / bubble charts take their points from a table, not from a metric series.
@@ -884,7 +885,7 @@ function cardBoxStyle(card: any) {
 }
 
 function typeLabel(type: string) {
-  return cardTypes.find((t) => t.type === type)?.title || type
+  return cardTypes.value.find((t) => t.type === type)?.title || type
 }
 
 function imageUrl(name: string) {
@@ -1053,7 +1054,7 @@ async function load() {
     fitCanvas()
     await loadData(undefined, true)
   } catch (e: any) {
-    notify(e?.message || '加载看板失败')
+    notify(e?.message || t('加载看板失败'))
   } finally {
     loading.value = false
     await nextTick()
@@ -1125,7 +1126,7 @@ async function loadData(cardIds?: string[], refresh = false) {
     cardData.value = cardIds?.length ? { ...cardData.value, ...cards } : cards
   } catch (e: any) {
     if (!cardIds?.length) cardData.value = {}
-    notify(e?.message || '数据加载失败')
+    notify(e?.message || t('数据加载失败'))
   } finally {
     dataLoading.value = false
     for (const id of touched) delete cardLoading.value[id]
@@ -1203,11 +1204,11 @@ async function save(silent = false) {
       selectedCanvasId.value = saved.canvases[0]?.id || ''
     }
     dirty.value = false
-    if (!silent) notify('已保存')
+    if (!silent) notify(t('已保存'))
     await loadData(undefined, true)
     return true
   } catch (e: any) {
-    notify(e?.message || '保存失败')
+    notify(e?.message || t('保存失败'))
     return false
   } finally {
     saving.value = false
@@ -1224,7 +1225,7 @@ async function exportFile(format: 'html' | 'pdf' | 'png', all: boolean) {
     const res = await fetch(url, { credentials: 'include' })
     if (!res.ok) {
       const data = await res.json().catch(() => null)
-      throw new Error(data?.error || `导出失败：${res.status}`)
+      throw new Error(data?.error || t('导出失败：{status}', { status: res.status }))
     }
     const blob = await res.blob()
     const link = document.createElement('a')
@@ -1234,9 +1235,9 @@ async function exportFile(format: 'html' | 'pdf' | 'png', all: boolean) {
     link.click()
     link.remove()
     setTimeout(() => URL.revokeObjectURL(link.href), 4000)
-    notify('文件已生成')
+    notify(t('文件已生成'))
   } catch (e: any) {
-    notify(e?.message || '导出失败')
+    notify(e?.message || t('导出失败'))
   } finally {
     exporting.value = false
   }
@@ -1250,7 +1251,7 @@ function selectCanvas(id: string) {
 
 function addCanvas() {
   const index = dashboard.value.canvases.length + 1
-  const canvas = { id: newId('canvas'), name: `画布 ${index}`, isStart: false, cards: [] }
+  const canvas = { id: newId('canvas'), name: t('画布 {index}', { index }), isStart: false, cards: [] }
   dashboard.value.canvases.push(canvas)
   selectedCanvasId.value = canvas.id
   selectedCardId.value = ''
@@ -1259,7 +1260,7 @@ function addCanvas() {
 
 function deleteCanvas() {
   if (dashboard.value.canvases.length <= 1) return
-  if (!confirm(`删除画布「${currentCanvas.value.name}」？画布上的卡片会一起删除。`)) return
+  if (!confirm(t('删除画布「{name}」？画布上的卡片会一起删除。', { name: currentCanvas.value.name }))) return
   const index = dashboard.value.canvases.findIndex((c: any) => c.id === currentCanvas.value.id)
   dashboard.value.canvases.splice(index, 1)
   if (!dashboard.value.canvases.some((c: any) => c.isStart)) dashboard.value.canvases[0].isStart = true
@@ -1344,12 +1345,12 @@ const canvasBackgroundMode = computed<ColorMode>({
 
 function addCard(type: string) {
   const defaults: Record<string, any> = {
-    metric: { w: 300, h: 170, title: '指标', valueSize: 44 },
-    chart: { w: 560, h: 340, title: '图表', chartType: 'bar' },
-    table: { w: 600, h: 380, title: '表格', maxRows: 12, fontSize: 12 },
-    text: { w: 360, h: 150, title: '', text: '在右侧属性面板编辑文本', fontSize: 16 },
-    image: { w: 340, h: 220, title: '图片' },
-    param: { w: 240, h: 110, title: '', paramLabel: '参数', paramName: '', paramInput: 'text', paramDefault: '' },
+    metric: { w: 300, h: 170, title: t('指标'), valueSize: 44 },
+    chart: { w: 560, h: 340, title: t('图表'), chartType: 'bar' },
+    table: { w: 600, h: 380, title: t('表格'), maxRows: 12, fontSize: 12 },
+    text: { w: 360, h: 150, title: '', text: t('在右侧属性面板编辑文本'), fontSize: 16 },
+    image: { w: 340, h: 220, title: t('图片') },
+    param: { w: 240, h: 110, title: '', paramLabel: t('参数'), paramName: '', paramInput: 'text', paramDefault: '' },
   }
   const config = defaults[type] || defaults.text
   const spot = findSpot(config.w, config.h)
@@ -1538,11 +1539,11 @@ async function onImageSelected(event: Event) {
     body.append('file', file)
     const res = await fetch('/api/dashboard-images', { method: 'POST', body, credentials: 'include' })
     const data = await res.json().catch(() => null)
-    if (!res.ok) throw new Error(data?.error || '上传失败')
+    if (!res.ok) throw new Error(data?.error || t('上传失败'))
     selectedCard.value.imageName = data.name
     markDirty()
   } catch (e: any) {
-    notify(e?.message || '图片上传失败')
+    notify(e?.message || t('图片上传失败'))
   } finally {
     uploading.value = false
   }
@@ -1592,7 +1593,7 @@ function goBack() {
 }
 
 onBeforeRouteLeave(() => {
-  if (dirty.value && !confirm('有未保存的修改，确定离开？')) return false
+  if (dirty.value && !confirm(t('有未保存的修改，确定离开？'))) return false
 })
 
 onMounted(() => {

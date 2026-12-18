@@ -1,7 +1,13 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { t } from '../i18n'
 
 export const ALL_PROJECTS = '全部项目'
+
+/// Display label for the project filter (keeps the stored sentinel value unchanged).
+export function projectFilterTitle(value: string) {
+  return value === ALL_PROJECTS ? t('全部项目') : value
+}
 
 /// Shared project filter for the list pages: the dropdown is bound to ?project=<name> so the
 /// sidebar tree, the browser URL and the page state stay in sync (refresh / share / back all work).

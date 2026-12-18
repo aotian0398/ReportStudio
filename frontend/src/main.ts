@@ -10,16 +10,25 @@ import './styles/glass.css'
 import { createVuetify } from 'vuetify'
 import * as components from 'vuetify/components'
 import * as directives from 'vuetify/directives'
+import { en, zhHans } from 'vuetify/locale'
 import { applyCssTheme, loadStoredMode, loadStoredPrimary, makeTheme, systemPrefersDark } from './lib/theme'
+import { installI18n, localeMeta } from './i18n'
 
 const initialMode = loadStoredMode()
 const initialDark = initialMode === 'dark' || (initialMode === 'system' && systemPrefersDark())
 const initialPrimary = loadStoredPrimary()
 applyCssTheme(initialPrimary, initialDark)
 
+const initialLocale = localeMeta()
+
 const vuetify = createVuetify({
   components,
   directives,
+  locale: {
+    locale: initialLocale.vuetify || 'en',
+    fallback: 'en',
+    messages: { en, zhHans },
+  },
   theme: {
     defaultTheme: initialDark ? 'dark' : 'light',
     themes: {
@@ -79,4 +88,6 @@ const vuetify = createVuetify({
   },
 })
 
-createApp(App).use(createPinia()).use(router).use(vuetify).mount('#app')
+const app = createApp(App)
+installI18n(app)
+app.use(createPinia()).use(router).use(vuetify).mount('#app')

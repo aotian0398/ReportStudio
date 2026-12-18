@@ -2,12 +2,12 @@
   <div class="rs-page">
     <div class="rs-page-header">
       <div>
-        <h1 class="rs-page-title">表格</h1>
-        <p class="rs-page-subtitle">支持 SQL 模式与基础结构化配置（分组 / 排序 / 列等），复杂关联可使用 JSON 编辑。</p>
+        <h1 class="rs-page-title">{{ $t('表格') }}</h1>
+        <p class="rs-page-subtitle">{{ $t('支持 SQL 模式与基础结构化配置（分组 / 排序 / 列等），复杂关联可使用 JSON 编辑。') }}</p>
       </div>
       <div class="rs-page-actions">
-        <v-btn variant="outlined" prepend-icon="mdi-refresh" :loading="loading" @click="load">刷新</v-btn>
-        <v-btn color="primary" prepend-icon="mdi-plus" @click="openNew">新增表格</v-btn>
+        <v-btn variant="outlined" prepend-icon="mdi-refresh" :loading="loading" @click="load">{{ $t('刷新') }}</v-btn>
+        <v-btn color="primary" prepend-icon="mdi-plus" @click="openNew">{{ $t('新增表格') }}</v-btn>
       </div>
     </div>
 
@@ -15,8 +15,8 @@
       <div class="rs-search-row">
         <v-select
           v-model="projectFilter"
-          :items="projectOptions"
-          label="按项目筛选"
+          :items="projectOptions" :item-title="projectFilterTitle"
+          :label="$t('按项目筛选')"
           density="compact"
           variant="outlined"
           hide-details
@@ -26,8 +26,8 @@
         />
         <v-text-field
           v-model="keyword"
-          label="搜索表格"
-          placeholder="名称、ID 或说明"
+          :label="$t('搜索表格')"
+          :placeholder="$t('名称、ID 或说明')"
           density="compact"
           variant="outlined"
           hide-details
@@ -36,14 +36,14 @@
           class="rs-search-input"
         />
         <v-spacer />
-        <span class="rs-count">共 <b>{{ filteredTables.length }}</b> 个表格</span>
+        <span class="rs-count">{{ $t('共') }} <b>{{ filteredTables.length }}</b> {{ $t('个表格') }}</span>
       </div>
     </div>
 
     <v-card class="rs-list-card">
       <v-card-title class="rs-table-toolbar">
-        <span>表格列表</span>
-        <v-btn size="small" color="primary" variant="flat" prepend-icon="mdi-plus" @click="openNew">新增表格</v-btn>
+        <span>{{ $t('表格列表') }}</span>
+        <v-btn size="small" color="primary" variant="flat" prepend-icon="mdi-plus" @click="openNew">{{ $t('新增表格') }}</v-btn>
       </v-card-title>
       <v-card-text>
         <v-progress-linear v-if="loading" indeterminate color="primary" rounded />
@@ -52,19 +52,19 @@
           <div class="rs-empty-icon">
             <v-icon icon="mdi-table-plus" size="30" />
           </div>
-          <div class="rs-empty-title">{{ keyword || projectFilter !== '全部项目' ? '没有匹配的表格' : '还没有表格' }}</div>
-          <div class="rs-empty-text">把常用的筛选、分组汇总或 SQL 结果保存成表格，即可在多个模板中重复引用。</div>
-          <v-btn class="mt-4" color="primary" prepend-icon="mdi-plus" @click="openNew">新增表格</v-btn>
+          <div class="rs-empty-title">{{ keyword || projectFilter !== '全部项目' ? $t('没有匹配的表格') : $t('还没有表格') }}</div>
+          <div class="rs-empty-text">{{ $t('把常用的筛选、分组汇总或 SQL 结果保存成表格，即可在多个模板中重复引用。') }}</div>
+          <v-btn class="mt-4" color="primary" prepend-icon="mdi-plus" @click="openNew">{{ $t('新增表格') }}</v-btn>
         </div>
         <v-table v-else>
           <thead>
             <tr>
-              <th style="min-width: 250px">名称</th>
+              <th style="min-width: 250px">{{ $t('名称') }}</th>
               <th style="width: 160px">ID</th>
-              <th style="width: 120px">项目</th>
-              <th style="width: 100px">类型</th>
-              <th style="min-width: 200px">说明</th>
-              <th style="width: 200px">操作</th>
+              <th style="width: 120px">{{ $t('项目') }}</th>
+              <th style="width: 100px">{{ $t('类型') }}</th>
+              <th style="min-width: 200px">{{ $t('说明') }}</th>
+              <th style="width: 200px">{{ $t('操作') }}</th>
             </tr>
           </thead>
           <tbody>
@@ -76,7 +76,7 @@
                   </div>
                   <div style="min-width: 0">
                     <div class="name">{{ t.name }}</div>
-                    <div class="sub">{{ t.groupBy ? `按 ${t.groupBy} 分组` : t.sql ? 'SQL 结果集' : '明细结果集' }}</div>
+                    <div class="sub">{{ t.groupBy ? $t('按 {field} 分组', { field: t.groupBy }) : t.sql ? $t('SQL 结果集') : $t('明细结果集') }}</div>
                   </div>
                 </div>
               </td>
@@ -87,12 +87,12 @@
               <td>
                 <v-chip size="small" variant="tonal" :color="tableTypeColor(t)">{{ tableType(t) }}</v-chip>
               </td>
-              <td class="text-medium-emphasis">{{ t.description || '暂无' }}</td>
+              <td class="text-medium-emphasis">{{ t.description || $t('暂无') }}</td>
               <td>
                 <div class="rs-row-actions">
-                  <v-btn size="small" variant="text" prepend-icon="mdi-eye-outline" @click="preview(t)">预览</v-btn>
-                  <v-btn size="small" variant="text" prepend-icon="mdi-pencil-outline" @click="openEdit(t)">编辑</v-btn>
-                  <v-btn size="small" variant="text" icon="mdi-folder-outline" title="移动到文件夹" @click="askFolder(t)" />
+                  <v-btn size="small" variant="text" prepend-icon="mdi-eye-outline" @click="preview(t)">{{ $t('预览') }}</v-btn>
+                  <v-btn size="small" variant="text" prepend-icon="mdi-pencil-outline" @click="openEdit(t)">{{ $t('编辑') }}</v-btn>
+                  <v-btn size="small" variant="text" icon="mdi-folder-outline" :title="$t('移动到文件夹')" @click="askFolder(t)" />
                   <v-btn size="small" variant="text" color="error" icon="mdi-delete-outline" @click="remove(t)" />
                 </div>
               </td>
@@ -106,9 +106,7 @@
       <v-card>
         <v-card-title>
           <div class="dialog-title-row">
-            <div>
-              表格预览
-              <div class="dialog-subtitle">{{ previewTitle }}</div>
+            <div> {{ $t('表格预览') }} <div class="dialog-subtitle">{{ previewTitle }}</div>
             </div>
             <v-btn variant="text" icon="mdi-close" size="small" @click="previewOpen = false" />
           </div>
@@ -120,11 +118,8 @@
           </v-alert>
           <div v-else-if="previewData">
             <div class="d-flex align-center justify-between flex-wrap ga-2 mb-3">
-              <span class="rs-count">
-                共 <b>{{ previewData.totalRows ?? 0 }}</b> 行，当前显示前
-                <b>{{ (previewData.rows || []).length }}</b> 行
-              </span>
-              <v-chip size="x-small" variant="tonal" color="primary">{{ (previewData.columns || []).length }} 列</v-chip>
+              <span class="rs-count"> {{ $t('共') }} <b>{{ previewData.totalRows ?? 0 }}</b> {{ $t('行，当前显示前') }} <b>{{ (previewData.rows || []).length }}</b> {{ $t('行') }} </span>
+              <v-chip size="x-small" variant="tonal" color="primary">{{ (previewData.columns || []).length }} {{ $t('列') }}</v-chip>
             </div>
             <div class="preview-scroll">
               <v-table density="compact" class="preview-table">
@@ -153,9 +148,9 @@
         </v-card-text>
         <v-card-actions>
           <v-spacer />
-          <v-btn variant="outlined" prepend-icon="mdi-microsoft-excel" :loading="exporting" @click="exportPreview('xlsx')">导出 Excel</v-btn>
-          <v-btn variant="outlined" prepend-icon="mdi-file-delimited-outline" :loading="exporting" @click="exportPreview('csv')">导出 CSV</v-btn>
-          <v-btn variant="text" @click="previewOpen = false">关闭</v-btn>
+          <v-btn variant="outlined" prepend-icon="mdi-microsoft-excel" :loading="exporting" @click="exportPreview('xlsx')">{{ $t('导出 Excel') }}</v-btn>
+          <v-btn variant="outlined" prepend-icon="mdi-file-delimited-outline" :loading="exporting" @click="exportPreview('csv')">{{ $t('导出 CSV') }}</v-btn>
+          <v-btn variant="text" @click="previewOpen = false">{{ $t('关闭') }}</v-btn>
         </v-card-actions>
       </v-card>
     </v-dialog>
@@ -165,30 +160,30 @@
         <v-card-title>
           <div class="dialog-title-row">
             <div>
-              {{ editing ? '编辑表格' : '新增表格' }}
-              <div class="dialog-subtitle">配置明细、分组汇总或 SQL 结果集，保存后可在模板中引用。</div>
+              {{ editing ? $t('编辑表格') : $t('新增表格') }}
+              <div class="dialog-subtitle">{{ $t('配置明细、分组汇总或 SQL 结果集，保存后可在模板中引用。') }}</div>
             </div>
             <v-btn variant="text" icon="mdi-close" size="small" @click="modalOpen = false" />
           </div>
         </v-card-title>
         <v-card-text>
           <v-btn-toggle v-model="mode" mandatory divided density="compact" class="mb-4">
-            <v-btn value="structured" prepend-icon="mdi-table-cog">结构化</v-btn>
+            <v-btn value="structured" prepend-icon="mdi-table-cog">{{ $t('结构化') }}</v-btn>
             <v-btn value="sql" prepend-icon="mdi-console">SQL</v-btn>
           </v-btn-toggle>
 
           <div class="rs-form-grid">
-            <v-text-field v-model="form.name" label="名称" class="mb-2" />
-            <v-text-field v-model="form.id" label="ID（字母数字_-）" :disabled="editing" placeholder="tbl_xxx" class="mb-2" />
-            <v-select v-model="form.project" :items="projectChoices" label="所属项目" density="compact" variant="outlined" hide-details class="mb-2" />
-            <v-text-field v-model="form.description" label="说明（可选）" class="mb-2" />
+            <v-text-field v-model="form.name" :label="$t('名称')" class="mb-2" />
+            <v-text-field v-model="form.id" :label="$t('ID（字母数字_-）')" :disabled="editing" placeholder="tbl_xxx" class="mb-2" />
+            <v-select v-model="form.project" :items="projectChoices" :label="$t('所属项目')" density="compact" variant="outlined" hide-details class="mb-2" />
+            <v-text-field v-model="form.description" :label="$t('说明（可选）')" class="mb-2" />
             <v-combobox
               v-model="form.numberFormat"
               :items="formatOptions"
               item-title="title"
               item-value="value"
               :return-object="false"
-              label="数字列默认格式（可留空）"
+              :label="$t('数字列默认格式（可留空）')"
               placeholder="#,##0.##"
               density="compact"
               variant="outlined"
@@ -205,7 +200,7 @@
                 :items="sourceKindOptions"
                 item-title="title"
                 item-value="value"
-                label="主来源类型"
+                :label="$t('主来源类型')"
                 class="mb-2"
                 @update:model-value="onBaseSourceChange"
               />
@@ -214,26 +209,26 @@
                 :items="sourceOptions(form.sourceKind)"
                 item-title="name"
                 item-value="id"
-                label="主来源"
+                :label="$t('主来源')"
                 class="mb-2"
                 @update:model-value="onBaseSourceChange"
               />
-              <v-text-field v-model="form.groupBy" label="分组字段（可选，留空为明细）" class="mb-2" />
-              <v-text-field v-model="form.orderBy" label="排序字段（可选）" class="mb-2" />
-              <v-text-field v-model.number="form.limit" label="限制行数（可选）" type="number" class="mb-2" />
+              <v-text-field v-model="form.groupBy" :label="$t('分组字段（可选，留空为明细）')" class="mb-2" />
+              <v-text-field v-model="form.orderBy" :label="$t('排序字段（可选）')" class="mb-2" />
+              <v-text-field v-model.number="form.limit" :label="$t('限制行数（可选）')" type="number" class="mb-2" />
             </div>
-            <v-checkbox v-model="form.descending" label="按排序字段倒序" density="compact" hide-details class="mb-3" />
+            <v-checkbox v-model="form.descending" :label="$t('按排序字段倒序')" density="compact" hide-details class="mb-3" />
 
             <div class="rs-form-section">
-              <div class="rs-form-section-title">列定义（可选）</div>
+              <div class="rs-form-section-title">{{ $t('列定义（可选）') }}</div>
               <div v-for="(col, idx) in form.columns" :key="idx" class="d-flex ga-2 mb-2 flex-wrap align-center">
-                <v-text-field v-model="col.name" label="列名" density="compact" variant="outlined" hide-details style="max-width: 140px" />
+                <v-text-field v-model="col.name" :label="$t('列名')" density="compact" variant="outlined" hide-details style="max-width: 140px" />
                 <v-select
                   v-model="col.kind"
                   :items="columnKindOptions"
                   item-title="title"
                   item-value="value"
-                  label="类型"
+                  :label="$t('类型')"
                   density="compact"
                   variant="outlined"
                   hide-details
@@ -242,8 +237,8 @@
                 <v-text-field
                   v-if="col.kind === 'expression'"
                   v-model="col.expression"
-                  label="表达式"
-                  placeholder="[合格数] / ifnull([总数], 1)"
+                  :label="$t('表达式')"
+                  :placeholder="$t('[合格数] / ifnull([总数], 1)')"
                   density="compact"
                   variant="outlined"
                   hide-details
@@ -251,8 +246,8 @@
                   style="min-width: 220px"
                 />
                 <template v-else>
-                  <v-text-field v-model="col.field" label="字段" density="compact" variant="outlined" hide-details style="max-width: 140px" />
-                  <v-text-field v-if="col.kind === 'agg'" v-model="col.agg" label="聚合" density="compact" variant="outlined" hide-details style="max-width: 120px" />
+                  <v-text-field v-model="col.field" :label="$t('字段')" density="compact" variant="outlined" hide-details style="max-width: 140px" />
+                  <v-text-field v-if="col.kind === 'agg'" v-model="col.agg" :label="$t('聚合')" density="compact" variant="outlined" hide-details style="max-width: 120px" />
                 </template>
                 <v-combobox
                   v-model="col.format"
@@ -260,7 +255,7 @@
                   item-title="title"
                   item-value="value"
                   :return-object="false"
-                  label="格式"
+                  :label="$t('格式')"
                   density="compact"
                   variant="outlined"
                   hide-details
@@ -270,7 +265,7 @@
                 <v-text-field
                   v-model.number="col.width"
                   type="number"
-                  label="列宽(px)"
+                  :label="$t('列宽(px)')"
                   density="compact"
                   variant="outlined"
                   hide-details
@@ -289,7 +284,7 @@
                   size="small"
                   variant="text"
                   icon="mdi-arrow-up"
-                  title="上移"
+                  :title="$t('上移')"
                   :disabled="idx === 0"
                   @click="moveColumn(idx, -1)"
                 />
@@ -297,40 +292,28 @@
                   size="small"
                   variant="text"
                   icon="mdi-arrow-down"
-                  title="下移"
+                  :title="$t('下移')"
                   :disabled="idx === form.columns.length - 1"
                   @click="moveColumn(idx, 1)"
                 />
                 <v-btn size="small" variant="text" color="error" icon="mdi-delete-outline" @click="form.columns.splice(idx, 1)" />
               </div>
-              <v-btn size="small" variant="outlined" prepend-icon="mdi-plus" @click="addColumn">添加列</v-btn>
-              <div class="text-caption rs-muted mt-1">列的先后顺序就是输出顺序，用每行的 ↑ / ↓ 调整（例如把「年网格」上移到「周被动」后面）。</div>
-              <div class="text-caption rs-muted mt-2">
-                格式留空时数字列使用表级默认（未设置则是 <code>#,##0.##</code>）；填 <code>0.##</code> 或
-                <code>0</code> 可去掉千分位，日期可填 <code>yyyy-MM-dd</code>。
+              <v-btn size="small" variant="outlined" prepend-icon="mdi-plus" @click="addColumn">{{ $t('添加列') }}</v-btn>
+              <div class="text-caption rs-muted mt-1">{{ $t('列的先后顺序就是输出顺序，用每行的 ↑ / ↓ 调整（例如把「年网格」上移到「周被动」后面）。') }}</div>
+              <div class="text-caption rs-muted mt-2"> {{ $t('格式留空时数字列使用表级默认（未设置则是') }} <code>#,##0.##</code>{{ $t('）；填') }} <code>0.##</code> {{ $t('或') }} <code>0</code> {{ $t('可去掉千分位，日期可填') }} <code>yyyy-MM-dd</code>。
               </div>
-              <div class="text-caption rs-muted mt-1">
-                在 Word 模板的单元格标签后加 <code>color:</code> / <code>rank:</code> 可条件着色，
-                例如 <code v-pre>{{t:表格.列名|rank:top3=red,bottom3=green}}</code>、
+              <div class="text-caption rs-muted mt-1"> {{ $t('在 Word 模板的单元格标签后加') }} <code>color:</code> / <code>rank:</code> {{ $t('可条件着色， 例如') }} <code v-pre>{{t:表格.列名|rank:top3=red,bottom3=green}}</code>、
                 <code v-pre>{{t:表格.列名|color:&gt;100=red,&lt;50=green|0.00}}</code>。
               </div>
-              <div class="text-caption rs-muted mt-1">
-                类型选「表达式」可加计算列：用 <code>[列名]</code> 引用本表已定义的列，支持
-                <code>+ - * / %</code> 与数学 <code>abs / round / floor / ceil / sqrt / min / max</code>、
-                逻辑 <code>if / ifnull / coalesce / isnull / gt / lt / gte / lte / eq / neq</code>、
-                文本 <code>concat / len / trim / lower / upper / left / right / replace / substring / split_part / strpos / starts_with</code>、
-                日期 <code>today / now / year / month / day / last_day / date_trunc / date_add / date_sub / date_diff</code>。
-                例：<code>date_diff([登记日期], today(), "day")</code>、<code>substring([工单号], 1, 4)</code>。
-                例：合格率（0 到 1 小数）<code>[合格数] / ifnull([总数], 1)</code>，格式填 <code>0.00%</code>；
-                若想直接算成百分数（如 93.5），表达式后面 <code>* 100</code>、格式填 <code>0.0</code>。
+              <div class="text-caption rs-muted mt-1"> {{ $t('类型选「表达式」可加计算列：用') }} <code>[列名]</code> {{ $t('引用本表已定义的列，支持') }} <code>+ - * / %</code> {{ $t('与数学') }} <code>abs / round / floor / ceil / sqrt / min / max</code>{{ $t('、 逻辑') }} <code>if / ifnull / coalesce / isnull / gt / lt / gte / lte / eq / neq</code>{{ $t('、 文本') }} <code>concat / len / trim / lower / upper / left / right / replace / substring / split_part / strpos / starts_with</code>{{ $t('、 日期') }} <code>today / now / year / month / day / last_day / date_trunc / date_add / date_sub / date_diff</code>{{ $t('。 例：') }}<code>date_diff([登记日期], today(), "day")</code>、<code>substring([工单号], 1, 4)</code>{{ $t('。 例：合格率（0 到 1 小数）') }}<code>[合格数] / ifnull([总数], 1)</code>{{ $t('，格式填') }} <code>0.00%</code>{{ $t('； 若想直接算成百分数（如 93.5），表达式后面') }} <code>* 100</code>{{ $t('、格式填') }} <code>0.0</code>。
               </div>
             </div>
 
             <div class="rs-form-section">
-              <div class="rs-form-section-title">汇总行（可选）</div>
+              <div class="rs-form-section-title">{{ $t('汇总行（可选）') }}</div>
               <v-checkbox
                 v-model="form.summaryEnabled"
-                label="在表格里加一行汇总（合计）"
+                :label="$t('在表格里加一行汇总（合计）')"
                 density="compact"
                 hide-details
                 class="mb-2"
@@ -342,7 +325,7 @@
                     :items="summaryPositionOptions"
                     item-title="title"
                     item-value="value"
-                    label="位置"
+                    :label="$t('位置')"
                     density="compact"
                     variant="outlined"
                     hide-details
@@ -350,7 +333,7 @@
                   />
                   <v-text-field
                     v-model="form.summaryLabel"
-                    label="标签（如 合计）"
+                    :label="$t('标签（如 合计）')"
                     density="compact"
                     variant="outlined"
                     hide-details
@@ -359,14 +342,14 @@
                   <v-select
                     v-model="form.summaryLabelColumn"
                     :items="columnNameOptions"
-                    label="标签所在列"
+                    :label="$t('标签所在列')"
                     density="compact"
                     variant="outlined"
                     hide-details
                     clearable
                     style="max-width: 180px"
                   />
-                  <v-checkbox v-model="form.summaryBold" label="加粗" density="compact" hide-details />
+                  <v-checkbox v-model="form.summaryBold" :label="$t('加粗')" density="compact" hide-details />
                 </div>
                 <div
                   v-for="(cell, idx) in form.summaryCells"
@@ -376,7 +359,7 @@
                   <v-select
                     v-model="cell.name"
                     :items="columnNameOptions"
-                    label="列"
+                    :label="$t('列')"
                     density="compact"
                     variant="outlined"
                     hide-details
@@ -387,7 +370,7 @@
                     :items="summaryAggOptions"
                     item-title="title"
                     item-value="value"
-                    label="方式"
+                    :label="$t('方式')"
                     density="compact"
                     variant="outlined"
                     hide-details
@@ -396,8 +379,8 @@
                   <v-text-field
                     v-if="cell.agg === 'expression'"
                     v-model="cell.expression"
-                    label="表达式"
-                    placeholder='sum("合格数") / sum("送检数")'
+                    :label="$t('表达式')"
+                    :placeholder="$t('sum(&quot;合格数&quot;) / sum(&quot;送检数&quot;)')"
                     density="compact"
                     variant="outlined"
                     hide-details
@@ -406,7 +389,7 @@
                   <v-text-field
                     v-if="cell.agg === 'text'"
                     v-model="cell.text"
-                    label="文本"
+                    :label="$t('文本')"
                     density="compact"
                     variant="outlined"
                     hide-details
@@ -420,19 +403,13 @@
                     @click="form.summaryCells.splice(idx, 1)"
                   />
                 </div>
-                <v-btn size="small" variant="outlined" prepend-icon="mdi-plus" @click="addSummaryCell">
-                  添加汇总列
-                </v-btn>
-                <div class="text-caption rs-muted mt-2">
-                  汇总行在排序和行数限制之后插入，不占数据行的名额；没有单独配置的数字列默认求和，
-                  <strong>表达式列按同一表达式用各列的合计值重算</strong>（例如合格率 = 合格数合计 / 总数合计，
-                  而不是把每行的比率相加）。需要其它行为时，给该列单独选聚合方式 / 表达式 / 文本即可。
-                </div>
+                <v-btn size="small" variant="outlined" prepend-icon="mdi-plus" @click="addSummaryCell"> {{ $t('添加汇总列') }} </v-btn>
+                <div class="text-caption rs-muted mt-2"> {{ $t('汇总行在排序和行数限制之后插入，不占数据行的名额；没有单独配置的数字列默认求和，') }} <strong>{{ $t('表达式列按同一表达式用各列的合计值重算') }}</strong>{{ $t('（例如合格率 = 合格数合计 / 总数合计， 而不是把每行的比率相加）。需要其它行为时，给该列单独选聚合方式 / 表达式 / 文本即可。') }} </div>
               </template>
             </div>
 
             <div class="rs-form-section">
-              <div class="rs-form-section-title">关联（可选，可加多个）</div>
+              <div class="rs-form-section-title">{{ $t('关联（可选，可加多个）') }}</div>
               <div v-for="(join, idx) in form.joins" :key="idx" class="mb-3">
                 <div class="d-flex ga-2 flex-wrap align-center mb-2">
                   <v-select
@@ -440,7 +417,7 @@
                     :items="sourceKindOptions"
                     item-title="title"
                     item-value="value"
-                    label="类型"
+                    :label="$t('类型')"
                     density="compact"
                     variant="outlined"
                     hide-details
@@ -452,7 +429,7 @@
                     :items="sourceOptions(join.kind)"
                     item-title="name"
                     item-value="id"
-                    label="关联来源"
+                    :label="$t('关联来源')"
                     density="compact"
                     variant="outlined"
                     hide-details
@@ -461,7 +438,7 @@
                   />
                   <v-text-field
                     v-model="join.alias"
-                    label="别名（留空用来源 ID）"
+                    :label="$t('别名（留空用来源 ID）')"
                     density="compact"
                     variant="outlined"
                     hide-details
@@ -472,7 +449,7 @@
                     :items="joinTypeOptions"
                     item-title="title"
                     item-value="value"
-                    label="关联方式"
+                    :label="$t('关联方式')"
                     density="compact"
                     variant="outlined"
                     hide-details
@@ -484,7 +461,7 @@
                   <v-combobox
                     v-model="join.left"
                     :items="baseColumns"
-                    label="主来源字段"
+                    :label="$t('主来源字段')"
                     density="compact"
                     variant="outlined"
                     hide-details
@@ -494,7 +471,7 @@
                   <v-combobox
                     v-model="join.right"
                     :items="join._columns || []"
-                    label="关联来源字段"
+                    :label="$t('关联来源字段')"
                     density="compact"
                     variant="outlined"
                     hide-details
@@ -502,19 +479,15 @@
                   />
                 </div>
               </div>
-              <v-btn size="small" variant="outlined" prepend-icon="mdi-plus" @click="addJoin">添加关联</v-btn>
-              <div class="text-caption rs-muted mt-2">
-                主来源和关联来源都可以是<strong>数据源</strong>或已保存的<strong>表格</strong>；按字段等值连接。
-                内连接只保留两边都匹配的行，左连接保留主来源全部行。关联来源的键若不唯一，结果行会变多（预览会提示）。
-              </div>
+              <v-btn size="small" variant="outlined" prepend-icon="mdi-plus" @click="addJoin">{{ $t('添加关联') }}</v-btn>
+              <div class="text-caption rs-muted mt-2"> {{ $t('主来源和关联来源都可以是') }}<strong>{{ $t('数据源') }}</strong>{{ $t('或已保存的') }}<strong>{{ $t('表格') }}</strong>{{ $t('；按字段等值连接。 内连接只保留两边都匹配的行，左连接保留主来源全部行。关联来源的键若不唯一，结果行会变多（预览会提示）。') }} </div>
             </div>
           </template>
 
           <template v-else>
             <div class="rs-form-section">
-              <div class="rs-form-section-title">选择数据源（SQL 中可引用）</div>
-              <div class="text-caption rs-muted mb-2">
-                勾选后即可在 SQL 里按 ID 引用，例如 <code>SELECT * FROM "ds_devices"</code>。
+              <div class="rs-form-section-title">{{ $t('选择数据源（SQL 中可引用）') }}</div>
+              <div class="text-caption rs-muted mb-2"> {{ $t('勾选后即可在 SQL 里按 ID 引用，例如') }} <code>SELECT * FROM "ds_devices"</code>。
               </div>
               <div class="d-flex flex-wrap ga-4">
                 <v-checkbox
@@ -543,12 +516,12 @@
           </template>
 
           <div class="rs-form-section">
-            <div class="rs-form-section-title">快照对比（可选）</div>
+            <div class="rs-form-section-title">{{ $t('快照对比（可选）') }}</div>
             <div class="rs-form-grid">
               <v-select
                 v-model="form.compareMode"
                 :items="compareModes"
-                label="对比方式"
+                :label="$t('对比方式')"
                 density="compact"
                 variant="outlined"
                 hide-details
@@ -556,7 +529,7 @@
               />
               <v-text-field
                 v-model="form.compareKey"
-                label="对齐键（默认分组字段）"
+                :label="$t('对齐键（默认分组字段）')"
                 density="compact"
                 variant="outlined"
                 hide-details
@@ -567,7 +540,7 @@
               <v-text-field
                 v-if="form.compareMode !== 'yoy'"
                 v-model="form.compareSuffix"
-                label="上一期列后缀"
+                :label="$t('上一期列后缀')"
                 density="compact"
                 variant="outlined"
                 hide-details
@@ -576,7 +549,7 @@
               <v-text-field
                 v-if="form.compareMode !== 'prev'"
                 v-model="form.compareYoySuffix"
-                label="同比列后缀"
+                :label="$t('同比列后缀')"
                 density="compact"
                 variant="outlined"
                 hide-details
@@ -584,31 +557,24 @@
               />
               <v-checkbox
                 v-model="form.compareAppendMissing"
-                label="追加仅上期存在的行"
+                :label="$t('追加仅上期存在的行')"
                 density="compact"
                 hide-details
               />
             </div>
-            <div v-if="form.compareMode" class="text-caption rs-muted mt-2">
-              生成时按对齐键读取最近一次快照中的同名表格，追加「_上期」/「_同比」列；变化量可用表达式列计算，例如
-              <code>[送检数] - [送检数_上期]</code>。
+            <div v-if="form.compareMode" class="text-caption rs-muted mt-2"> {{ $t('生成时按对齐键读取最近一次快照中的同名表格，追加「_上期」/「_同比」列；变化量可用表达式列计算，例如') }} <code>[送检数] - [送检数_上期]</code>。
             </div>
           </div>
 
           <div class="mt-4 d-flex align-center gap-2 flex-wrap">
-            <v-btn variant="outlined" prepend-icon="mdi-play-outline" :loading="draftPreviewLoading" @click="previewDraft">
-              预览当前草稿
-            </v-btn>
-            <span class="text-caption rs-muted">预览仅显示前 50 行，不会保存。</span>
+            <v-btn variant="outlined" prepend-icon="mdi-play-outline" :loading="draftPreviewLoading" @click="previewDraft"> {{ $t('预览当前草稿') }} </v-btn>
+            <span class="text-caption rs-muted">{{ $t('预览仅显示前 50 行，不会保存。') }}</span>
           </div>
           <v-alert v-if="draftPreviewError" type="error" variant="tonal" class="mt-3">
             <div style="white-space: pre-wrap; word-break: break-word">{{ draftPreviewError }}</div>
           </v-alert>
           <div v-if="draftPreviewData" class="mt-3">
-            <div class="rs-count mb-2">
-              草稿预览：前 <b>{{ (draftPreviewData.rows || []).length }}</b> 行，共
-              <b>{{ draftPreviewData.totalRows ?? 0 }}</b> 行
-            </div>
+            <div class="rs-count mb-2"> {{ $t('草稿预览：前') }} <b>{{ (draftPreviewData.rows || []).length }}</b> {{ $t('行，共') }} <b>{{ draftPreviewData.totalRows ?? 0 }}</b> {{ $t('行') }} </div>
             <div style="overflow: auto; max-height: 320px">
               <v-table density="compact">
                 <thead>
@@ -641,8 +607,8 @@
         </v-card-text>
         <v-card-actions>
           <v-spacer />
-          <v-btn variant="text" @click="modalOpen = false">取消</v-btn>
-          <v-btn color="primary" :loading="saving" prepend-icon="mdi-content-save-outline" @click="save">保存</v-btn>
+          <v-btn variant="text" @click="modalOpen = false">{{ $t('取消') }}</v-btn>
+          <v-btn color="primary" :loading="saving" prepend-icon="mdi-content-save-outline" @click="save">{{ $t('保存') }}</v-btn>
         </v-card-actions>
       </v-card>
     </v-dialog>
@@ -650,14 +616,14 @@
     <!-- 列的条件着色 -->
     <v-dialog v-model="colorOpen" max-width="520">
       <v-card>
-        <v-card-title>条件着色 · {{ colorForm.columnName || '未命名列' }}</v-card-title>
+        <v-card-title>{{ $t('条件着色 ·') }} {{ colorForm.columnName || $t('未命名列') }}</v-card-title>
         <v-card-text>
           <v-select
             v-model="colorForm.preset"
             :items="colorPresets"
             item-title="title"
             item-value="value"
-            label="着色规则"
+            :label="$t('着色规则')"
             density="compact"
             variant="outlined"
             class="mb-3"
@@ -669,20 +635,20 @@
               type="number"
               min="1"
               max="50"
-              label="名次数量 N"
+              :label="$t('名次数量 N')"
               density="compact"
               variant="outlined"
               hide-details
               style="max-width: 140px"
             />
-            <span class="text-caption rs-muted">例如 N=3 就是「前三名」</span>
+            <span class="text-caption rs-muted">{{ $t('例如 N=3 就是「前三名」') }}</span>
           </div>
 
           <div v-if="colorForm.preset === 'above' || colorForm.preset === 'below'" class="d-flex ga-2 align-center flex-wrap mb-3">
             <v-text-field
               v-model.number="colorForm.value"
               type="number"
-              :label="colorForm.preset === 'above' ? '大于该值标红' : '小于该值标绿'"
+              :label="colorForm.preset === 'above' ? $t('大于该值标红') : $t('小于该值标绿')"
               density="compact"
               variant="outlined"
               hide-details
@@ -695,7 +661,7 @@
               v-if="colorForm.preset !== 'none'"
               v-model="colorForm.color"
               :items="colorOptions"
-              label="颜色"
+              :label="$t('颜色')"
               density="compact"
               variant="outlined"
               hide-details
@@ -710,7 +676,7 @@
               v-if="colorForm.preset === 'rank-both'"
               v-model="colorForm.secondColor"
               :items="colorOptions"
-              label="后半段颜色"
+              :label="$t('后半段颜色')"
               density="compact"
               variant="outlined"
               hide-details
@@ -726,16 +692,13 @@
           <v-alert type="info" variant="tonal" density="compact" class="mt-3">
             {{ colorRuleHint }}
           </v-alert>
-          <div class="text-caption rs-muted mt-2">
-            模板单元格里写的 <code>color:</code> / <code>rank:</code> 会覆盖这里的同名规则；
-            两者不冲突时同时生效（例如列里设「前 3 名红」，标签里只管「低于 50 绿」）。
-          </div>
+          <div class="text-caption rs-muted mt-2"> {{ $t('模板单元格里写的') }} <code>color:</code> / <code>rank:</code> {{ $t('会覆盖这里的同名规则； 两者不冲突时同时生效（例如列里设「前 3 名红」，标签里只管「低于 50 绿」）。') }} </div>
         </v-card-text>
         <v-card-actions>
-          <v-btn v-if="colorForm.preset !== 'none'" variant="text" @click="clearColorRule">清除</v-btn>
+          <v-btn v-if="colorForm.preset !== 'none'" variant="text" @click="clearColorRule">{{ $t('清除') }}</v-btn>
           <v-spacer />
-          <v-btn variant="text" @click="colorOpen = false">取消</v-btn>
-          <v-btn color="primary" @click="applyColorRule">确定</v-btn>
+          <v-btn variant="text" @click="colorOpen = false">{{ $t('取消') }}</v-btn>
+          <v-btn color="primary" @click="applyColorRule">{{ $t('确定') }}</v-btn>
         </v-card-actions>
       </v-card>
     </v-dialog>
@@ -753,10 +716,11 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { apiFetch } from '../lib/api'
-import { useProjectFilter } from '../lib/projectFilter'
+import { projectFilterTitle, useProjectFilter } from '../lib/projectFilter'
 import { foldersFor, inFolder, loadFolders, useFolderFilter } from '../lib/folders'
 import FolderMoveDialog from '../components/FolderMoveDialog.vue'
 import ParamPicker from '../components/ParamPicker.vue'
+import { t as tr } from '../i18n'
 
 const loading = ref(true)
 const error = ref('')
@@ -777,7 +741,7 @@ function askFolder(item: any) {
 const keyword = ref('')
 
 function tableType(t: any) {
-  return t.sql ? 'SQL' : t.groupBy ? '分组' : '明细'
+  return t.sql ? 'SQL' : t.groupBy ? tr('分组') : tr('明细')
 }
 
 function tableTypeColor(t: any) {
@@ -811,25 +775,25 @@ const saving = ref(false)
 const modalError = ref('')
 const mode = ref<'structured' | 'sql'>('structured')
 
-const compareModes = [
-  { title: '不对比', value: '' },
-  { title: '对比上一期', value: 'prev' },
-  { title: '对比去年同期', value: 'yoy' },
-  { title: '两者都对比', value: 'both' },
-]
+const compareModes = computed(() => [
+  { title: tr('不对比'), value: '' },
+  { title: tr('对比上一期'), value: 'prev' },
+  { title: tr('对比去年同期'), value: 'yoy' },
+  { title: tr('两者都对比'), value: 'both' },
+])
 
 // 数字/日期显示格式：可选常见写法，也可以直接输入（如 0.000、¥#,##0）。
-const formatOptions = [
-  { title: '默认 #,##0.##', value: '#,##0.##' },
-  { title: '整数 #,##0', value: '#,##0' },
-  { title: '两位小数 #,##0.00', value: '#,##0.00' },
-  { title: '无千分位 0', value: '0' },
-  { title: '无千分位小数 0.##', value: '0.##' },
-  { title: '百分比 0.0%', value: '0.0%' },
-  { title: '百分比两位 0.00%', value: '0.00%' },
-  { title: '日期 yyyy-MM-dd', value: 'yyyy-MM-dd' },
-  { title: '中文日期 yyyy年M月d日', value: 'yyyy年M月d日' },
-]
+const formatOptions = computed(() => [
+  { title: tr('默认 #,##0.##'), value: '#,##0.##' },
+  { title: tr('整数 #,##0'), value: '#,##0' },
+  { title: tr('两位小数 #,##0.00'), value: '#,##0.00' },
+  { title: tr('无千分位 0'), value: '0' },
+  { title: tr('无千分位小数 0.##'), value: '0.##' },
+  { title: tr('百分比 0.0%'), value: '0.0%' },
+  { title: tr('百分比两位 0.00%'), value: '0.00%' },
+  { title: 'yyyy-MM-dd', value: 'yyyy-MM-dd' },
+  { title: tr('中文日期 yyyy年M月d日'), value: 'yyyy年M月d日' },
+])
 const draftPreviewLoading = ref(false)
 const draftPreviewError = ref('')
 const draftPreviewData = ref<any>(null)
@@ -874,28 +838,28 @@ const form = ref<any>({
 /// Columns of the base source, offered as the left side of a join.
 const baseColumns = ref<string[]>([])
 
-const columnKindOptions = [
-  { title: '明细列', value: 'field' },
-  { title: '聚合列', value: 'agg' },
-  { title: '表达式', value: 'expression' },
-]
+const columnKindOptions = computed(() => [
+  { title: tr('明细列'), value: 'field' },
+  { title: tr('聚合列'), value: 'agg' },
+  { title: tr('表达式'), value: 'expression' },
+])
 
-const summaryPositionOptions = [
-  { title: '表末', value: 'bottom' },
-  { title: '表首', value: 'top' },
-]
+const summaryPositionOptions = computed(() => [
+  { title: tr('表末'), value: 'bottom' },
+  { title: tr('表首'), value: 'top' },
+])
 
-const summaryAggOptions = [
-  { title: '求和', value: 'sum' },
-  { title: '计数', value: 'count' },
-  { title: '去重计数', value: 'countDistinct' },
-  { title: '平均', value: 'avg' },
-  { title: '最小', value: 'min' },
-  { title: '最大', value: 'max' },
-  { title: '表达式', value: 'expression' },
-  { title: '文本', value: 'text' },
-  { title: '不汇总', value: 'none' },
-]
+const summaryAggOptions = computed(() => [
+  { title: tr('求和'), value: 'sum' },
+  { title: tr('计数'), value: 'count' },
+  { title: tr('去重计数'), value: 'countDistinct' },
+  { title: tr('平均'), value: 'avg' },
+  { title: tr('最小'), value: 'min' },
+  { title: tr('最大'), value: 'max' },
+  { title: tr('表达式'), value: 'expression' },
+  { title: tr('文本'), value: 'text' },
+  { title: tr('不汇总'), value: 'none' },
+])
 
 /// Output column names, offered by the summary-row editor.
 const columnNameOptions = computed(() => {
@@ -911,17 +875,17 @@ function addSummaryCell() {
   form.value.summaryCells.push({ name: columnNameOptions.value[0] || '', agg: 'sum', expression: '', text: '' })
 }
 
-const sourceKindOptions = [
-  { title: '数据源', value: 'datasource' },
-  { title: '表格', value: 'table' },
-]
+const sourceKindOptions = computed(() => [
+  { title: tr('数据源'), value: 'datasource' },
+  { title: tr('表格'), value: 'table' },
+])
 
-const joinTypeOptions = [
-  { title: '内连接', value: 'inner' },
-  { title: '左连接', value: 'left' },
-  { title: '右连接', value: 'right' },
-  { title: '全连接', value: 'full' },
-]
+const joinTypeOptions = computed(() => [
+  { title: tr('内连接'), value: 'inner' },
+  { title: tr('左连接'), value: 'left' },
+  { title: tr('右连接'), value: 'right' },
+  { title: tr('全连接'), value: 'full' },
+])
 
 function sourceOptions(kind: string) {
   return kind === 'table' ? tables.value : datasources.value
@@ -1014,7 +978,7 @@ async function load() {
       ...(s.tables || []).map((table: any) => table.project || '默认项目'),
     ])
   } catch (e: any) {
-    error.value = e?.message || '加载失败'
+    error.value = e?.message || tr('加载失败')
   } finally {
     loading.value = false
   }
@@ -1122,36 +1086,36 @@ const colorForm = ref({
   secondColor: '00B050',
 })
 
-const colorPresets = [
-  { title: '不设着色', value: 'none' },
-  { title: '前三名标红（排名前 N 名）', value: 'rank-top' },
-  { title: '后三名标绿（排名后 N 名）', value: 'rank-bottom' },
-  { title: '前 N 名红 + 后 N 名绿', value: 'rank-both' },
-  { title: '大于阈值标红', value: 'above' },
-  { title: '小于阈值标绿', value: 'below' },
-]
+const colorPresets = computed(() => [
+  { title: tr('不设着色'), value: 'none' },
+  { title: tr('前三名标红（排名前 N 名）'), value: 'rank-top' },
+  { title: tr('后三名标绿（排名后 N 名）'), value: 'rank-bottom' },
+  { title: tr('前 N 名红 + 后 N 名绿'), value: 'rank-both' },
+  { title: tr('大于阈值标红'), value: 'above' },
+  { title: tr('小于阈值标绿'), value: 'below' },
+])
 
-const colorOptions = [
-  { title: '红色', value: 'FF0000' },
-  { title: '绿色', value: '00B050' },
-  { title: '蓝色', value: '0070C0' },
-  { title: '橙色', value: 'ED7D31' },
-  { title: '黄色', value: 'FFC000' },
-  { title: '紫色', value: '7030A0' },
-  { title: '灰色', value: '808080' },
-  { title: '黑色', value: '000000' },
-]
+const colorOptions = computed(() => [
+  { title: tr('红色'), value: 'FF0000' },
+  { title: tr('绿色'), value: '00B050' },
+  { title: tr('蓝色'), value: '0070C0' },
+  { title: tr('橙色'), value: 'ED7D31' },
+  { title: tr('黄色'), value: 'FFC000' },
+  { title: tr('紫色'), value: '7030A0' },
+  { title: tr('灰色'), value: '808080' },
+  { title: tr('黑色'), value: '000000' },
+])
 
 const colorRuleHint = computed(() => {
   const form = colorForm.value
   const count = Math.max(1, Number(form.count) || 3)
   switch (form.preset) {
-    case 'rank-top': return `本列数值最大的 ${count} 行显示为所选颜色（并列一起算，汇总行不参与）。`
-    case 'rank-bottom': return `本列数值最小的 ${count} 行显示为所选颜色（并列一起算，汇总行不参与）。`
-    case 'rank-both': return `前 ${count} 名显示为主色，后 ${count} 名显示为第二色。`
-    case 'above': return `数值大于 ${form.value} 的单元格显示为所选颜色。`
-    case 'below': return `数值小于 ${form.value} 的单元格显示为所选颜色。`
-    default: return '不配置时，模板里写的 color: / rank: 标签仍然生效。'
+    case 'rank-top': return tr('本列数值最大的 {count} 行显示为所选颜色（并列一起算，汇总行不参与）。', { count })
+    case 'rank-bottom': return tr('本列数值最小的 {count} 行显示为所选颜色（并列一起算，汇总行不参与）。', { count })
+    case 'rank-both': return tr('前 {count} 名显示为主色，后 {count} 名显示为第二色。', { count })
+    case 'above': return tr('数值大于 {value} 的单元格显示为所选颜色。', { value: form.value })
+    case 'below': return tr('数值小于 {value} 的单元格显示为所选颜色。', { value: form.value })
+    default: return tr('不配置时，模板里写的 color: / rank: 标签仍然生效。')
   }
 })
 
@@ -1162,13 +1126,13 @@ function hasColorRule(column: any) {
 
 function colorRuleLabel(column: any) {
   const rule = column?.colorRule
-  if (!rule || rule.preset === 'none') return '条件着色'
+  if (!rule || rule.preset === 'none') return tr('条件着色')
   const count = Math.max(1, Number(rule.count) || 3)
-  if (rule.preset === 'rank-top') return `前 ${count} 名标色（点击修改）`
-  if (rule.preset === 'rank-bottom') return `后 ${count} 名标色（点击修改）`
-  if (rule.preset === 'rank-both') return `前 ${count} / 后 ${count} 名标色（点击修改）`
-  if (rule.preset === 'above') return `大于 ${rule.value} 标色（点击修改）`
-  return `小于 ${rule.value} 标色（点击修改）`
+  if (rule.preset === 'rank-top') return tr('前 {count} 名标色（点击修改）', { count })
+  if (rule.preset === 'rank-bottom') return tr('后 {count} 名标色（点击修改）', { count })
+  if (rule.preset === 'rank-both') return tr('前 {first} / 后 {second} 名标色（点击修改）', { first: count, second: count })
+  if (rule.preset === 'above') return tr('大于 {value} 标色（点击修改）', { value: rule.value })
+  return tr('小于 {value} 标色（点击修改）', { value: rule.value })
 }
 
 function openColorRule(index: number) {
@@ -1256,7 +1220,7 @@ function buildTablePayload() {
   return {
     id: editing.value ? form.value.id : form.value.id?.trim() || 'tbl_draft',
     version: editingVersion.value,
-    name: form.value.name?.trim() || '草稿',
+    name: form.value.name?.trim() || tr('草稿'),
     project: (form.value.project || '默认项目').trim(),
     description: form.value.description?.trim() || '',
     sourceId: form.value.sourceId || null,
@@ -1307,7 +1271,7 @@ async function previewDraft() {
     })
     draftPreviewData.value = res
   } catch (e: any) {
-    draftPreviewError.value = e?.message || '预览失败'
+    draftPreviewError.value = e?.message || tr('预览失败')
   } finally {
     draftPreviewLoading.value = false
   }
@@ -1316,39 +1280,39 @@ async function previewDraft() {
 async function save() {
   modalError.value = ''
   if (!form.value.name?.trim()) {
-    modalError.value = '请填写名称'
+    modalError.value = tr('请填写名称')
     return
   }
   if (!editing.value && !/^[A-Za-z0-9_-]{1,64}$/.test(form.value.id || '')) {
-    modalError.value = 'ID 只能包含字母、数字、下划线和短横线'
+    modalError.value = tr('ID 只能包含字母、数字、下划线和短横线')
     return
   }
   if (form.value.summaryEnabled) {
     for (let i = 0; i < (form.value.summaryCells || []).length; i += 1) {
       const cell = form.value.summaryCells[i]
       if (!(cell.name || '').trim()) {
-        modalError.value = `第 ${i + 1} 个汇总列需要选择列`
+        modalError.value = tr('第 {index} 个汇总列需要选择列', { index: i + 1 })
         return
       }
       if (cell.agg === 'expression' && !(cell.expression || '').trim()) {
-        modalError.value = `第 ${i + 1} 个汇总列缺少表达式`
+        modalError.value = tr('第 {index} 个汇总列缺少表达式', { index: i + 1 })
         return
       }
     }
   }
   if (mode.value === 'structured') {
     if (!form.value.sourceId) {
-      modalError.value = '请选择主来源'
+      modalError.value = tr('请选择主来源')
       return
     }
     for (let i = 0; i < (form.value.joins || []).length; i += 1) {
       const join = form.value.joins[i]
       if (!join.sourceId) {
-        modalError.value = `第 ${i + 1} 个关联需要选择来源`
+        modalError.value = tr('第 {index} 个关联需要选择来源', { index: i + 1 })
         return
       }
       if (!join.left || !join.right) {
-        modalError.value = `第 ${i + 1} 个关联需要选择关联字段`
+        modalError.value = tr('第 {index} 个关联需要选择关联字段', { index: i + 1 })
         return
       }
     }
@@ -1357,7 +1321,7 @@ async function save() {
   try {
     payload = buildTablePayload()
   } catch (e: any) {
-    modalError.value = e?.message || '校验失败'
+    modalError.value = e?.message || tr('校验失败')
     return
   }
   if (!editing.value) payload.id = form.value.id.trim()
@@ -1367,7 +1331,7 @@ async function save() {
     modalOpen.value = false
     await load()
   } catch (e: any) {
-    modalError.value = e?.message || '保存失败'
+    modalError.value = e?.message || tr('保存失败')
   } finally {
     saving.value = false
   }
@@ -1375,7 +1339,7 @@ async function save() {
 
 async function exportPreview(format: 'xlsx' | 'csv') {
   if (!previewTable.value) {
-    alert('没有可导出的表格')
+    alert(tr('没有可导出的表格'))
     return
   }
   exporting.value = true
@@ -1387,7 +1351,7 @@ async function exportPreview(format: 'xlsx' | 'csv') {
       body: JSON.stringify({ table: previewTable.value, params: {}, format }),
     })
     if (!res.ok) {
-      let message = `导出失败: ${res.status}`
+      let message = tr('导出失败: {status}', { status: res.status })
       try {
         const data = await res.json()
         if (data && data.error) message = data.error
@@ -1411,7 +1375,7 @@ async function exportPreview(format: 'xlsx' | 'csv') {
     link.remove()
     setTimeout(() => URL.revokeObjectURL(href), 1000)
   } catch (e: any) {
-    alert(e?.message || '导出失败')
+    alert(e?.message || tr('导出失败'))
   } finally {
     exporting.value = false
   }
@@ -1419,7 +1383,7 @@ async function exportPreview(format: 'xlsx' | 'csv') {
 
 async function preview(t: any) {
   previewTable.value = t
-  previewTitle.value = t && typeof t === 'object' ? t.name || t.id || '表格' : String(t || '表格')
+  previewTitle.value = t && typeof t === 'object' ? t.name || t.id || tr('表格') : String(t || tr('表格'))
   previewOpen.value = true
   previewLoading.value = true
   previewError.value = ''
@@ -1431,19 +1395,19 @@ async function preview(t: any) {
     })
     previewData.value = res
   } catch (e: any) {
-    previewError.value = e?.message || '预览失败'
+    previewError.value = e?.message || tr('预览失败')
   } finally {
     previewLoading.value = false
   }
 }
 
 async function remove(t: any) {
-  if (!confirm(`删除表格「${t.name}」？`)) return
+  if (!confirm(tr('删除表格「{name}」？', { name: t.name }))) return
   try {
     await apiFetch(`/api/tables/${encodeURIComponent(t.id)}`, { method: 'DELETE' })
     await load()
   } catch (e: any) {
-    alert(e?.message || '删除失败')
+    alert(e?.message || tr('删除失败'))
   }
 }
 

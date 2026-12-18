@@ -2,16 +2,16 @@
   <div class="rs-page">
     <div class="rs-page-header">
       <div>
-        <h1 class="rs-page-title">模板</h1>
-        <p class="rs-page-subtitle">上传 DOCX / HTML / PPTX 模板，管理项目归属并扫描模板标签。</p>
+        <h1 class="rs-page-title">{{ $t('模板') }}</h1>
+        <p class="rs-page-subtitle">{{ $t('上传 DOCX / HTML / PPTX 模板，管理项目归属并扫描模板标签。') }}</p>
       </div>
       <div class="rs-page-actions">
         <input ref="fileRef" type="file" accept=".docx,.html,.htm,.pptx" style="display: none" @change="onFileSelected" />
-        <v-btn variant="outlined" prepend-icon="mdi-refresh" :loading="loading" @click="load">刷新</v-btn>
+        <v-btn variant="outlined" prepend-icon="mdi-refresh" :loading="loading" @click="load">{{ $t('刷新') }}</v-btn>
         <v-select
           v-model="uploadProject"
           :items="projectChoices"
-          label="上传到项目"
+          :label="$t('上传到项目')"
           density="compact"
           variant="outlined"
           hide-details
@@ -19,7 +19,7 @@
           class="rs-filter-select"
           style="max-width: 200px"
         />
-        <v-btn color="primary" prepend-icon="mdi-upload" :loading="uploading" @click="pickFile">上传模板</v-btn>
+        <v-btn color="primary" prepend-icon="mdi-upload" :loading="uploading" @click="pickFile">{{ $t('上传模板') }}</v-btn>
       </div>
     </div>
 
@@ -27,8 +27,8 @@
       <div class="rs-search-row">
         <v-select
           v-model="projectFilter"
-          :items="filterOptions"
-          label="按项目筛选"
+          :items="filterOptions" :item-title="projectFilterTitle"
+          :label="$t('按项目筛选')"
           density="compact"
           variant="outlined"
           hide-details
@@ -38,8 +38,8 @@
         />
         <v-text-field
           v-model="keyword"
-          label="搜索模板"
-          placeholder="名称或 ID"
+          :label="$t('搜索模板')"
+          :placeholder="$t('名称或 ID')"
           density="compact"
           variant="outlined"
           hide-details
@@ -48,16 +48,14 @@
           class="rs-search-input"
         />
         <v-spacer />
-        <span class="rs-count">共 <b>{{ filteredTemplates.length }}</b> 个模板</span>
+        <span class="rs-count">{{ $t('共') }} <b>{{ filteredTemplates.length }}</b> {{ $t('个模板') }}</span>
       </div>
     </div>
 
     <v-card class="rs-list-card">
       <v-card-title class="rs-table-toolbar">
-        <span>模板列表</span>
-        <v-btn size="small" color="primary" variant="flat" prepend-icon="mdi-upload" :loading="uploading" @click="pickFile">
-          上传模板
-        </v-btn>
+        <span>{{ $t('模板列表') }}</span>
+        <v-btn size="small" color="primary" variant="flat" prepend-icon="mdi-upload" :loading="uploading" @click="pickFile"> {{ $t('上传模板') }} </v-btn>
       </v-card-title>
       <v-card-text>
         <v-progress-linear v-if="loading" indeterminate color="primary" rounded />
@@ -66,20 +64,19 @@
           <div class="rs-empty-icon">
             <v-icon icon="mdi-file-word-plus-outline" size="30" />
           </div>
-          <div class="rs-empty-title">{{ keyword || projectFilter !== '全部项目' ? '没有匹配的模板' : '还没有模板' }}</div>
-          <div class="rs-empty-text">上传一份带 {{ tagExample }} 标签的 Word 模板，即可开始生成报告。</div>
-          <v-btn class="mt-4" color="primary" prepend-icon="mdi-upload" @click="pickFile">
-            上传模板{{ uploadProject ? '到「' + uploadProject + '」' : '' }}
+          <div class="rs-empty-title">{{ keyword || projectFilter !== '全部项目' ? $t('没有匹配的模板') : $t('还没有模板') }}</div>
+          <div class="rs-empty-text">{{ $t('上传一份带') }} {{ tagExample }} {{ $t('标签的 Word 模板，即可开始生成报告。') }}</div>
+          <v-btn class="mt-4" color="primary" prepend-icon="mdi-upload" @click="pickFile"> {{ $t('上传模板') }}{{ uploadProject ? $t('到「{project}」', { project: uploadProject }) : '' }}
           </v-btn>
         </div>
         <v-table v-else>
           <thead>
             <tr>
-              <th style="min-width: 260px">模板</th>
-              <th style="width: 180px">项目</th>
-              <th style="width: 110px">大小</th>
-              <th style="width: 160px">上传时间</th>
-              <th style="width: 210px">操作</th>
+              <th style="min-width: 260px">{{ $t('模板') }}</th>
+              <th style="width: 180px">{{ $t('项目') }}</th>
+              <th style="width: 110px">{{ $t('大小') }}</th>
+              <th style="width: 160px">{{ $t('上传时间') }}</th>
+              <th style="width: 210px">{{ $t('操作') }}</th>
             </tr>
           </thead>
           <tbody>
@@ -127,19 +124,15 @@
               <td class="text-medium-emphasis text-no-wrap">{{ formatDateTime(t.uploadedAt) }}</td>
               <td>
                 <div class="rs-row-actions">
-                  <v-btn size="small" variant="text" icon="mdi-folder-outline" title="移动到文件夹" @click="askFolder(t)" />
+                  <v-btn size="small" variant="text" icon="mdi-folder-outline" :title="$t('移动到文件夹')" @click="askFolder(t)" />
                   <v-btn
                     size="small"
                     variant="text"
                     prepend-icon="mdi-download"
                     :href="`/api/templates/${t.id}/download`"
                     target="_blank"
-                  >
-                    下载
-                  </v-btn>
-                  <v-btn size="small" variant="text" prepend-icon="mdi-text-search" :loading="scanningId === t.id" @click="scan(t)">
-                    扫描
-                  </v-btn>
+                  > {{ $t('下载') }} </v-btn>
+                  <v-btn size="small" variant="text" prepend-icon="mdi-text-search" :loading="scanningId === t.id" @click="scan(t)"> {{ $t('扫描') }} </v-btn>
                   <v-btn size="small" variant="text" color="error" icon="mdi-delete-outline" @click="remove(t)" />
                 </div>
               </td>
@@ -153,9 +146,7 @@
       <v-card>
         <v-card-title>
           <div class="dialog-title-row">
-            <div>
-              模板扫描结果
-              <div class="dialog-subtitle">{{ scanTitle }}</div>
+            <div> {{ $t('模板扫描结果') }} <div class="dialog-subtitle">{{ scanTitle }}</div>
             </div>
             <v-btn variant="text" icon="mdi-close" size="small" @click="scanOpen = false" />
           </div>
@@ -164,13 +155,13 @@
           <v-alert v-if="scanError" type="error" variant="tonal">{{ scanError }}</v-alert>
           <div v-else-if="scanParsed">
             <div v-if="scanTableRows.length" class="mb-4">
-              <div class="rs-section-title">扫描结果（表格）</div>
+              <div class="rs-section-title">{{ $t('扫描结果（表格）') }}</div>
               <div style="overflow: auto">
                 <v-table density="compact">
                   <thead>
                     <tr>
                       <th v-for="h in scanTableHeaders" :key="h">{{ h }}</th>
-                      <th style="width: 180px">试算结果</th>
+                      <th style="width: 180px">{{ $t('试算结果') }}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -189,9 +180,7 @@
                               {{ scanMetricResults[getMetricIdForRow(row)!].__error }}
                             </v-alert>
                             <template v-else-if="scanMetricResults[getMetricIdForRow(row)!].isSeries">
-                              <v-btn size="x-small" variant="text" color="primary" @click="openScanSeries(getMetricIdForRow(row)!)">
-                                序列({{ (scanMetricResults[getMetricIdForRow(row)!].series?.categories || []).length }}) 查看
-                              </v-btn>
+                              <v-btn size="x-small" variant="text" color="primary" @click="openScanSeries(getMetricIdForRow(row)!)"> {{ $t('序列(') }}{{ (scanMetricResults[getMetricIdForRow(row)!].series?.categories || []).length }}{{ $t(') 查看') }} </v-btn>
                             </template>
                             <template v-else>
                               {{ scanMetricResults[getMetricIdForRow(row)!].display ?? scanMetricResults[getMetricIdForRow(row)!].value }}
@@ -203,11 +192,9 @@
                             variant="text"
                             :loading="scanMetricTesting === getMetricIdForRow(row)"
                             @click="testMetricFromScan(getMetricIdForRow(row)!)"
-                          >
-                            试算
-                          </v-btn>
+                          > {{ $t('试算') }} </v-btn>
                         </template>
-                        <span v-else class="rs-muted">暂无</span>
+                        <span v-else class="rs-muted">{{ $t('暂无') }}</span>
                       </td>
                     </tr>
                   </tbody>
@@ -217,30 +204,26 @@
 
             <div v-if="foundMetricIds.length" class="mt-4">
               <div class="d-flex align-center ga-2 mb-2 flex-wrap">
-                <div class="rs-section-title" style="margin: 0">关联度量试算</div>
-                <v-btn size="small" variant="outlined" prepend-icon="mdi-play-outline" :loading="testingAll" @click="testAllMetricsFromScan">
-                  试算全部
-                </v-btn>
+                <div class="rs-section-title" style="margin: 0">{{ $t('关联度量试算') }}</div>
+                <v-btn size="small" variant="outlined" prepend-icon="mdi-play-outline" :loading="testingAll" @click="testAllMetricsFromScan"> {{ $t('试算全部') }} </v-btn>
               </div>
               <v-card v-for="mid in foundMetricIds" :key="mid" variant="outlined" class="mb-2">
                 <v-card-text>
                   <div class="d-flex align-center ga-2 flex-wrap mb-2">
                     <span class="font-weight-medium">{{ mid }}</span>
-                    <v-btn size="small" variant="outlined" :loading="scanMetricTesting === mid" @click="testMetricFromScan(mid)">
-                      试算
-                    </v-btn>
+                    <v-btn size="small" variant="outlined" :loading="scanMetricTesting === mid" @click="testMetricFromScan(mid)"> {{ $t('试算') }} </v-btn>
                   </div>
                   <div v-if="scanMetricResults[mid]">
                     <v-alert v-if="scanMetricResults[mid].__error" type="error" variant="tonal" density="compact">
                       {{ scanMetricResults[mid].__error }}
                     </v-alert>
                     <div v-else-if="scanMetricResults[mid].isSeries && scanMetricResults[mid].series">
-                      <div class="text-body-2 rs-muted">{{ scanMetricResults[mid].display || '序列结果' }}</div>
+                      <div class="text-body-2 rs-muted">{{ metricDisplayText(scanMetricResults[mid].display) || $t('序列结果') }}</div>
                       <v-table density="compact" class="mt-1">
                         <thead>
                           <tr>
-                            <th>分类</th>
-                            <th>值</th>
+                            <th>{{ $t('分类') }}</th>
+                            <th>{{ $t('值') }}</th>
                           </tr>
                         </thead>
                         <tbody>
@@ -252,7 +235,7 @@
                       </v-table>
                     </div>
                     <div v-else class="text-body-2">
-                      <span class="rs-muted">结果：</span>{{ scanMetricResults[mid].display ?? scanMetricResults[mid].value }}
+                      <span class="rs-muted">{{ $t('结果：') }}</span>{{ scanMetricResults[mid].display ?? scanMetricResults[mid].value }}
                     </div>
                   </div>
                 </v-card-text>
@@ -260,7 +243,7 @@
             </div>
 
             <details class="mt-4">
-              <summary class="text-body-2 rs-muted cursor-pointer">查看原始 JSON</summary>
+              <summary class="text-body-2 rs-muted cursor-pointer">{{ $t('查看原始 JSON') }}</summary>
               <pre class="code-block mt-2">{{ scanText }}</pre>
             </details>
           </div>
@@ -268,7 +251,7 @@
         </v-card-text>
         <v-card-actions>
           <v-spacer />
-          <v-btn variant="text" @click="scanOpen = false">关闭</v-btn>
+          <v-btn variant="text" @click="scanOpen = false">{{ $t('关闭') }}</v-btn>
         </v-card-actions>
       </v-card>
     </v-dialog>
@@ -277,9 +260,7 @@
       <v-card>
         <v-card-title>
           <div class="dialog-title-row">
-            <div>
-              序列结果
-              <div class="dialog-subtitle">{{ scanSeriesTitle }}</div>
+            <div> {{ $t('序列结果') }} <div class="dialog-subtitle">{{ scanSeriesTitle }}</div>
             </div>
             <v-btn variant="text" icon="mdi-close" size="small" @click="scanSeriesModalOpen = false" />
           </div>
@@ -288,8 +269,8 @@
           <v-table v-if="scanSeriesData" density="compact">
             <thead>
               <tr>
-                <th>分类</th>
-                <th>值</th>
+                <th>{{ $t('分类') }}</th>
+                <th>{{ $t('值') }}</th>
               </tr>
             </thead>
             <tbody>
@@ -302,7 +283,7 @@
         </v-card-text>
         <v-card-actions>
           <v-spacer />
-          <v-btn variant="text" @click="scanSeriesModalOpen = false">关闭</v-btn>
+          <v-btn variant="text" @click="scanSeriesModalOpen = false">{{ $t('关闭') }}</v-btn>
         </v-card-actions>
       </v-card>
     </v-dialog>
@@ -320,10 +301,12 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { apiFetch } from '../lib/api'
-import { useProjectFilter } from '../lib/projectFilter'
+import { projectFilterTitle, useProjectFilter } from '../lib/projectFilter'
 import { foldersFor, inFolder, loadFolders, useFolderFilter } from '../lib/folders'
 import FolderMoveDialog from '../components/FolderMoveDialog.vue'
 import { fileExtension, formatBytes, formatDateTime } from '../lib/format'
+import { t as tr } from '../i18n'
+import { metricDisplayText } from '../lib/format'
 
 const loading = ref(true)
 const error = ref('')
@@ -467,7 +450,7 @@ async function testMetricFromScan(metricId: string) {
     })
     scanMetricResults.value = { ...scanMetricResults.value, [metricId]: res }
   } catch (e: any) {
-    scanMetricResults.value = { ...scanMetricResults.value, [metricId]: { __error: e?.message || '试算失败' } }
+    scanMetricResults.value = { ...scanMetricResults.value, [metricId]: { __error: e?.message || tr('试算失败') } }
   } finally {
     scanMetricTesting.value = null
   }
@@ -508,7 +491,7 @@ async function load() {
       ...(s.templates || []).map((template: any) => template.project || '默认项目'),
     ])
   } catch (e: any) {
-    error.value = e?.message || '加载失败'
+    error.value = e?.message || tr('加载失败')
   } finally {
     loading.value = false
   }
@@ -540,11 +523,11 @@ async function onFileSelected(e: Event) {
     } catch {
       data = text
     }
-    if (!res.ok) throw new Error((data && (data.error || data.message)) || `上传失败: ${res.status}`)
+    if (!res.ok) throw new Error((data && (data.error || data.message)) || tr('上传失败: {status}', { status: res.status }))
     await load()
-    alert('上传成功')
+    alert(tr('上传成功'))
   } catch (e: any) {
-    alert(e?.message || '上传失败')
+    alert(e?.message || tr('上传失败'))
   } finally {
     uploading.value = false
     if (input) input.value = ''
@@ -565,7 +548,7 @@ async function scan(t: any) {
     scanText.value = JSON.stringify(res, null, 2)
     scanParsed.value = res
   } catch (e: any) {
-    scanError.value = e?.message || '扫描失败'
+    scanError.value = e?.message || tr('扫描失败')
   } finally {
     scanningId.value = null
   }
@@ -581,19 +564,19 @@ async function changeProject(t: any, newProject: string) {
     })
     await load()
   } catch (e: any) {
-    alert(e?.message || '修改项目失败')
+    alert(e?.message || tr('修改项目失败'))
   } finally {
     updatingId.value = null
   }
 }
 
 async function remove(t: any) {
-  if (!confirm(`删除模板「${t.name}」？`)) return
+  if (!confirm(tr('删除模板「{name}」？', { name: t.name }))) return
   try {
     await apiFetch(`/api/templates/${encodeURIComponent(t.id)}`, { method: 'DELETE' })
     await load()
   } catch (e: any) {
-    alert(e?.message || '删除失败')
+    alert(e?.message || tr('删除失败'))
   }
 }
 

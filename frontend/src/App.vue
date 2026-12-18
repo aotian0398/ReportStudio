@@ -16,25 +16,25 @@
           </div>
           <div v-if="!rail || isMobile" class="logo-text">
             <div class="logo-title">ReportStudio</div>
-            <div class="logo-sub">报告工坊</div>
+            <div class="logo-sub">{{ t('报告工坊') }}</div>
           </div>
         </div>
 
         <div class="sidebar-scroll">
           <template v-for="section in navSections" :key="section.title">
-            <div class="nav-section-label">{{ section.title }}</div>
+            <div class="nav-section-label">{{ t(section.title) }}</div>
             <v-list nav density="comfortable">
               <v-list-item
                 v-for="item in section.items"
                 :key="item.to"
                 :to="item.to"
                 :prepend-icon="rail && !isMobile ? undefined : item.icon"
-                :title="rail && !isMobile ? undefined : item.title"
+                :title="rail && !isMobile ? undefined : t(item.title)"
                 rounded="lg"
                 @click="isMobile && (drawer = false)"
               >
                 <template v-if="rail && !isMobile" #prepend>
-                  <v-tooltip :text="item.title" location="end" open-delay="200">
+                  <v-tooltip :text="t(item.title)" location="end" open-delay="200">
                     <template #activator="{ props }">
                       <v-icon v-bind="props" :icon="item.icon" size="19" />
                     </template>
@@ -45,8 +45,8 @@
 
             <template v-if="section.title === '工作台'">
               <div v-if="!rail || isMobile" class="nav-section-label nav-project-label">
-                项目管理
-                <router-link to="/projects" class="nav-project-manage">管理</router-link>
+                {{ t('项目管理') }}
+                <router-link to="/projects" class="nav-project-manage">{{ t('管理') }}</router-link>
               </div>
               <v-list v-if="!rail || isMobile" nav density="compact" class="project-tree">
                 <v-list-group
@@ -68,7 +68,7 @@
                       :active="isProjectLeafActive(project, kind)"
                       :color="isProjectLeafActive(project, kind) ? 'primary' : undefined"
                       :prepend-icon="kind.icon"
-                      :title="kind.title"
+                      :title="t(kind.title)"
                       rounded="lg"
                       density="compact"
                       class="project-leaf"
@@ -96,7 +96,7 @@
                   v-if="!projectTree.length"
                   to="/projects"
                   prepend-icon="mdi-folder-outline"
-                  title="新建第一个项目"
+                  :title="t('新建第一个项目')"
                   rounded="lg"
                 />
               </v-list>
@@ -108,7 +108,7 @@
                   @click="isMobile && (drawer = false)"
                 >
                   <template #prepend>
-                    <v-tooltip text="项目管理" location="end" open-delay="200">
+                    <v-tooltip :text="t('项目管理')" location="end" open-delay="200">
                       <template #activator="{ props }">
                         <v-icon v-bind="props" icon="mdi-folder-multiple-outline" size="19" />
                       </template>
@@ -125,7 +125,7 @@
             <v-list nav density="compact">
               <v-list-item
                 :prepend-icon="rail ? 'mdi-chevron-right' : 'mdi-chevron-left'"
-                :title="rail ? '展开菜单' : '收起菜单'"
+                :title="rail ? t('展开菜单') : t('收起菜单')"
                 rounded="lg"
                 @click.stop="rail = !rail"
               />
@@ -142,8 +142,8 @@
               variant="text"
               :icon="isMobile ? 'mdi-menu' : rail ? 'mdi-menu' : 'mdi-menu-open'"
               :ripple="false"
-              :title="isMobile ? '打开菜单' : rail ? '展开菜单' : '收起菜单'"
-              :aria-label="isMobile ? '打开菜单' : rail ? '展开菜单' : '收起菜单'"
+              :title="isMobile ? t('打开菜单') : rail ? t('展开菜单') : t('收起菜单')"
+              :aria-label="isMobile ? t('打开菜单') : rail ? t('展开菜单') : t('收起菜单')"
               @click="toggleSidebar"
             />
             <div class="app-breadcrumb">
@@ -163,10 +163,10 @@
                   v-bind="props"
                   class="tenant-switch"
                   type="button"
-                  :title="'当前租户：' + (auth.activeTenant?.name || '未绑定')"
+                  :title="t('当前租户：{name}', { name: auth.activeTenant?.name || t('未绑定') })"
                 >
                   <v-icon icon="mdi-office-building-outline" size="17" />
-                  <span class="tenant-name">{{ auth.activeTenant?.name || '未绑定租户' }}</span>
+                  <span class="tenant-name">{{ auth.activeTenant?.name || t('未绑定租户') }}</span>
                   <span v-if="auth.activeTenant?.role" class="tenant-role">
                     {{ tenantRoleLabel(auth.activeTenant.role) }}
                   </span>
@@ -174,7 +174,7 @@
                 </button>
               </template>
               <v-list density="compact" min-width="240">
-                <v-list-subheader>切换租户</v-list-subheader>
+                <v-list-subheader>{{ t('切换租户') }}</v-list-subheader>
                 <v-list-item
                   v-for="tenant in auth.tenants"
                   :key="tenant.id"
@@ -191,7 +191,7 @@
                 <v-list-item
                   v-if="auth.canManageTenant"
                   prepend-icon="mdi-account-multiple-outline"
-                  title="租户成员"
+                  :title="t('租户成员')"
                   to="/tenant/members"
                 />
               </v-list>
@@ -202,8 +202,8 @@
               variant="text"
               :icon="ui.isDark ? 'mdi-white-balance-sunny' : 'mdi-weather-night'"
               :ripple="false"
-              :title="ui.isDark ? '切换到浅色模式' : '切换到深色模式'"
-              :aria-label="ui.isDark ? '切换到浅色模式' : '切换到深色模式'"
+              :title="ui.isDark ? t('切换到浅色模式') : t('切换到深色模式')"
+              :aria-label="ui.isDark ? t('切换到浅色模式') : t('切换到深色模式')"
               @click="ui.toggleDark"
             />
             <v-btn
@@ -211,17 +211,18 @@
               variant="text"
               icon="mdi-palette-outline"
               :ripple="false"
-              title="主题设置"
-              aria-label="主题设置"
+              :title="t('主题设置')"
+              :aria-label="t('主题设置')"
               @click="ui.themeDrawer = true"
             />
+            <LocaleSwitcher />
             <v-btn
               class="header-icon-btn"
               variant="text"
               icon="mdi-help-circle-outline"
               :ripple="false"
-              title="使用帮助"
-              aria-label="使用帮助"
+              :title="t('使用帮助')"
+              :aria-label="t('使用帮助')"
               to="/help"
             />
             <v-btn
@@ -229,8 +230,8 @@
               variant="text"
               :icon="isFullscreen ? 'mdi-fullscreen-exit' : 'mdi-fullscreen'"
               :ripple="false"
-              :title="isFullscreen ? '退出全屏' : '全屏'"
-              :aria-label="isFullscreen ? '退出全屏' : '全屏'"
+              :title="isFullscreen ? t('退出全屏') : t('全屏')"
+              :aria-label="isFullscreen ? t('退出全屏') : t('全屏')"
               @click="toggleFullscreen"
             />
             <div class="header-divider" />
@@ -258,16 +259,16 @@
                 <v-list-item
                   v-if="auth.isPlatformAdmin"
                   prepend-icon="mdi-account-cog-outline"
-                  title="用户管理"
+                  :title="t('用户管理')"
                   to="/admin/users"
                 />
-                <v-list-item prepend-icon="mdi-file-document-outline" title="生成报告" to="/generate" />
+                <v-list-item prepend-icon="mdi-file-document-outline" :title="t('生成报告')" to="/generate" />
                 <v-divider class="my-1" />
-                <v-list-item prepend-icon="mdi-logout" title="退出登录" base-color="error" @click="onLogout" />
+                <v-list-item prepend-icon="mdi-logout" :title="t('退出登录')" base-color="error" @click="onLogout" />
               </v-list>
             </v-menu>
 
-            <v-btn v-else color="primary" size="small" to="/login">登录</v-btn>
+            <v-btn v-else color="primary" size="small" to="/login">{{ t('登录') }}</v-btn>
           </div>
         </header>
 
@@ -295,12 +296,14 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch, watchEffect } from 'vue'
 import { foldersFor, loadFolders } from './lib/folders'
 import { useRoute, useRouter } from 'vue-router'
-import { useDisplay, useTheme } from 'vuetify'
+import { useDisplay, useLocale, useTheme } from 'vuetify'
 import SiteFooter from './components/SiteFooter.vue'
 import ThemeDrawer from './components/ThemeDrawer.vue'
+import LocaleSwitcher from './components/LocaleSwitcher.vue'
+import { localeMeta, useI18n } from './i18n'
 import { applyCssTheme, applyVuetifyTheme } from './lib/theme'
 import { apiFetch } from './lib/api'
 import { useAuthStore } from './stores/auth'
@@ -309,6 +312,8 @@ import { useUiStore } from './stores/ui'
 const auth = useAuthStore()
 const ui = useUiStore()
 const theme = useTheme()
+const vuetifyLocale = useLocale()
+const { t, locale: uiLocale } = useI18n()
 const route = useRoute()
 const router = useRouter()
 const { mobile: isMobile } = useDisplay()
@@ -316,6 +321,14 @@ const { mobile: isMobile } = useDisplay()
 const drawer = ref(!isMobile.value)
 const rail = ref(false)
 const isFullscreen = ref(false)
+
+watch(
+  () => [uiLocale.value, localeMeta().vuetify || 'en'] as const,
+  ([, vuetifyCode]) => {
+    vuetifyLocale.current.value = vuetifyCode
+  },
+  { immediate: true },
+)
 
 watch(
   () => [ui.mode, ui.primary, ui.systemDark] as const,
@@ -467,14 +480,18 @@ const navSections = computed(() =>
 
 const isAuthPage = computed(() => route.name === 'login' || route.name === 'register')
 const isBarePage = computed(() => route.name === 'dashboard-designer')
-const currentTitle = computed(() => (route.meta.title as string) || '概览')
+const currentTitle = computed(() => t((route.meta.title as string) || '概览'))
 const currentSection = computed(() => {
   for (const section of allSections) {
     if (section.items.some((item) => (item.to === '/' ? route.path === '/' : route.path.startsWith(item.to)))) {
-      return section.title
+      return t(section.title)
     }
   }
-  return '工作台'
+  return t('工作台')
+})
+
+watchEffect(() => {
+  if (typeof document !== 'undefined') document.title = `${currentTitle.value} · ReportStudio`
 })
 
 const initials = computed(() => {
@@ -483,14 +500,14 @@ const initials = computed(() => {
 })
 
 function tenantRoleLabel(role?: string | null) {
-  if (!role) return '成员'
+  if (!role) return t('成员')
   const lower = role.toLowerCase()
-  if (lower === 'owner') return '所有者'
-  if (lower === 'member') return '成员'
+  if (lower === 'owner') return t('所有者')
+  if (lower === 'member') return t('成员')
   return role
 }
 
-const roleLabel = computed(() => (auth.isPlatformAdmin ? '平台管理员' : '普通用户'))
+const roleLabel = computed(() => (auth.isPlatformAdmin ? t('平台管理员') : t('普通用户')))
 
 onMounted(loadProjectTree)
 watch(() => route.fullPath, loadProjectTree)
@@ -542,7 +559,7 @@ async function switchTenant(tenantId: string) {
   try {
     await auth.switchTenant(tenantId)
   } catch (e: any) {
-    alert(e?.message || '切换租户失败')
+    alert(e?.message || t('切换租户失败'))
   }
 }
 

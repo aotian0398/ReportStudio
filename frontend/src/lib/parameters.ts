@@ -1,6 +1,14 @@
 /// Shared rules for enum parameters: the "全部" option is always offered, and when it
 /// is the default the query is expected to skip the condition instead of matching a literal.
+import { t } from '../i18n'
+
 export const ALL_VALUE = '全部'
+
+/// Display label for enum options: the sentinel value stays “全部” for SQL / API calls.
+export function parameterOptionTitle(value: unknown) {
+  const text = String(value ?? '')
+  return text === ALL_VALUE ? t('全部') : text
+}
 
 /// Prepends "全部" and removes duplicate / blank entries.
 export function withAllOption(options: Array<string | null | undefined>): string[] {

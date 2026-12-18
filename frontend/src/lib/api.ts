@@ -1,3 +1,5 @@
+import { t } from '../i18n'
+
 export async function apiFetch<T = any>(url: string, options: RequestInit = {}): Promise<T> {
   const res = await fetch(url, {
     credentials: 'include',
@@ -15,7 +17,7 @@ export async function apiFetch<T = any>(url: string, options: RequestInit = {}):
     data = text
   }
   if (!res.ok) {
-    const msg = (data && (data.error || data.message)) || `请求失败: ${res.status}`
+    const msg = (data && (data.error || data.message)) || t('请求失败: {status}', { status: res.status })
     // A removed member or expired cookie: send the user back to the login page once.
     if (res.status === 401 && !url.startsWith('/api/auth/login') && !url.startsWith('/api/auth/me')) {
       const here = window.location.pathname + window.location.search

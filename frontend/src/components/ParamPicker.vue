@@ -5,7 +5,7 @@
     :items="options"
     item-title="title"
     item-value="value"
-    label="插入参数"
+    :label="t('插入参数')"
     density="compact"
     variant="outlined"
     hide-details
@@ -16,16 +16,18 @@
 
 <script setup lang="ts">
 import { computed, ref } from 'vue'
+import { useI18n } from '../i18n'
 
 const props = defineProps<{ parameters?: any[]; project?: string }>()
 const emit = defineEmits<{ (e: 'insert', token: string): void }>()
+const { t } = useI18n()
 const picked = ref<string | null>(null)
 
 /// Only parameters of the same project are offered — SQL can only reference those.
 const options = computed(() =>
   (props.parameters || [])
     .filter((parameter) => !props.project || (parameter.project || '默认项目') === props.project)
-    .map((parameter) => ({ title: `${parameter.name}（${parameter.type}）`, value: parameter.name })),
+    .map((parameter) => ({ title: `${parameter.name} (${parameter.type})`, value: parameter.name })),
 )
 
 function onPick(value: string | null) {

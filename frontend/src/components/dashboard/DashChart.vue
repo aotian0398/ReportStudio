@@ -325,12 +325,13 @@
         >{{ label.text }}</text>
       </template>
     </svg>
-    <div v-else class="chart-empty">暂无数据</div>
+    <div v-else class="chart-empty">{{ $t('暂无数据') }}</div>
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { locale, t } from '../../i18n'
 
 const props = defineProps<{
   chartType?: string
@@ -413,6 +414,9 @@ const maxValue = computed(() => {
 })
 
 function compact(value: number): string {
+  if (locale.value !== 'zh-CN') {
+    return new Intl.NumberFormat(locale.value, { notation: 'compact', maximumFractionDigits: 1 }).format(value)
+  }
   const abs = Math.abs(value)
   if (abs >= 100_000_000) return (value / 100_000_000).toFixed(2).replace(/\.?0+$/, '') + '亿'
   if (abs >= 10_000) return (value / 10_000).toFixed(2).replace(/\.?0+$/, '') + '万'
@@ -578,7 +582,7 @@ const slices = computed(() => {
     if (value > 0) {
       items.push({
         key: 's' + i,
-        label: categories.value[i] ?? `项${i + 1}`,
+        label: categories.value[i] ?? t('项{n}', { n: i + 1 }),
         value,
         valueLabel: labels.value[i] ?? String(value),
         sourceIndex: i,
@@ -591,7 +595,7 @@ const slices = computed(() => {
     const rest = items.slice(7)
     head.push({
       key: 'other',
-      label: '其他',
+      label: t('其他'),
       value: rest.reduce((sum, item) => sum + item.value, 0),
       valueLabel: '',
       sourceIndex: -1,

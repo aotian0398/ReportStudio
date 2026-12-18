@@ -14,7 +14,7 @@
 
 It is deliberately not an exploratory BI tool. It focuses on metric governance, auditability, layout fidelity and periodic delivery.
 
-> The full reference documentation is written in Chinese — see [README.md](README.md). This page is an English overview of the same project. The web interface is in Chinese.
+> The full reference documentation is written in Chinese — see [README.md](README.md). This page is an English overview of the same project. The web interface supports Simplified Chinese and English with an in-app language switcher.
 
 ## At a glance
 
@@ -199,6 +199,36 @@ Every successful render stores the metrics and tables it used as a snapshot, fil
 ## Dashboards
 
 A dashboard is a free canvas of number, chart, table, text, image and parameter-input cards, with several canvases linked by card clicks. Chart types: bar, horizontal bar, line, area, pie, donut, scatter, bubble, waterfall, funnel, gauge, treemap and heatmap. Charts are drawn as static SVG without a browser-side chart library, so the offline HTML, PDF and PNG exports match what is on screen. Clicking a bar, a pie slice or a heatmap cell filters the other cards on the canvas.
+
+## Languages and internationalization
+
+The web UI supports Simplified Chinese and English. A language switcher is available on the login / register pages, in the top header after signing in, in the theme settings drawer and in the dashboard designer toolbar. The selection applies immediately and is persisted in `localStorage` under `rs-ui-locale`; Vuetify's built-in labels and date/number formatting follow the same locale.
+
+To add another language, create `frontend/src/i18n/locales/<code>.ts` (for example `ja-JP.ts`) with the same shape as `en-US.ts`:
+
+```ts
+import type { LocaleModule } from '../index'
+
+const locale: LocaleModule = {
+  meta: {
+    code: 'ja-JP',
+    name: '日本語',
+    englishName: 'Japanese',
+    shortLabel: 'JA',
+    htmlLang: 'ja',
+    vuetify: 'ja', // optional Vuetify locale name; omit to fall back to English
+    order: 2,
+  },
+  messages: {
+    // keys are the Chinese source strings; missing keys fall back to Chinese
+    '切换语言': '言語を切り替える',
+  },
+}
+
+export default locale
+```
+
+Locale files are discovered automatically by Vite (`import.meta.glob('./locales/*.ts')`), so no code changes are needed — rebuild the frontend and the new language appears in every switcher. `zh-CN.ts` is the source locale (keys are the Chinese text), and `en-US.ts` is the English translation map.
 
 ## Schedules and alerts
 

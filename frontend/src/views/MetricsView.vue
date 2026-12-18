@@ -2,12 +2,12 @@
   <div class="rs-page">
     <div class="rs-page-header">
       <div>
-        <h1 class="rs-page-title">度量值</h1>
-        <p class="rs-page-subtitle">维护基础、派生与 SQL 度量值，支持条件筛选、分组序列与在线试算。</p>
+        <h1 class="rs-page-title">{{ $t('度量值') }}</h1>
+        <p class="rs-page-subtitle">{{ $t('维护基础、派生与 SQL 度量值，支持条件筛选、分组序列与在线试算。') }}</p>
       </div>
       <div class="rs-page-actions">
-        <v-btn variant="outlined" prepend-icon="mdi-refresh" :loading="loading" @click="load">刷新</v-btn>
-        <v-btn color="primary" prepend-icon="mdi-plus" @click="openNew">新增度量值</v-btn>
+        <v-btn variant="outlined" prepend-icon="mdi-refresh" :loading="loading" @click="load">{{ $t('刷新') }}</v-btn>
+        <v-btn color="primary" prepend-icon="mdi-plus" @click="openNew">{{ $t('新增度量值') }}</v-btn>
       </div>
     </div>
 
@@ -15,8 +15,8 @@
       <div class="rs-search-row">
         <v-select
           v-model="projectFilter"
-          :items="projectOptions"
-          label="按项目筛选"
+          :items="projectOptions" :item-title="projectFilterTitle"
+          :label="$t('按项目筛选')"
           density="compact"
           variant="outlined"
           hide-details
@@ -27,7 +27,7 @@
         <v-select
           v-model="typeFilter"
           :items="typeOptions"
-          label="按类型筛选"
+          :label="$t('按类型筛选')"
           density="compact"
           variant="outlined"
           hide-details
@@ -37,8 +37,8 @@
         />
         <v-text-field
           v-model="keyword"
-          label="搜索度量值"
-          placeholder="名称、ID 或说明"
+          :label="$t('搜索度量值')"
+          :placeholder="$t('名称、ID 或说明')"
           density="compact"
           variant="outlined"
           hide-details
@@ -47,25 +47,23 @@
           class="rs-search-input"
         />
         <v-spacer />
-        <span class="rs-count">共 <b>{{ filteredMetrics.length }}</b> 个度量值</span>
+        <span class="rs-count">{{ $t('共') }} <b>{{ filteredMetrics.length }}</b> {{ $t('个度量值') }}</span>
       </div>
     </div>
 
     <v-card class="rs-list-card">
       <v-card-title class="rs-table-toolbar">
-        <span>度量值列表</span>
+        <span>{{ $t('度量值列表') }}</span>
         <div class="d-flex align-center ga-2 flex-wrap">
-          <span v-if="valuesAt" class="text-caption rs-muted">计算于 {{ valuesAt }}</span>
+          <span v-if="valuesAt" class="text-caption rs-muted">{{ $t('计算于') }} {{ valuesAt }}</span>
           <v-btn
             size="small"
             variant="text"
             prepend-icon="mdi-calculator-variant-outline"
             :loading="valuesLoading"
             @click="loadValues"
-          >
-            刷新数值
-          </v-btn>
-          <v-btn size="small" color="primary" variant="flat" prepend-icon="mdi-plus" @click="openNew">新增度量值</v-btn>
+          > {{ $t('刷新数值') }} </v-btn>
+          <v-btn size="small" color="primary" variant="flat" prepend-icon="mdi-plus" @click="openNew">{{ $t('新增度量值') }}</v-btn>
         </div>
       </v-card-title>
       <v-card-text>
@@ -75,25 +73,25 @@
           <div class="rs-empty-icon">
             <v-icon icon="mdi-chart-box-plus-outline" size="30" />
           </div>
-          <div class="rs-empty-title">{{ keyword || projectFilter !== '全部项目' || typeFilter !== 'all' ? '没有匹配的度量值' : '还没有度量值' }}</div>
-          <div class="rs-empty-text">从数据源中选择聚合方式，或使用派生表达式与 SQL 构建更复杂的指标。</div>
-          <v-btn class="mt-4" color="primary" prepend-icon="mdi-plus" @click="openNew">新增度量值</v-btn>
+          <div class="rs-empty-title">{{ keyword || projectFilter !== '全部项目' || typeFilter !== 'all' ? $t('没有匹配的度量值') : $t('还没有度量值') }}</div>
+          <div class="rs-empty-text">{{ $t('从数据源中选择聚合方式，或使用派生表达式与 SQL 构建更复杂的指标。') }}</div>
+          <v-btn class="mt-4" color="primary" prepend-icon="mdi-plus" @click="openNew">{{ $t('新增度量值') }}</v-btn>
         </div>
         <v-table v-else>
           <thead>
             <tr>
-              <th style="min-width: 250px">名称</th>
+              <th style="min-width: 250px">{{ $t('名称') }}</th>
               <th style="width: 150px">ID</th>
-              <th style="width: 120px">项目</th>
-              <th style="width: 100px">类型</th>
+              <th style="width: 120px">{{ $t('项目') }}</th>
+              <th style="width: 100px">{{ $t('类型') }}</th>
               <th style="width: 170px; min-width: 170px; max-width: 170px">
                 <div class="d-flex align-center ga-2">
-                  <span>当前值</span>
+                  <span>{{ $t('当前值') }}</span>
                   <v-progress-circular v-if="valuesLoading" size="12" width="2" indeterminate color="primary" />
                 </div>
               </th>
-              <th style="width: 150px">分组 / 格式</th>
-              <th style="width: 210px">操作</th>
+              <th style="width: 150px">{{ $t('分组 / 格式') }}</th>
+              <th style="width: 210px">{{ $t('操作') }}</th>
             </tr>
           </thead>
           <tbody>
@@ -105,7 +103,7 @@
                   </div>
                   <div style="min-width: 0">
                     <div class="name">{{ m.name }}</div>
-                    <div class="sub">{{ m.description || '暂无说明' }}</div>
+                    <div class="sub">{{ m.description || $t('暂无说明') }}</div>
                   </div>
                 </div>
               </td>
@@ -120,9 +118,7 @@
                 <template v-if="metricValues[m.id]">
                   <v-tooltip v-if="metricValues[m.id].error" :text="metricValues[m.id].error!" location="top">
                     <template #activator="{ props }">
-                      <v-chip v-bind="props" size="small" variant="tonal" color="error" prepend-icon="mdi-alert-circle-outline">
-                        计算失败
-                      </v-chip>
+                      <v-chip v-bind="props" size="small" variant="tonal" color="error" prepend-icon="mdi-alert-circle-outline"> {{ $t('计算失败') }} </v-chip>
                     </template>
                   </v-tooltip>
                   <div
@@ -137,26 +133,26 @@
                     <span class="metric-current-value">{{ metricValueShort(metricValues[m.id]) }}</span>
                   </div>
                 </template>
-                <span v-else-if="valuesLoading" class="text-caption rs-muted">计算中…</span>
-                <span v-else class="text-caption rs-muted">暂无</span>
+                <span v-else-if="valuesLoading" class="text-caption rs-muted">{{ $t('计算中…') }}</span>
+                <span v-else class="text-caption rs-muted">{{ $t('暂无') }}</span>
               </td>
               <td class="text-medium-emphasis">
-                {{ m.groupBy || '暂无' }}
+                {{ m.groupBy || $t('暂无') }}
                 <span v-if="m.format" class="d-block text-caption">{{ m.format }}</span>
               </td>
               <td>
                 <div class="rs-row-actions">
-                  <v-btn size="small" variant="text" prepend-icon="mdi-eye-outline" @click="previewMetric(m)">预览</v-btn>
-                  <v-btn size="small" variant="text" prepend-icon="mdi-pencil-outline" @click="openEdit(m)">编辑</v-btn>
+                  <v-btn size="small" variant="text" prepend-icon="mdi-eye-outline" @click="previewMetric(m)">{{ $t('预览') }}</v-btn>
+                  <v-btn size="small" variant="text" prepend-icon="mdi-pencil-outline" @click="openEdit(m)">{{ $t('编辑') }}</v-btn>
                   <v-menu location="bottom end" offset="4">
                     <template #activator="{ props }">
-                      <v-btn v-bind="props" size="small" variant="text" icon="mdi-dots-horizontal" title="更多操作" aria-label="更多操作" />
+                      <v-btn v-bind="props" size="small" variant="text" icon="mdi-dots-horizontal" :title="$t('更多操作')" :aria-label="$t('更多操作')" />
                     </template>
                     <v-list density="compact" min-width="170">
-                      <v-list-item prepend-icon="mdi-folder-outline" title="移动到文件夹" @click="askFolder(m)" />
-                      <v-list-item prepend-icon="mdi-tag-outline" title="复制引用标签" @click="copyTag(m)" />
+                      <v-list-item prepend-icon="mdi-folder-outline" :title="$t('移动到文件夹')" @click="askFolder(m)" />
+                      <v-list-item prepend-icon="mdi-tag-outline" :title="$t('复制引用标签')" @click="copyTag(m)" />
                       <v-divider class="my-1" />
-                      <v-list-item prepend-icon="mdi-delete-outline" title="删除" base-color="error" @click="remove(m)" />
+                      <v-list-item prepend-icon="mdi-delete-outline" :title="$t('删除')" base-color="error" @click="remove(m)" />
                     </v-list>
                   </v-menu>
                 </div>
@@ -172,30 +168,30 @@
         <v-card-title>
           <div class="dialog-title-row">
             <div>
-              {{ editing ? '编辑度量值' : '新增度量值' }}
-              <div class="dialog-subtitle">选择一种类型，配置计算规则并在线试算。</div>
+              {{ editing ? $t('编辑度量值') : $t('新增度量值') }}
+              <div class="dialog-subtitle">{{ $t('选择一种类型，配置计算规则并在线试算。') }}</div>
             </div>
             <v-btn variant="text" icon="mdi-close" size="small" @click="closeModal" />
           </div>
         </v-card-title>
         <v-card-text>
           <v-btn-toggle v-model="mode" mandatory divided density="compact" class="mb-4">
-            <v-btn value="base" prepend-icon="mdi-sigma">基础</v-btn>
-            <v-btn value="derived" prepend-icon="mdi-function-variant">派生</v-btn>
+            <v-btn value="base" prepend-icon="mdi-sigma">{{ $t('基础') }}</v-btn>
+            <v-btn value="derived" prepend-icon="mdi-function-variant">{{ $t('派生') }}</v-btn>
             <v-btn value="sql" prepend-icon="mdi-console">SQL</v-btn>
           </v-btn-toggle>
 
           <div class="rs-form-grid">
-            <v-text-field v-model="form.name" label="名称" class="mb-2" />
+            <v-text-field v-model="form.name" :label="$t('名称')" class="mb-2" />
             <v-text-field
               v-model="form.id"
-              label="ID（字母数字_-）"
+              :label="$t('ID（字母数字_-）')"
               :disabled="editing"
               placeholder="m_xxx"
               class="mb-2"
             />
-            <v-select v-model="form.project" :items="projectChoices" label="所属项目" density="compact" variant="outlined" hide-details class="mb-2" />
-            <v-text-field v-model="form.format" label="输出格式（可选）" placeholder="#,##0.00 / 0.00%" class="mb-2" />
+            <v-select v-model="form.project" :items="projectChoices" :label="$t('所属项目')" density="compact" variant="outlined" hide-details class="mb-2" />
+            <v-text-field v-model="form.format" :label="$t('输出格式（可选）')" placeholder="#,##0.00 / 0.00%" class="mb-2" />
           </div>
 
           <template v-if="mode === 'base'">
@@ -205,7 +201,7 @@
                 :items="datasources"
                 item-title="name"
                 item-value="id"
-                label="数据源"
+                :label="$t('数据源')"
                 class="mb-2"
               />
               <v-select
@@ -213,23 +209,23 @@
                 :items="aggItems"
                 item-title="title"
                 item-value="value"
-                label="聚合方式"
+                :label="$t('聚合方式')"
                 class="mb-2"
               />
               <v-combobox
                 v-model="form.field"
                 :items="sourceColumns"
-                label="字段（计数可留空表示行数）"
+                :label="$t('字段（计数可留空表示行数）')"
                 class="mb-2"
                 :loading="columnsLoading"
-                hint="可从数据源列中选择或手动输入"
+                :hint="$t('可从数据源列中选择或手动输入')"
                 persistent-hint
                 clearable
               />
               <v-combobox
                 v-model="form.groupBy"
                 :items="sourceColumns"
-                label="分组字段（可选）"
+                :label="$t('分组字段（可选）')"
                 class="mb-2"
                 :loading="columnsLoading"
                 clearable
@@ -237,12 +233,12 @@
             </div>
 
             <div class="rs-form-section">
-              <div class="rs-form-section-title">条件筛选（可选）</div>
+              <div class="rs-form-section-title">{{ $t('条件筛选（可选）') }}</div>
               <div v-for="(flt, idx) in form.filters" :key="idx" class="d-flex ga-2 mb-2 align-center flex-wrap">
                 <v-combobox
                   v-model="flt.field"
                   :items="sourceColumns"
-                  label="字段"
+                  :label="$t('字段')"
                   variant="outlined"
                   density="compact"
                   hide-details
@@ -252,7 +248,7 @@
                 <v-select
                   v-model="flt.operator"
                   :items="['=', '!=', '>', '>=', '<', '<=', 'contains', 'notcontains', 'startswith', 'isnull', 'notnull', 'in', 'notin']"
-                  label="操作符"
+                  :label="$t('操作符')"
                   variant="outlined"
                   density="compact"
                   hide-details
@@ -260,7 +256,7 @@
                 />
                 <v-text-field
                   v-model="flt.value"
-                  label="值"
+                  :label="$t('值')"
                   variant="outlined"
                   density="compact"
                   hide-details
@@ -274,23 +270,21 @@
                 variant="outlined"
                 prepend-icon="mdi-plus"
                 @click="form.filters.push({ field: '', operator: '=', value: '' })"
-              >
-                添加条件
-              </v-btn>
+              > {{ $t('添加条件') }} </v-btn>
             </div>
           </template>
 
           <template v-if="mode === 'derived'">
             <v-textarea
               v-model="form.expression"
-              label="表达式（可用 [度量ID] 引用）"
+              :label="$t('表达式（可用 [度量ID] 引用）')"
               variant="outlined"
               rows="3"
               class="mb-3"
-              placeholder="例如 [m_a] / [m_b]"
+              :placeholder="$t('例如 [m_a] / [m_b]')"
             />
             <div class="rs-form-section">
-              <div class="rs-form-section-title">快捷插入</div>
+              <div class="rs-form-section-title">{{ $t('快捷插入') }}</div>
               <div class="d-flex flex-wrap ga-1 mb-3 align-center">
                 <v-btn v-for="op in ['+', '-', '*', '/', '(', ')']" :key="op" size="x-small" variant="outlined" @click="insertExpr(op)">
                   {{ op }}
@@ -301,12 +295,12 @@
                   variant="outlined"
                   hide-details
                   style="max-width: 120px"
-                  placeholder="常数"
+                  :placeholder="$t('常数')"
                 />
-                <v-btn size="x-small" variant="outlined" @click="insertConst">插入常数</v-btn>
+                <v-btn size="x-small" variant="outlined" @click="insertConst">{{ $t('插入常数') }}</v-btn>
               </div>
               <div class="d-flex flex-wrap align-center ga-2">
-                <span class="text-caption rs-muted">插入度量：</span>
+                <span class="text-caption rs-muted">{{ $t('插入度量：') }}</span>
                 <v-chip
                   v-for="m in refMetrics"
                   :key="m.id"
@@ -314,20 +308,20 @@
                   variant="tonal"
                   color="primary"
                   class="cursor-pointer"
-                  :title="`插入 [${m.id}]`"
+                  :title="$t('插入 [{id}]', { id: m.id })"
                   @click="insertRef(m.id)"
                 >
                   {{ m.name }}
                   <span class="text-caption ml-1" style="opacity: 0.65">（{{ m.id }}）</span>
                 </v-chip>
-                <span v-if="!refMetrics.length" class="text-caption rs-muted">（暂无可引用的基础/序列度量）</span>
+                <span v-if="!refMetrics.length" class="text-caption rs-muted">{{ $t('（暂无可引用的基础/序列度量）') }}</span>
               </div>
             </div>
           </template>
 
           <template v-if="mode === 'sql'">
             <div class="rs-form-section">
-              <div class="rs-form-section-title">选择数据源（SQL 中用数据源 ID 引用）</div>
+              <div class="rs-form-section-title">{{ $t('选择数据源（SQL 中用数据源 ID 引用）') }}</div>
               <div class="d-flex flex-wrap ga-4">
                 <v-checkbox
                   v-for="d in datasources"
@@ -342,22 +336,22 @@
             </div>
 
             <div class="rs-form-section">
-              <div class="rs-form-section-title">字段参考</div>
+              <div class="rs-form-section-title">{{ $t('字段参考') }}</div>
               <v-select
                 v-model="refTableId"
                 :items="datasources"
                 :item-title="(d: any) => `${d.name} (${d.id})`"
                 item-value="id"
-                label="选择数据源 / 表"
+                :label="$t('选择数据源 / 表')"
                 variant="outlined"
                 density="compact"
                 clearable
                 hide-details
                 @update:model-value="loadRefTableColumns"
               />
-              <div v-if="refTableLoading" class="text-caption rs-muted mt-2">正在加载字段…</div>
+              <div v-if="refTableLoading" class="text-caption rs-muted mt-2">{{ $t('正在加载字段…') }}</div>
               <div v-else-if="refTableColumns.length" class="mt-2">
-                <div class="text-caption rs-muted mb-2">点击字段即可复制：</div>
+                <div class="text-caption rs-muted mb-2">{{ $t('点击字段即可复制：') }}</div>
                 <div class="d-flex flex-wrap ga-1">
                   <v-chip
                     v-for="col in refTableColumns"
@@ -382,35 +376,33 @@
               rows="5"
               class="mb-2"
               placeholder='SELECT COUNT(*) FROM "ds_xxx"'
-              hint="返回一列为标量，两列为序列；支持模板参数标签"
+              :hint="$t('返回一列为标量，两列为序列；支持模板参数标签')"
               persistent-hint
             />
           </template>
 
           <div class="d-flex align-center ga-2 mt-4">
-            <v-btn color="primary" variant="tonal" prepend-icon="mdi-play-outline" :loading="testing" @click="runTest">
-              试算
-            </v-btn>
-            <span class="text-caption rs-muted">试算不会保存当前配置。</span>
+            <v-btn color="primary" variant="tonal" prepend-icon="mdi-play-outline" :loading="testing" @click="runTest"> {{ $t('试算') }} </v-btn>
+            <span class="text-caption rs-muted">{{ $t('试算不会保存当前配置。') }}</span>
           </div>
 
           <div v-if="testResultRaw !== null && testResultRaw !== undefined" class="mt-4">
-            <div class="rs-section-title">试算结果</div>
+            <div class="rs-section-title">{{ $t('试算结果') }}</div>
             <v-alert v-if="testResultRaw && testResultRaw.__error" type="error" variant="tonal">
               {{ testResultRaw.__error }}
             </v-alert>
             <template v-else-if="testResultRaw.isSeries && testResultRaw.series">
               <div class="d-flex align-center justify-space-between flex-wrap ga-2 mb-2">
-                <span class="rs-count">共 <b>{{ (testResultRaw.series.categories || []).length }}</b> 个分类</span>
+                <span class="rs-count">{{ $t('共') }} <b>{{ (testResultRaw.series.categories || []).length }}</b> {{ $t('个分类') }}</span>
                 <v-btn size="small" variant="outlined" @click="showChart = !showChart">
-                  {{ showChart ? '隐藏图表' : '查看柱状图' }}
+                  {{ showChart ? $t('隐藏图表') : $t('查看柱状图') }}
                 </v-btn>
               </div>
               <v-table density="compact">
                 <thead>
                   <tr>
-                    <th>分类</th>
-                    <th>值</th>
+                    <th>{{ $t('分类') }}</th>
+                    <th>{{ $t('值') }}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -432,15 +424,13 @@
                   </div>
                   <span class="rs-inline-bar-value">{{ (testResultRaw.series.values || [])[i] }}</span>
                 </div>
-                <div v-if="(testResultRaw.series.categories || []).length > 20" class="text-caption rs-muted mt-1">
-                  仅显示前 20 条
-                </div>
+                <div v-if="(testResultRaw.series.categories || []).length > 20" class="text-caption rs-muted mt-1"> {{ $t('仅显示前 20 条') }} </div>
               </div>
             </template>
             <template v-else>
               <v-card variant="outlined" style="max-width: 420px">
                 <v-card-text class="d-flex align-center justify-space-between">
-                  <span class="rs-muted">计算结果</span>
+                  <span class="rs-muted">{{ $t('计算结果') }}</span>
                   <span class="text-h6 font-weight-bold" style="color: var(--rs-primary)">
                     {{ testResultRaw.display ?? testResultRaw.value ?? testResultRaw }}
                   </span>
@@ -449,13 +439,13 @@
             </template>
           </div>
 
-          <v-text-field v-model="form.description" label="说明（可选）" class="mt-4" />
+          <v-text-field v-model="form.description" :label="$t('说明（可选）')" class="mt-4" />
           <v-alert v-if="modalError" type="error" variant="tonal" class="mt-3">{{ modalError }}</v-alert>
         </v-card-text>
         <v-card-actions>
           <v-spacer />
-          <v-btn variant="text" @click="closeModal">取消</v-btn>
-          <v-btn color="primary" :loading="saving" prepend-icon="mdi-content-save-outline" @click="save">保存</v-btn>
+          <v-btn variant="text" @click="closeModal">{{ $t('取消') }}</v-btn>
+          <v-btn color="primary" :loading="saving" prepend-icon="mdi-content-save-outline" @click="save">{{ $t('保存') }}</v-btn>
         </v-card-actions>
       </v-card>
     </v-dialog>
@@ -464,9 +454,7 @@
       <v-card>
         <v-card-title>
           <div class="dialog-title-row">
-            <div>
-              度量值预览
-              <div class="dialog-subtitle">{{ previewMetricName }}</div>
+            <div> {{ $t('度量值预览') }} <div class="dialog-subtitle">{{ previewMetricName }}</div>
             </div>
             <v-btn variant="text" icon="mdi-close" size="small" @click="previewOpen = false" />
           </div>
@@ -479,16 +467,16 @@
           <template v-else-if="previewResultRaw !== null && previewResultRaw !== undefined">
             <template v-if="previewResultRaw.isSeries && previewResultRaw.series">
               <div class="d-flex align-center justify-space-between flex-wrap ga-2 mb-2">
-                <span class="rs-count">共 <b>{{ (previewResultRaw.series.categories || []).length }}</b> 个分类</span>
+                <span class="rs-count">{{ $t('共') }} <b>{{ (previewResultRaw.series.categories || []).length }}</b> {{ $t('个分类') }}</span>
                 <v-btn size="small" variant="outlined" @click="previewShowChart = !previewShowChart">
-                  {{ previewShowChart ? '隐藏图表' : '查看柱状图' }}
+                  {{ previewShowChart ? $t('隐藏图表') : $t('查看柱状图') }}
                 </v-btn>
               </div>
               <v-table density="compact">
                 <thead>
                   <tr>
-                    <th>分类</th>
-                    <th>值</th>
+                    <th>{{ $t('分类') }}</th>
+                    <th>{{ $t('值') }}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -515,7 +503,7 @@
             <template v-else>
               <v-card variant="outlined" style="max-width: 420px">
                 <v-card-text class="d-flex align-center justify-space-between">
-                  <span class="rs-muted">计算结果</span>
+                  <span class="rs-muted">{{ $t('计算结果') }}</span>
                   <span class="text-h6 font-weight-bold" style="color: var(--rs-primary)">
                     {{ previewResultRaw.display ?? previewResultRaw.value ?? previewResultRaw }}
                   </span>
@@ -526,7 +514,7 @@
         </v-card-text>
         <v-card-actions>
           <v-spacer />
-          <v-btn variant="text" @click="previewOpen = false">关闭</v-btn>
+          <v-btn variant="text" @click="previewOpen = false">{{ $t('关闭') }}</v-btn>
         </v-card-actions>
       </v-card>
     </v-dialog>
@@ -544,7 +532,9 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { apiFetch } from '../lib/api'
-import { useProjectFilter } from '../lib/projectFilter'
+import { locale, t } from '../i18n'
+import { metricDisplayText } from '../lib/format'
+import { projectFilterTitle, useProjectFilter } from '../lib/projectFilter'
 import { foldersFor, inFolder, loadFolders, useFolderFilter } from '../lib/folders'
 import FolderMoveDialog from '../components/FolderMoveDialog.vue'
 import ParamPicker from '../components/ParamPicker.vue'
@@ -594,7 +584,7 @@ async function loadValues() {
     metricValues.value = next
     const at = res?.evaluatedAt ? new Date(res.evaluatedAt) : null
     valuesAt.value = at && !Number.isNaN(at.getTime())
-      ? at.toLocaleTimeString('zh-CN', { hour12: false })
+      ? at.toLocaleTimeString(locale.value, { hour12: false })
       : ''
   } catch {
     if (request !== valuesRequest) return
@@ -605,13 +595,13 @@ async function loadValues() {
   }
 }
 
-const typeOptions = [
-  { title: '全部类型', value: 'all' },
-  { title: '基础', value: 'base' },
-  { title: '派生', value: 'derived' },
+const typeOptions = computed(() => [
+  { title: t('全部类型'), value: 'all' },
+  { title: t('基础'), value: 'base' },
+  { title: t('派生'), value: 'derived' },
   { title: 'SQL', value: 'sql' },
-  { title: '序列', value: 'series' },
-]
+  { title: t('序列'), value: 'series' },
+])
 
 function metricKind(m: any) {
   if (m.expression) return 'derived'
@@ -622,12 +612,12 @@ function metricKind(m: any) {
 
 function metricType(m: any) {
   return metricKind(m) === 'derived'
-    ? '派生'
+    ? t('派生')
     : metricKind(m) === 'sql'
       ? 'SQL'
       : metricKind(m) === 'series'
-        ? '序列'
-        : '基础'
+        ? t('序列')
+        : t('基础')
 }
 
 function metricTypeColor(m: any) {
@@ -661,8 +651,8 @@ function metricIconClass(m: any) {
 }
 
 function metricValueFull(item: MetricValue): string {
-  if (item.isSeries) return item.display || `${item.seriesCount} 个分类`
-  const text = item.display || (item.value === null || item.value === undefined ? '暂无' : String(item.value))
+  if (item.isSeries) return metricDisplayText(item.display, item.seriesCount)
+  const text = item.display || (item.value === null || item.value === undefined ? t('暂无') : String(item.value))
   return item.unit ? `${text} ${item.unit}` : text
 }
 
@@ -693,18 +683,18 @@ const previewMetricName = ref('')
 const previewResultRaw = ref<any>(null)
 const previewShowChart = ref(false)
 
-const aggItems = [
-  { title: '求和', value: 'sum' },
-  { title: '计数', value: 'count' },
-  { title: '去重计数', value: 'countDistinct' },
-  { title: '平均值', value: 'avg' },
-  { title: '最小值', value: 'min' },
-  { title: '最大值', value: 'max' },
-  { title: '串接', value: 'concat' },
-  { title: '去重串接', value: 'concatDistinct' },
-  { title: '首条', value: 'first' },
-  { title: '末条', value: 'last' },
-]
+const aggItems = computed(() => [
+  { title: t('求和'), value: 'sum' },
+  { title: t('计数'), value: 'count' },
+  { title: t('去重计数'), value: 'countDistinct' },
+  { title: t('平均值'), value: 'avg' },
+  { title: t('最小值'), value: 'min' },
+  { title: t('最大值'), value: 'max' },
+  { title: t('串接'), value: 'concat' },
+  { title: t('去重串接'), value: 'concatDistinct' },
+  { title: t('首条'), value: 'first' },
+  { title: t('末条'), value: 'last' },
+])
 
 const form = ref<any>({
   id: '',
@@ -778,7 +768,7 @@ async function load() {
       ...(s.metrics || []).map((metric: any) => metric.project || '默认项目'),
     ])
   } catch (e: any) {
-    error.value = e?.message || '加载失败'
+    error.value = e?.message || t('加载失败')
   } finally {
     loading.value = false
   }
@@ -928,7 +918,7 @@ async function runTest() {
     })
     testResultRaw.value = res
   } catch (e: any) {
-    testResultRaw.value = { __error: '试算失败: ' + (e?.message || '未知错误') }
+    testResultRaw.value = { __error: t('试算失败: {message}', { message: e?.message || t('未知错误') }) }
   } finally {
     testing.value = false
   }
@@ -986,34 +976,34 @@ function buildPayload(): any {
 async function save() {
   modalError.value = ''
   if (!form.value.name?.trim()) {
-    modalError.value = '请填写名称'
+    modalError.value = t('请填写名称')
     return
   }
   if (!editing.value) {
     if (!form.value.id?.trim()) {
-      modalError.value = '请填写 ID'
+      modalError.value = t('请填写 ID')
       return
     }
     if (!/^[A-Za-z0-9_-]{1,64}$/.test(form.value.id.trim())) {
-      modalError.value = 'ID 只能包含字母、数字、下划线和短横线'
+      modalError.value = t('ID 只能包含字母、数字、下划线和短横线')
       return
     }
   }
   if (mode.value === 'base' && !form.value.sourceId) {
-    modalError.value = '请选择数据源'
+    modalError.value = t('请选择数据源')
     return
   }
   if (mode.value === 'derived' && !form.value.expression?.trim()) {
-    modalError.value = '请填写表达式'
+    modalError.value = t('请填写表达式')
     return
   }
   if (mode.value === 'sql') {
     if (!form.value.sql?.trim()) {
-      modalError.value = '请填写 SQL'
+      modalError.value = t('请填写 SQL')
       return
     }
     if (!form.value.sourceIds || form.value.sourceIds.length === 0) {
-      modalError.value = '请至少勾选一个数据源'
+      modalError.value = t('请至少勾选一个数据源')
       return
     }
   }
@@ -1024,7 +1014,7 @@ async function save() {
     modalOpen.value = false
     await load()
   } catch (e: any) {
-    modalError.value = e?.message || '保存失败'
+    modalError.value = e?.message || t('保存失败')
   } finally {
     saving.value = false
   }
@@ -1034,8 +1024,8 @@ function copyTag(m: any) {
   const tag = `{{m:${m.id}}}`
   navigator.clipboard
     ?.writeText(tag)
-    .then(() => alert('已复制：' + tag))
-    .catch(() => alert('复制失败：' + tag))
+    .then(() => alert(t('已复制：{tag}', { tag })))
+    .catch(() => alert(t('复制失败：{tag}', { tag })))
 }
 
 async function previewMetric(m: any) {
@@ -1051,19 +1041,19 @@ async function previewMetric(m: any) {
     })
     previewResultRaw.value = res
   } catch (e: any) {
-    previewResultRaw.value = { __error: e?.message || '预览失败' }
+    previewResultRaw.value = { __error: e?.message || t('预览失败') }
   } finally {
     previewLoading.value = false
   }
 }
 
 async function remove(m: any) {
-  if (!confirm(`删除度量值「${m.name}」？`)) return
+  if (!confirm(t('删除度量值「{name}」？', { name: m.name }))) return
   try {
     await apiFetch(`/api/metrics/${encodeURIComponent(m.id)}`, { method: 'DELETE' })
     await load()
   } catch (e: any) {
-    alert(e?.message || '删除失败')
+    alert(e?.message || t('删除失败'))
   }
 }
 

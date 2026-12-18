@@ -4,14 +4,14 @@
       <v-progress-linear v-if="loading && hasData" class="card-refresh-bar" indeterminate color="primary" height="2" />
       <div v-if="card.title" class="card-title">{{ card.title }}</div>
       <div class="card-body">
-        <div v-if="loading && !hasData" class="card-empty">加载中…</div>
+        <div v-if="loading && !hasData" class="card-empty">{{ $t('加载中…') }}</div>
         <div v-else-if="error" class="card-error">{{ error }}</div>
         <template v-else-if="card.type === 'metric'">
           <div class="metric" :style="{ alignItems: alignItems, textAlign: card.align }">
             <div
               class="metric-value"
               :style="{ fontSize: (card.valueSize || 42) + 'px' }"
-            >{{ (card.prefix || '') + (metric?.display || '暂无') + (card.suffix || '') }}</div>
+            >{{ (card.prefix || '') + (metric?.display || t('暂无')) + (card.suffix || '') }}</div>
             <div v-if="metric?.unit" class="metric-unit">{{ metric.unit }}</div>
           </div>
         </template>
@@ -53,9 +53,7 @@
               </tbody>
             </table>
           </div>
-          <div v-if="table?.truncated" class="table-note">
-            共 {{ table.totalRows }} 行，显示前 {{ (table.rows || []).length }} 行
-          </div>
+          <div v-if="table?.truncated" class="table-note"> {{ $t('共') }} {{ table.totalRows }} {{ $t('行，显示前') }} {{ (table.rows || []).length }} {{ $t('行') }} </div>
         </template>
 
         <template v-else-if="card.type === 'text'">
@@ -64,7 +62,7 @@
 
         <template v-else-if="card.type === 'param'">
           <div class="param-content" @pointerdown.stop @click.stop>
-            <div class="param-label">{{ card.paramLabel || card.paramName || '参数' }}</div>
+            <div class="param-label">{{ card.paramLabel || card.paramName || t('参数') }}</div>
             <v-switch
               v-if="paramInput === 'bool'"
               :model-value="currentParam === 'true' || currentParam === '1' || currentParam === '是'"
@@ -77,6 +75,8 @@
               v-else-if="paramInput === 'select'"
               :model-value="paramMultiple ? multiParamValues : currentParam"
               :items="paramSelectOptions"
+              item-title="title"
+              item-value="value"
               :multiple="paramMultiple"
               chips
               closable-chips
@@ -99,10 +99,10 @@
 
         <template v-else-if="card.type === 'image'">
           <img v-if="imageUrl" class="card-image" :src="imageUrl" :style="{ objectFit: card.fit === 'contain' ? 'contain' : 'cover' }" alt="" />
-          <div v-else class="image-empty">未选择图片</div>
+          <div v-else class="image-empty">{{ $t('未选择图片') }}</div>
         </template>
 
-        <div v-else class="card-empty">未知卡片类型</div>
+        <div v-else class="card-empty">{{ $t('未知卡片类型') }}</div>
       </div>
     </div>
   </div>
@@ -112,7 +112,8 @@
 import { computed } from 'vue'
 import DashChart from './DashChart.vue'
 import { useUiStore } from '../../stores/ui'
-import { ALL_VALUE, enumSelection, normalizeAllSelection, withAllOption } from '../../lib/parameters'
+import { ALL_VALUE, enumSelection, normalizeAllSelection, parameterOptionTitle, withAllOption } from '../../lib/parameters'
+import { t } from '../../i18n'
 import {
   cardBackgroundMode,
   cardTextColorMode,
@@ -149,7 +150,7 @@ const paramInput = computed(() => props.data?.paramInput || props.card?.paramInp
 const paramSelectOptions = computed(() => {
   const resolved = props.data?.paramOptions
   const raw = Array.isArray(resolved) && resolved.length ? resolved : (props.card?.paramOptions || [])
-  return withAllOption(Array.isArray(raw) ? raw : [])
+  return withAllOption(Array.isArray(raw) ? raw : []).map((value) => ({ value, title: parameterOptionTitle(value) }))
 })
 
 const paramMultiple = computed(() => !!(props.data?.paramMultiple ?? props.card?.paramMultiple))

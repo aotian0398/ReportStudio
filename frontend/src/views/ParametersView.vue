@@ -2,14 +2,12 @@
   <div class="rs-page">
     <div class="rs-page-header">
       <div>
-        <h1 class="rs-page-title">参数</h1>
-        <p class="rs-page-subtitle">
-          项目级参数：数据源 / 度量值 / 表格的 SQL 用 <code v-pre>{{p:参数名}}</code> 引用，看板输入卡片按类型选择控件。
-        </p>
+        <h1 class="rs-page-title">{{ $t('参数') }}</h1>
+        <p class="rs-page-subtitle"> {{ $t('项目级参数：数据源 / 度量值 / 表格的 SQL 用') }} <code v-pre>{{p:参数名}}</code> {{ $t('引用，看板输入卡片按类型选择控件。') }} </p>
       </div>
       <div class="rs-page-actions">
-        <v-btn variant="outlined" prepend-icon="mdi-refresh" :loading="loading" @click="load">刷新</v-btn>
-        <v-btn color="primary" prepend-icon="mdi-plus" @click="openNew">新增参数</v-btn>
+        <v-btn variant="outlined" prepend-icon="mdi-refresh" :loading="loading" @click="load">{{ $t('刷新') }}</v-btn>
+        <v-btn color="primary" prepend-icon="mdi-plus" @click="openNew">{{ $t('新增参数') }}</v-btn>
       </div>
     </div>
 
@@ -17,8 +15,8 @@
       <div class="rs-search-row">
         <v-select
           v-model="projectFilter"
-          :items="projectOptions"
-          label="按项目筛选"
+          :items="projectOptions" :item-title="projectFilterTitle"
+          :label="$t('按项目筛选')"
           density="compact"
           variant="outlined"
           hide-details
@@ -27,7 +25,7 @@
           @update:model-value="onProjectChange"
         />
         <v-spacer />
-        <span class="rs-count">共 <b>{{ filtered.length }}</b> 个参数</span>
+        <span class="rs-count">{{ $t('共') }} <b>{{ filtered.length }}</b> {{ $t('个参数') }}</span>
       </div>
     </div>
 
@@ -35,57 +33,57 @@
 
     <v-table v-if="!loading && filtered.length" density="compact">
       <thead>
-        <tr><th>参数名</th><th>项目</th><th>类型</th><th>默认值</th><th>选项</th><th>说明</th><th /></tr>
+        <tr><th>{{ $t('参数名') }}</th><th>{{ $t('项目') }}</th><th>{{ $t('类型') }}</th><th>{{ $t('默认值') }}</th><th>{{ $t('选项') }}</th><th>{{ $t('说明') }}</th><th /></tr>
       </thead>
       <tbody>
         <tr v-for="parameter in filtered" :key="parameter.id">
           <td><code v-pre>{{p:</code>{{ parameter.name }}<code v-pre>}}</code></td>
           <td>{{ parameter.project }}</td>
           <td>{{ typeLabel(parameter.type) }}</td>
-          <td>{{ parameter.defaultValue || (parameter.type === 'enum' ? '全部' : '暂无') }}</td>
+          <td>{{ defaultLabel(parameter) }}</td>
           <td>
             <template v-if="parameter.optionsSource === 'datasource'">
-              <v-chip size="x-small" variant="tonal" color="primary">来自 {{ sourceLabel(parameter) }}</v-chip>
+              <v-chip size="x-small" variant="tonal" color="primary">{{ $t('来自') }} {{ sourceLabel(parameter) }}</v-chip>
             </template>
             <template v-else>{{ optionsLabel(parameter) }}</template>
           </td>
-          <td>{{ parameter.description || '暂无' }}<v-chip v-if="parameter.optional" size="x-small" variant="tonal" class="ml-2">可选</v-chip></td>
+          <td>{{ parameter.description || $t('暂无') }}<v-chip v-if="parameter.optional" size="x-small" variant="tonal" class="ml-2">{{ $t('可选') }}</v-chip></td>
           <td class="text-right">
-            <v-btn size="x-small" variant="text" @click="openEdit(parameter)">编辑</v-btn>
-            <v-btn size="x-small" variant="text" color="error" @click="remove(parameter)">删除</v-btn>
+            <v-btn size="x-small" variant="text" @click="openEdit(parameter)">{{ $t('编辑') }}</v-btn>
+            <v-btn size="x-small" variant="text" color="error" @click="remove(parameter)">{{ $t('删除') }}</v-btn>
           </td>
         </tr>
       </tbody>
     </v-table>
     <div v-else-if="!loading && !error" class="rs-empty">
-      <div class="rs-empty-title">还没有参数</div>
-      <div class="rs-empty-text">先在这个项目里新增一个参数，再在数据源 SQL 里用下拉框插入它。</div>
+      <div class="rs-empty-title">{{ $t('还没有参数') }}</div>
+      <div class="rs-empty-text">{{ $t('先在这个项目里新增一个参数，再在数据源 SQL 里用下拉框插入它。') }}</div>
     </div>
 
     <v-dialog v-model="dialogOpen" max-width="560">
       <v-card>
-        <v-card-title>{{ form.id ? '编辑参数' : '新增参数' }}</v-card-title>
+        <v-card-title>{{ form.id ? $t('编辑参数') : $t('新增参数') }}</v-card-title>
         <v-card-text>
           <v-select
             v-model="form.project"
             :items="projectNames"
-            label="所属项目"
+            :label="$t('所属项目')"
             density="compact"
             variant="outlined"
             hide-details
             class="mb-2"
           />
-          <v-text-field v-model="form.name" label="参数名（SQL 里的 {{p:名称}}）" class="mb-2" />
+          <v-text-field v-model="form.name" :label="$t('参数名（SQL 里的 {{p:名称}}）')" class="mb-2" />
           <div class="d-flex ga-2 flex-wrap mb-2">
-            <v-select v-model="form.type" :items="typeOptions" item-title="title" item-value="value" label="类型" style="max-width: 170px" />
+            <v-select v-model="form.type" :items="typeOptions" item-title="title" item-value="value" :label="$t('类型')" style="max-width: 170px" />
             <v-combobox
               v-if="form.type === 'enum'"
-              v-model="form.defaultValue"
+              v-model="enumDefaultSelection"
               :items="enumDefaultOptions"
-              label="默认值（枚举）"
+              :label="$t('默认值（枚举）')"
               class="flex-grow-1"
             />
-            <v-text-field v-else v-model="form.defaultValue" label="默认值" class="flex-grow-1" />
+            <v-text-field v-else v-model="form.defaultValue" :label="$t('默认值')" class="flex-grow-1" />
           </div>
           <template v-if="form.type === 'enum'">
             <div class="d-flex ga-2 flex-wrap align-center mb-2">
@@ -94,7 +92,7 @@
                 :items="optionsSources"
                 item-title="title"
                 item-value="value"
-                label="选项来源"
+                :label="$t('选项来源')"
                 density="compact"
                 variant="outlined"
                 hide-details
@@ -106,7 +104,7 @@
                   :items="datasourceOptions"
                   item-title="name"
                   item-value="id"
-                  label="数据源"
+                  :label="$t('数据源')"
                   density="compact"
                   variant="outlined"
                   hide-details
@@ -117,20 +115,20 @@
                   v-model="form.optionsField"
                   :items="fieldOptions"
                   :loading="loadingFields"
-                  :no-data-text="loadingFields ? '读取列中…' : '该数据源没有列信息'"
-                  label="列（去重后的值）"
+                  :no-data-text="loadingFields ? $t('读取列中…') : $t('该数据源没有列信息')"
+                  :label="$t('列（去重后的值）')"
                   density="compact"
                   variant="outlined"
                   hide-details
                   style="max-width: 200px"
                 />
-                <v-btn size="small" variant="outlined" :loading="loadingOptions" @click="readOptions">读取选项</v-btn>
+                <v-btn size="small" variant="outlined" :loading="loadingOptions" @click="readOptions">{{ $t('读取选项') }}</v-btn>
               </template>
             </div>
             <template v-if="form.optionsSource === 'datasource'">
               <v-text-field
                 v-model="form.optionsFilterSql"
-                label="选项过滤条件（可选，WHERE，可使用其他参数）"
+                :label="$t('选项过滤条件（可选，WHERE，可使用其他参数）')"
                 density="compact"
                 variant="outlined"
                 hide-details
@@ -138,12 +136,12 @@
               />
               <div class="d-flex ga-2 align-center flex-wrap mb-2">
                 <ParamPicker :parameters="all" :project="form.project" @insert="(token) => form.optionsFilterSql = (form.optionsFilterSql || '') + token" />
-                <span class="text-caption rs-muted">例如 <code v-pre>"一级分类" = {{p:一级分类}}</code>，上级参数选好后下级选项自动收窄；不填则不过滤。</span>
+                <span class="text-caption rs-muted">{{ $t('例如') }} <code v-pre>"一级分类" = {{p:一级分类}}</code>{{ $t('，上级参数选好后下级选项自动收窄；不填则不过滤。') }}</span>
               </div>
             </template>
             <v-checkbox
               v-model="form.multiple"
-              label="允许多选（下拉可多选，值按 JSON 数组传给 SQL）"
+              :label="$t('允许多选（下拉可多选，值按 JSON 数组传给 SQL）')"
               density="compact"
               hide-details
               class="mb-2"
@@ -151,26 +149,25 @@
             <v-text-field
               v-if="form.optionsSource === 'manual'"
               v-model="form.optionsText"
-              label="枚举选项（逗号分隔，全部自动提供）"
-              placeholder="甲,乙,丙"
+              :label="$t('枚举选项（逗号分隔，全部自动提供）')"
+              :placeholder="$t('甲,乙,丙')"
               class="mb-2"
             />
             <div v-else class="text-caption rs-muted mb-2">
-              <template v-if="previewOptions.length">
-                共 {{ previewOptions.length }} 个选项：{{ previewOptions.slice(0, 10).join(' / ') }}{{ previewOptions.length > 10 ? ' …' : '' }}
+              <template v-if="previewOptions.length"> {{ $t('共') }} {{ previewOptions.length }} {{ $t('个选项：') }}{{ previewOptions.slice(0, 10).join(' / ') }}{{ previewOptions.length > 10 ? ' …' : '' }}
               </template>
-              <template v-else>点「读取选项」预览数据源里该列去重后的值。</template>
+              <template v-else>{{ $t('点「读取选项」预览数据源里该列去重后的值。') }}</template>
             </div>
-            <div class="text-caption rs-muted mb-2">枚举下拉默认包含「全部」，未填写默认值时按「全部」处理（查询中默认按全部）。</div>
+            <div class="text-caption rs-muted mb-2">{{ $t('枚举下拉默认包含「全部」，未填写默认值时按「全部」处理（查询中默认按全部）。') }}</div>
           </template>
-          <v-checkbox v-model="form.optional" label="可选参数（值为空时不过滤）" density="compact" hide-details class="mb-2" />
-          <v-text-field v-model="form.description" label="说明（可选）" />
+          <v-checkbox v-model="form.optional" :label="$t('可选参数（值为空时不过滤）')" density="compact" hide-details class="mb-2" />
+          <v-text-field v-model="form.description" :label="$t('说明（可选）')" />
           <v-alert v-if="formError" type="error" variant="tonal" class="mt-3">{{ formError }}</v-alert>
         </v-card-text>
         <v-card-actions>
           <v-spacer />
-          <v-btn variant="text" @click="dialogOpen = false">取消</v-btn>
-          <v-btn color="primary" :loading="saving" @click="save">保存</v-btn>
+          <v-btn variant="text" @click="dialogOpen = false">{{ $t('取消') }}</v-btn>
+          <v-btn color="primary" :loading="saving" @click="save">{{ $t('保存') }}</v-btn>
         </v-card-actions>
       </v-card>
     </v-dialog>
@@ -180,7 +177,9 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { apiFetch } from '../lib/api'
-import { useProjectFilter } from '../lib/projectFilter'
+import { projectFilterTitle, useProjectFilter } from '../lib/projectFilter'
+import { parameterOptionTitle } from '../lib/parameters'
+import { t } from '../i18n'
 import { ALL_VALUE, withAllOption } from '../lib/parameters'
 import ParamPicker from '../components/ParamPicker.vue'
 
@@ -228,23 +227,37 @@ const form = ref({
   multiple: false,
 })
 
-const optionsSources = [
-  { title: '手动填写', value: 'manual' },
-  { title: '数据源列（去重）', value: 'datasource' },
-]
+const optionsSources = computed(() => [
+  { title: t('手动填写'), value: 'manual' },
+  { title: t('数据源列（去重）'), value: 'datasource' },
+])
 
 const enumDefaultOptions = computed(() => {
   const raw = form.value.optionsSource === 'datasource'
     ? previewOptions.value
     : form.value.optionsText.split(',')
-  return withAllOption(raw)
+  return withAllOption(raw).map(parameterOptionTitle)
+})
+
+/// Combobox displays “All” while the stored model keeps the API sentinel “全部”.
+const enumDefaultSelection = computed({
+  get: () => parameterOptionTitle(form.value.defaultValue || ALL_VALUE),
+  set: (value: unknown) => {
+    const text = String(value ?? '').trim()
+    form.value.defaultValue = !text || text === t('全部') ? ALL_VALUE : text
+  },
 })
 
 /// Enums always imply "全部" as the first option; never show it twice.
 function optionsLabel(parameter: Parameter) {
   const raw = (parameter.options || []).map((item) => String(item ?? '').trim()).filter(Boolean)
-  if (parameter.type === 'enum') return withAllOption(raw).join(' / ')
-  return raw.join(' / ') || '暂无'
+  if (parameter.type === 'enum') return withAllOption(raw).map(parameterOptionTitle).join(' / ')
+  return raw.join(' / ') || t('暂无')
+}
+
+function defaultLabel(parameter: Parameter) {
+  if (parameter.type === 'enum') return parameterOptionTitle(parameter.defaultValue || ALL_VALUE)
+  return parameter.defaultValue || t('暂无')
 }
 
 watch(
@@ -283,7 +296,7 @@ async function loadSourceFields() {
     })
     sourceFields.value = (res.columns || []).map((column) => column.name).filter(Boolean)
   } catch (e: any) {
-    formError.value = e?.message || '读取数据源列失败'
+    formError.value = e?.message || t('读取数据源列失败')
   } finally {
     loadingFields.value = false
   }
@@ -301,13 +314,13 @@ watch(
 
 function sourceLabel(parameter: Parameter) {
   const source = (datasources.value || []).find((item) => item.id === (parameter as any).optionsSourceId)
-  const name = source?.name || (parameter as any).optionsSourceId || '数据源'
+  const name = source?.name || (parameter as any).optionsSourceId || t('数据源')
   return `${name}.${(parameter as any).optionsField || '?'}`
 }
 
 async function readOptions() {
   if (!form.value.optionsSourceId || !form.value.optionsField) {
-    formError.value = '请先选择数据源和列'
+    formError.value = t('请先选择数据源和列')
     return
   }
   loadingOptions.value = true
@@ -325,19 +338,19 @@ async function readOptions() {
     })
     previewOptions.value = res.options || []
   } catch (e: any) {
-    formError.value = e?.message || '读取选项失败'
+    formError.value = e?.message || t('读取选项失败')
   } finally {
     loadingOptions.value = false
   }
 }
 
-const typeOptions = [
-  { title: '数值', value: 'number' },
-  { title: '文本', value: 'text' },
-  { title: '布尔', value: 'bool' },
-  { title: '日期', value: 'date' },
-  { title: '枚举', value: 'enum' },
-]
+const typeOptions = computed(() => [
+  { title: t('数值'), value: 'number' },
+  { title: t('文本'), value: 'text' },
+  { title: t('布尔'), value: 'bool' },
+  { title: t('日期'), value: 'date' },
+  { title: t('枚举'), value: 'enum' },
+])
 
 const filtered = computed(() =>
   projectFilter.value === '全部项目'
@@ -346,7 +359,7 @@ const filtered = computed(() =>
 )
 
 function typeLabel(type: string) {
-  return typeOptions.find((option) => option.value === type)?.title || type
+  return typeOptions.value.find((option) => option.value === type)?.title || type
 }
 
 async function load() {
@@ -369,7 +382,7 @@ async function load() {
     }
     if (!projectNames.value.includes('默认项目')) projectNames.value.unshift('默认项目')
   } catch (e: any) {
-    error.value = e?.message || '加载失败'
+    error.value = e?.message || t('加载失败')
   } finally {
     loading.value = false
   }
@@ -425,7 +438,7 @@ function openEdit(parameter: Parameter) {
 async function save() {
   formError.value = ''
   if (!form.value.name.trim()) {
-    formError.value = '请填写参数名'
+    formError.value = t('请填写参数名')
     return
   }
   saving.value = true
@@ -456,19 +469,19 @@ async function save() {
     dialogOpen.value = false
     await load()
   } catch (e: any) {
-    formError.value = e?.message || '保存失败'
+    formError.value = e?.message || t('保存失败')
   } finally {
     saving.value = false
   }
 }
 
 async function remove(parameter: Parameter) {
-  if (!confirm(`删除参数「${parameter.name}」？引用它的 SQL 会报「参数未定义」。`)) return
+  if (!confirm(t('删除参数「{name}」？引用它的 SQL 会报「参数未定义」。', { name: parameter.name }))) return
   try {
     await apiFetch(`/api/parameters/${encodeURIComponent(parameter.id)}`, { method: 'DELETE' })
     await load()
   } catch (e: any) {
-    alert(e?.message || '删除失败')
+    alert(e?.message || t('删除失败'))
   }
 }
 

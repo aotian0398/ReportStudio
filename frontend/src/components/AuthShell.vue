@@ -1,20 +1,21 @@
 <template>
   <div class="auth-page">
     <div class="auth-theme-tools">
+      <LocaleSwitcher />
       <v-btn
         class="auth-theme-btn"
         variant="text"
         :icon="ui.isDark ? 'mdi-white-balance-sunny' : 'mdi-weather-night'"
-        :title="ui.isDark ? '切换到浅色模式' : '切换到深色模式'"
-        :aria-label="ui.isDark ? '切换到浅色模式' : '切换到深色模式'"
+        :title="ui.isDark ? t('切换到浅色模式') : t('切换到深色模式')"
+        :aria-label="ui.isDark ? t('切换到浅色模式') : t('切换到深色模式')"
         @click="ui.toggleDark"
       />
       <v-btn
         class="auth-theme-btn"
         variant="text"
         icon="mdi-palette-outline"
-        title="主题设置"
-        aria-label="主题设置"
+        :title="t('主题设置')"
+        :aria-label="t('主题设置')"
         @click="ui.themeDrawer = true"
       />
     </div>
@@ -27,27 +28,27 @@
             </div>
             <div>
               <div class="brand-name">ReportStudio</div>
-              <div class="brand-sub">报告工坊</div>
+              <div class="brand-sub">{{ t('报告工坊') }}</div>
             </div>
           </div>
         </div>
 
         <div class="auth-hero-main">
-          <h1 class="auth-hero-title">把数据，<br />变成专业报告</h1>
+          <h1 class="auth-hero-title">{{ t('把数据，') }}<br />{{ t('变成专业报告') }}</h1>
           <p class="auth-hero-text">
-            连接 Excel 数据源，配置度量值与模板标签，一键生成可编辑的 Word、PDF、PPTX 与 HTML 报告。
+            {{ t('连接 Excel 数据源，配置度量值与模板标签，一键生成可编辑的 Word、PDF、PPTX 与 HTML 报告。') }}
           </p>
           <ul class="auth-features">
             <li v-for="feature in features" :key="feature.text">
               <span class="feature-icon">
                 <v-icon :icon="feature.icon" size="15" />
               </span>
-              <span>{{ feature.text }}</span>
+              <span>{{ t(feature.text) }}</span>
             </li>
           </ul>
         </div>
 
-        <div class="auth-hero-footer">ReportStudio · 让数据报告更简单</div>
+        <div class="auth-hero-footer">{{ t('ReportStudio · 让数据报告更简单') }}</div>
         <div class="auth-orbit orbit-1" />
         <div class="auth-orbit orbit-2" />
       </aside>
@@ -69,7 +70,9 @@
 
 <script setup lang="ts">
 import SiteFooter from './SiteFooter.vue'
+import LocaleSwitcher from './LocaleSwitcher.vue'
 import { useUiStore } from '../stores/ui'
+import { useI18n } from '../i18n'
 
 defineProps<{
   title: string
@@ -77,6 +80,7 @@ defineProps<{
 }>()
 
 const ui = useUiStore()
+const { t } = useI18n()
 
 const features = [
   { icon: 'mdi-microsoft-excel', text: 'Excel / MySQL / SQLite，随时连接与预览' },

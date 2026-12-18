@@ -1,9 +1,9 @@
 <template>
-  <AuthShell title="欢迎回来" subtitle="登录后继续管理数据源、度量值与报告模板。">
+  <AuthShell :title="t('欢迎回来')" :subtitle="t('登录后继续管理数据源、度量值与报告模板。')">
     <v-form @submit.prevent="onSubmit">
       <v-text-field
         v-model="email"
-        label="邮箱地址"
+        :label="t('邮箱地址')"
         type="email"
         prepend-inner-icon="mdi-email-outline"
         autocomplete="username"
@@ -12,7 +12,7 @@
       />
       <v-text-field
         v-model="password"
-        label="密码"
+        :label="t('密码')"
         :type="showPassword ? 'text' : 'password'"
         prepend-inner-icon="mdi-lock-outline"
         :append-inner-icon="showPassword ? 'mdi-eye-off-outline' : 'mdi-eye-outline'"
@@ -23,20 +23,20 @@
         @click:append-inner="showPassword = !showPassword"
       />
       <div class="d-flex align-center ga-2 mb-3">
-        <v-checkbox v-model="remember" label="记住用户名和密码" density="compact" hide-details color="primary" />
+        <v-checkbox v-model="remember" :label="t('记住用户名和密码')" density="compact" hide-details color="primary" />
       </div>
       <div class="text-caption text-medium-emphasis mb-3">
-        勾选后下次打开登录页会自动填好；密码只保存在本机浏览器里，公用电脑请勿勾选。
+        {{ t('密码只保存在本机浏览器里，公用电脑请勿勾选。') }}
       </div>
       <v-alert v-if="error" type="error" variant="tonal" density="compact" class="mb-4">{{ error }}</v-alert>
-      <v-btn type="submit" color="primary" size="large" block class="auth-submit" :loading="loading">登录</v-btn>
+      <v-btn type="submit" color="primary" size="large" block class="auth-submit" :loading="loading">{{ t('登录') }}</v-btn>
     </v-form>
 
     <div class="auth-switch">
-      还没有账号？
-      <router-link to="/register">立即注册</router-link>
+      {{ t('还没有账号？') }}
+      <router-link to="/register">{{ t('立即注册') }}</router-link>
     </div>
-    <div class="auth-footer-note">遇到问题请联系平台管理员，微信：aotian0398，QQ：284207417</div>
+    <div class="auth-footer-note">{{ t('遇到问题请联系平台管理员，微信：aotian0398，QQ：284207417') }}</div>
   </AuthShell>
 </template>
 
@@ -45,10 +45,12 @@ import { ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import AuthShell from '../components/AuthShell.vue'
 import { useAuthStore } from '../stores/auth'
+import { useI18n } from '../i18n'
 
 const route = useRoute()
 const router = useRouter()
 const auth = useAuthStore()
+const { t } = useI18n()
 const email = ref('')
 const password = ref('')
 const error = ref('')
@@ -119,7 +121,7 @@ async function onSubmit() {
     }
     router.push(targetAfterAuth())
   } catch (e: any) {
-    error.value = e?.message || '登录失败'
+    error.value = e?.message || t('登录失败')
   } finally {
     loading.value = false
   }
