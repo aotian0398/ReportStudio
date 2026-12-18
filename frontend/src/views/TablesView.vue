@@ -224,7 +224,7 @@
               <div v-for="(col, idx) in form.columns" :key="idx" class="d-flex ga-2 mb-2 flex-wrap align-center">
                 <v-text-field v-model="col.name" :label="$t('列名')" density="compact" variant="outlined" hide-details style="max-width: 140px" />
                 <v-select
-                  v-model="col.kind"
+                  :model-value="col.kind"
                   :items="columnKindOptions"
                   item-title="title"
                   item-value="value"
@@ -233,6 +233,7 @@
                   variant="outlined"
                   hide-details
                   style="max-width: 130px"
+                  @update:model-value="(value) => onColumnKindChange(col, value)"
                 />
                 <v-text-field
                   v-if="col.kind === 'expression'"
@@ -247,7 +248,18 @@
                 />
                 <template v-else>
                   <v-text-field v-model="col.field" :label="$t('字段')" density="compact" variant="outlined" hide-details style="max-width: 140px" />
-                  <v-text-field v-if="col.kind === 'agg'" v-model="col.agg" :label="$t('聚合')" density="compact" variant="outlined" hide-details style="max-width: 120px" />
+                  <v-select
+                    v-if="col.kind === 'agg'"
+                    v-model="col.agg"
+                    :items="columnAggOptions"
+                    item-title="title"
+                    item-value="value"
+                    :label="$t('聚合')"
+                    density="compact"
+                    variant="outlined"
+                    hide-details
+                    style="max-width: 160px"
+                  />
                 </template>
                 <v-combobox
                   v-model="col.format"
@@ -849,6 +861,34 @@ const summaryPositionOptions = computed(() => [
   { title: tr('表首'), value: 'top' },
 ])
 
+/// Aggregate functions supported by TableEngine for grouped aggregate columns.
+const AGGREGATE_FUNCTIONS = ['sum', 'count', 'countDistinct', 'avg', 'min', 'max', 'concat', 'concatDistinct', 'first', 'last'] as const
+
+const columnAggOptions = computed(() => [
+  { title: tr('求和'), value: 'sum' },
+  { title: tr('计数'), value: 'count' },
+  { title: tr('去重计数'), value: 'countDistinct' },
+  { title: tr('平均值'), value: 'avg' },
+  { title: tr('最小值'), value: 'min' },
+  { title: tr('最大值'), value: 'max' },
+  { title: tr('串接'), value: 'concat' },
+  { title: tr('去重串接'), value: 'concatDistinct' },
+  { title: tr('首条'), value: 'first' },
+  { title: tr('末条'), value: 'last' },
+])
+
+function normalizeColumnAgg(value: unknown): string {
+  const raw = String(value ?? '').trim()
+  if (!raw) return 'sum'
+  return AGGREGATE_FUNCTIONS.find((item) => item.toLowerCase() === raw.toLowerCase()) || 'sum'
+}
+
+function onColumnKindChange(column: any, value: unknown) {
+  const next = String(value ?? '')
+  column.kind = next === 'agg' || next === 'expression' ? next : 'field'
+  column.agg = column.kind === 'agg' ? normalizeColumnAgg(column.agg) : ''
+}
+
 const summaryAggOptions = computed(() => [
   { title: tr('求和'), value: 'sum' },
   { title: tr('计数'), value: 'count' },
@@ -1042,7 +1082,12 @@ function openEdit(t: any) {
     orderBy: t.orderBy || '',
     descending: !!t.descending,
     limit: t.limit ?? null,
-    columns: Array.isArray(t.columns) ? JSON.parse(JSON.stringify(t.columns)) : [],
+    columns: Array.isArray(t.columns)
+      ? JSON.parse(JSON.stringify(t.columns)).map((column: any) => ({
+          ...column,
+          agg: column.kind === 'agg' ? normalizeColumnAgg(column.agg) : column.agg,
+        }))
+      : [],
     summaryEnabled: !!t.summaryRow,
     summaryPosition: t.summaryRow?.position === 'top' ? 'top' : 'bottom',
     summaryLabel: t.summaryRow?.label || '合计',
@@ -1243,7 +1288,11 @@ function buildTablePayload() {
       : null,
     joins,
     groupBy: form.value.groupBy?.trim() || null,
-    columns: (form.value.columns || []).map((c: any) => ({ ...c, format: formatText(c.format) })),
+    columns: (form.value.columns || []).map((c: any) => ({
+      ...c,
+      format: formatText(c.format),
+      ...(c.kind === 'agg' ? { agg: normalizeColumnAgg(c.agg) } : {}),
+    })),
     filters: [],
     orderBy: form.value.orderBy?.trim() || null,
     descending: !!form.value.descending,
