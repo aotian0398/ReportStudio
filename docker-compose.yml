@@ -1,0 +1,18 @@
+services:
+  reportstudio:
+    build: .
+    image: reportstudio:local
+    restart: unless-stopped
+    ports:
+      - "5188:5188"
+    environment:
+      DataDir: /data
+      Storage__Provider: json
+      Tenancy__SelfSignupCreatesTenant: "true"
+      Tenancy__SeedNewTenants: "false"
+      TZ: Asia/Shanghai
+    volumes:
+      - reportstudio-data:/data
+
+volumes:
+  reportstudio-data:

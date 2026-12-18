@@ -142,6 +142,20 @@ yarn build    # writes src/ReportStudio.Web/wwwroot — commit the result
 
 > `wwwroot` is committed and served by the backend. After changing `frontend/`, rebuild and commit `wwwroot` as well.
 
+## Docker
+
+The repository includes a `Dockerfile` and `docker-compose.yml`; the image builds the Vue frontend and publishes the ASP.NET Core host:
+
+```bash
+docker compose up -d --build
+```
+
+Open <http://localhost:5188>; runtime data is stored in the named volume `reportstudio-data` under `/data`.
+
+- The base image contains the .NET runtime and the Chinese/English UI, and supports DOCX / HTML / PPTX output. **PDF** still needs Microsoft Word or LibreOffice, and dashboard PDF/PNG needs Chromium / Edge / Chrome; extend the `Dockerfile` or configure `Pdf__LibreOfficePath` / `Pdf__ChromiumPath` if you need those.
+- Defaults to JSON storage and a single instance; for multiple instances set `Storage__Provider=postgres` and mount shared file storage at the same path.
+- `Urls` in `appsettings.json` takes precedence over `ASPNETCORE_URLS`; the image overrides it with `--urls http://0.0.0.0:5188`.
+
 ## Using it
 
 1. **Data source.** Upload an `.xlsx` file (or connect a database, write SQL over other data sources, or type a small table by hand), choose the sheet and header row, and preview the data.
@@ -330,7 +344,7 @@ dotnet test       # run the test suite
 
 Set `RS_TEST_PG` to a PostgreSQL connection string to also run the storage and queue tests against a real database. Point it at a scratch database, not a production one.
 
-A GitHub Actions workflow (`.github/workflows/ci.yml`) builds the solution and runs the tests on every push and pull request.
+A GitHub Actions workflow (`.github/workflows/ci.yml`) builds the solution and runs the backend tests on Windows, and builds/type-checks the frontend on Ubuntu, on every push and pull request.
 
 ## Articles
 
@@ -338,6 +352,10 @@ Implementation notes (Chinese): [docs/articles](docs/articles/README.md). Two of
 
 - [A Word chart keeps two copies of its data](docs/articles/en/04-word-native-charts.md)
 - [Why setting `w:color` does not change text colour in Word](docs/articles/en/05-word-text-colour-textfill.md)
+
+## Contributing
+
+Issues and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for the development setup, pre-submit checks and conventions; report security issues privately as described in [SECURITY.md](SECURITY.md), and follow the [Code of Conduct](CODE_OF_CONDUCT.md) when participating.
 
 ## License
 

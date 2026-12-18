@@ -321,6 +321,20 @@ data/
 >
 > `system/tenants.json`、`system/platform-users.json`、各租户下的 `datasources.json` / `metrics.json` / `tables.json` / `templates.json` / `dashboards.json`，以及 `jobs.json` 与 `snapshots/` 只在 `Storage:Provider=json` 时是数据源；切到 PostgreSQL 后它们不再被读写（保留下来供回退）。
 
+## Docker 部署
+
+仓库提供 `Dockerfile` 与 `docker-compose.yml`，镜像会先构建 Vue 前端，再发布 ASP.NET Core 宿主：
+
+```bash
+docker compose up -d --build
+```
+
+打开 <http://localhost:5188>，运行数据保存在命名卷 `reportstudio-data` 的 `/data` 下。
+
+- 基础镜像只包含 .NET 运行时与中英文界面，DOCX / HTML / PPTX 输出可用；**PDF** 仍需要 Microsoft Word 或 LibreOffice，看板 PDF/PNG 需要 Chromium / Edge / Chrome，如需这些能力可基于 `Dockerfile` 扩展安装或通过 `Pdf__LibreOfficePath` / `Pdf__ChromiumPath` 指定可执行文件；
+- 默认使用 JSON 存储、单实例；多实例请设置 `Storage__Provider=postgres`，并把共享文件目录挂载到同一路径；
+- `appsettings.json` 的 `Urls` 优先级高于 `ASPNETCORE_URLS`，镜像通过命令行 `--urls http://0.0.0.0:5188` 监听容器外地址。
+
 ## 使用流程
 
 1. **数据源**：填写或上传 xlsx，选择工作表和表头行，先“预览数据”确认列名与类型，再保存。需要把多个同构文件合成一张表时，在「合并文件」里追加文件。也可以创建 MySQL / MariaDB、PostgreSQL、SQLite 数据源，选择表或填写查询 SQL；还能用其它数据源写 SQL（派生数据源）或直接手填一张小表。
@@ -1867,6 +1881,10 @@ yarn build                       # 或 npm run build
 
 - 如果 `yarn dev` / `yarn build` 报 `Cannot find module ...\node_modules\vite\bin\vite.js`（或 `vue-tsc\bin\vue-tsc.js`），说明 `node_modules` 是从别处拷来的、丢了各依赖包的 `bin/` 目录。`yarn install --frozen-lockfile` 会认为"已是最新"而不修复，执行 **`yarn install --force`** 即可（本仓库已用该命令修复过一次）。
 - `vite` 默认绑定 `localhost`（本机解析为 IPv6 `::1`），用 <http://localhost:5173> 访问；想用 `127.0.0.1` 访问需加参数：`yarn dev --host 127.0.0.1`。
+
+## 参与贡献
+
+欢迎提交 Issue 和 Pull Request。开发环境、提交前检查与代码约定见 [CONTRIBUTING.md](CONTRIBUTING.md)；安全问题请按 [SECURITY.md](SECURITY.md) 私下报告，参与社区讨论请遵守 [行为准则](CODE_OF_CONDUCT.md)。
 
 ## 许可证
 
