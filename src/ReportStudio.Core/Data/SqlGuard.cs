@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
+using ReportStudio.Parameters;
 
 namespace ReportStudio.Data;
 
@@ -359,7 +360,7 @@ public static class SqlText
     /// enum / text) the value is validated and quoted per type; without types it keeps the
     /// historical behaviour (numeric raw, everything else quoted).
     /// </summary>
-    public static string Literal(string name, string? value, string? type)
+    public static string Literal(string name, string? value, string? type, DateTime? now = null)
     {
         var text = (value ?? "").Trim();
 
@@ -383,9 +384,16 @@ public static class SqlText
                 }
                 throw new InvalidOperationException($"参数「{name}」需要布尔值（true/false），实际是：{value}");
             case "date":
+            {
+                if (DateParameterValue.TryEvaluate(text, now ?? DateTime.Now, out var resolvedText))
+                    text = resolvedText;
                 if (!DateTime.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.None, out var date))
                     throw new InvalidOperationException($"参数「{name}」需要日期，实际是：{value}");
-                return "'" + date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + "'";
+                // A date parameter may carry a time part (e.g. from 现在 / 前2时); keep it so
+                // timestamp filters work instead of silently truncating to midnight.
+                var format = text.Contains(':') ? "yyyy-MM-dd HH:mm:ss" : "yyyy-MM-dd";
+                return "'" + date.ToString(format, CultureInfo.InvariantCulture) + "'";
+            }
             case "enum":
             case "text":
                 return "'" + text.Replace("'", "''") + "'";

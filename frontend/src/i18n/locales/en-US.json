@@ -1524,5 +1524,19 @@
   "玫红": "Rose",
   "石墨灰": "Graphite",
   "派生数据源（SQL）": "Derived data source (SQL)",
-  "手填表格": "Hand-entered table"
+  "手填表格": "Hand-entered table",
+  "现在": "Now",
+  "今天": "Today",
+  "昨天": "Yesterday",
+  "上周": "Last week",
+  "上月": "Last month",
+  "前7天": "-7d",
+  "后7天": "+7d",
+  "前2时": "-2h",
+  "后2时": "+2h",
+  "前30分钟": "-30m",
+  "后30分钟": "+30m",
+  "例如：今天、今天-7天、前2时": "e.g. Today, Today-7d, -2h",
+  "日期默认值支持变量：现在、今天、昨天、本周、上周、本月、上月，以及 前x天 / 后x天 / 前x时 / 后x时 / 前x分钟 / 后x分钟；也可写成 今天-7天、现在+2时。": "Date defaults support variables: Now, Today, Yesterday, This week, Last week, This month, Last month, plus offsets such as -7d / +7d, -2h / +2h, -30m / +30m; they can also be chained, e.g. Today-7d or Now+2h.",
+  "日期参数的默认值支持变量与加减：现在、今天、昨天、明天、本周、上周、本月、上月、今年、去年，以及 前x天 / 后x天 / 前x时 / 后x时 / 前x分钟 / 后x分钟；也可写成 今天-7天、现在+2时。按天/周/月/年偏移以今天为基准，按时/分/秒偏移以现在为基准；本周从周一开始，本月从当月 1 号开始。": "Date parameter defaults support variables and arithmetic: Now, Today, Yesterday, Tomorrow, This week, Last week, This month, Last month, This year, Last year, plus 前x天 / 后x天 / 前x时 / 后x时 / 前x分钟 / 后x分钟 (or -7d / +2h); chains like 今天-7天 / Today-7d or 现在+2时 / Now+2h are supported. Day/week/month/year offsets are based on today; hour/minute/second offsets on now. Weeks start on Monday and months start on day 1."
 }

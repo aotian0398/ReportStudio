@@ -166,6 +166,17 @@ Open <http://localhost:5188>; runtime data is stored in the named volume `report
 
 Data sources, metrics, tables and templates are grouped by **project**.
 
+### Relative date parameters
+
+Date parameters accept relative variables and arithmetic in their default values (and supplied values); they are evaluated against the server clock at query / render time:
+
+- Base variables: `现在` / `Now`, `今天` / `Today`, `昨天` / `Yesterday`, `明天` / `Tomorrow`, `本周` / `This week`, `上周` / `Last week`, `下周` / `Next week`, `本月` / `This month`, `上月` / `Last month`, `下月` / `Next month`, `今年` / `This year`, `去年` / `Last year`, `明年` / `Next year`.
+- Relative offsets: `前7天` / `-7d`, `后2时` / `+2h`, `前30分钟` / `-30m`, `后30分钟` / `+30m`, `前2个月`, `后1年`, etc. (days, weeks, months, years, hours, minutes, seconds).
+- Chained arithmetic: `今天-7天`, `现在+2时`, `本月-1天` (or `Today-7d`, `Now+2h`, `ThisWeek-7d`).
+- Weeks start on Monday; months start on day 1; years start on January 1. Day/week/month/year offsets are based on today, while hour/minute/second offsets are based on now.
+- Values with a time part keep their timestamp in SQL literals (`'yyyy-MM-dd HH:mm:ss'`); preview modals and dashboard parameter cards switch to a datetime-local input for them. Plain dates remain date-only.
+- The parameter editor offers suggestions for common variables, validates expressions on save, and all queries, options filters, reports and dashboards use the resolved value without freezing the saved definition.
+
 ## Data sources
 
 | Type | ID | How it is read |

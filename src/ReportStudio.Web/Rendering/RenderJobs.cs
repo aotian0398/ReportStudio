@@ -175,7 +175,8 @@ public sealed class ReportRunner
             var suffix = job.Id.Length >= 6 ? job.Id[^6..] : job.Id;
             var templatePath = _blobs.LocalPath(BlobArea.Template, template.FileName);
 
-            var period = ResolvePeriod(job);
+            var renderParams = _context.Store.EffectiveParameters(template.Project, job.Params);
+            var period = ResolvePeriod(job, renderParams);
             var (previous, lastYear) = ResolveComparisons(job, period, warnings);
             var snapshots = new SnapshotContext { Previous = previous, LastYear = lastYear };
             var trace = new RenderTrace();
@@ -188,7 +189,7 @@ public sealed class ReportRunner
 
             if (templateType == "html")
             {
-                var html = _html.RenderFile(templatePath, FindMetric, FindTable, job.Params, warnings, trace);
+                var html = _html.RenderFile(templatePath, FindMetric, FindTable, renderParams, warnings, trace);
                 htmlName = $"{baseName}_{stamp}_{suffix}.html";
                 WriteText(htmlName, html);
             }
@@ -198,7 +199,7 @@ public sealed class ReportRunner
                 {
                     pptxName = $"{baseName}_{stamp}_{suffix}.pptx";
                     _pptx.Render(templatePath, _blobs.LocalPath(BlobArea.Report, pptxName),
-                        FindMetric, FindTable, job.Params, warnings, trace);
+                        FindMetric, FindTable, renderParams, warnings, trace);
                 }
                 else
                 {
@@ -211,7 +212,7 @@ public sealed class ReportRunner
                                     job.Formats.Contains("pdf", StringComparer.OrdinalIgnoreCase);
                 if (needsDocument)
                 {
-                    docxBytes = _docx.Render(templatePath, job.Params, warnings, trace, snapshots);
+                    docxBytes = _docx.Render(templatePath, renderParams, warnings, trace, snapshots);
                     docxName = $"{baseName}_{stamp}_{suffix}.docx";
                     _blobs.Write(BlobArea.Report, docxName, docxBytes);
                 }
@@ -223,7 +224,7 @@ public sealed class ReportRunner
                             ? "服务器没有可用的 PDF 转换器：请安装 Microsoft Word 或 LibreOffice；也可改为只生成 DOCX。"
                             : "服务器没有可用的 PDF 转换器：请安装 LibreOffice（soffice）或配置 Pdf:LibreOfficePath；也可改为只生成 DOCX。");
 
-                    docxBytes ??= _docx.Render(templatePath, job.Params, warnings, trace, snapshots);
+                    docxBytes ??= _docx.Render(templatePath, renderParams, warnings, trace, snapshots);
                     var tempName = $"job_{job.Id}.docx";
                     _blobs.Write(BlobArea.Temp, tempName, docxBytes);
                     try
@@ -242,12 +243,12 @@ public sealed class ReportRunner
                 if (job.Formats.Contains("html", StringComparer.OrdinalIgnoreCase))
                 {
                     htmlName = $"{baseName}_{stamp}_{suffix}.html";
-                    var summary = HtmlTemplateRenderer.BuildSummary(template.Name, job.Params, warnings);
+                    var summary = HtmlTemplateRenderer.BuildSummary(template.Name, renderParams, warnings);
                     WriteText(htmlName, summary);
                 }
             }
 
-            var snapshot = SaveSnapshot(job, template, period, trace, warnings);
+            var snapshot = SaveSnapshot(job, template, period, trace, warnings, renderParams);
 
             var duration = (long)(DateTime.Now - started).TotalMilliseconds;
             var size = docxBytes?.Length ?? ReportSize(pptxName) ?? ReportSize(htmlName) ?? 0;
@@ -318,7 +319,7 @@ public sealed class ReportRunner
     // ---------------------------------------------------------------- snapshots
 
     private ReportSnapshot? SaveSnapshot(RenderJob job, TemplateDefinition template, PeriodInfo period,
-        RenderTrace trace, List<string> warnings)
+        RenderTrace trace, List<string> warnings, IReadOnlyDictionary<string, string> renderParams)
     {
         if (!_config.GetValue("Snapshots:Enabled", true)) return null;
 
@@ -331,13 +332,13 @@ public sealed class ReportRunner
                 foreach (var metric in _context.Store.Metrics)
                 {
                     if (metrics.ContainsKey(metric.Id)) continue;
-                    try { metrics[metric.Id] = _metrics.Evaluate(metric.Id, db, job.Params); }
+                    try { metrics[metric.Id] = _metrics.Evaluate(metric.Id, db, renderParams); }
                     catch (Exception ex) { warnings.Add($"快照：度量值「{metric.Name}」计算失败：{ex.Message}"); }
                 }
             }
 
             var maxRows = _config.GetValue("Snapshots:MaxTableRows", SnapshotFactory.DefaultMaxTableRows);
-            var snapshot = SnapshotFactory.Create(job.TemplateId, template.Name, job.Id, period, job.Params,
+            var snapshot = SnapshotFactory.Create(job.TemplateId, template.Name, job.Id, period, renderParams,
                 _xlsx.LoadedFiles, metrics, trace.Tables, maxRows);
             snapshot.RowSecurityRole = job.RowSecurityRole;
             _context.Snapshots.Save(snapshot);
@@ -351,7 +352,7 @@ public sealed class ReportRunner
         }
     }
 
-    private static PeriodInfo ResolvePeriod(RenderJob job)
+    private static PeriodInfo ResolvePeriod(RenderJob job, IReadOnlyDictionary<string, string> parameters)
     {
         if (job.Period is not null)
         {
@@ -361,7 +362,7 @@ public sealed class ReportRunner
             return period;
         }
 
-        var text = job.Params.TryGetValue("period", out var value) ? value : null;
+        var text = parameters.TryGetValue("period", out var value) ? value : null;
         var parsed = PeriodParser.Parse(text);
         if (string.IsNullOrWhiteSpace(parsed.Key) && parsed.HasDates) parsed.Key = PeriodFormatter.Key(parsed);
         if (string.IsNullOrWhiteSpace(parsed.Key)) parsed.Key = DateTime.Now.ToString("yyyy-MM-dd");

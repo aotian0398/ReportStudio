@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using ReportStudio.Data;
 using ReportStudio.Models;
+using ReportStudio.Parameters;
 using ReportStudio.Storage.Persistence;
 
 namespace ReportStudio.Storage;
@@ -274,11 +275,23 @@ public sealed class ReportStore
     /// still resolves {{p:x}} when the definition declares a default.
     /// </summary>
     public Dictionary<string, string> EffectiveParameters(string? project,
-        IReadOnlyDictionary<string, string>? values = null)
+        IReadOnlyDictionary<string, string>? values = null, DateTime? now = null)
     {
+        var clock = now ?? DateTime.Now;
+        var definitions = ProjectParameters(project)
+            .GroupBy(parameter => parameter.Name.Trim(), StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(group => group.Key, group => group.First(), StringComparer.OrdinalIgnoreCase);
         var merged = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         if (values is not null)
-            foreach (var pair in values) merged[pair.Key] = pair.Value ?? "";
+        {
+            foreach (var pair in values)
+            {
+                var value = pair.Value ?? "";
+                if (definitions.TryGetValue(pair.Key.Trim(), out var definition))
+                    value = ResolveDateParameter(definition, value, clock);
+                merged[pair.Key] = value;
+            }
+        }
         foreach (var parameter in ProjectParameters(project))
         {
             var name = parameter.Name.Trim();
@@ -287,9 +300,42 @@ public sealed class ReportStore
             if (string.IsNullOrWhiteSpace(fallback) &&
                 string.Equals(parameter.Type, "enum", StringComparison.OrdinalIgnoreCase))
                 fallback = SqlText.AllValue;
-            if (!string.IsNullOrWhiteSpace(fallback)) merged[name] = fallback!;
+            if (!string.IsNullOrWhiteSpace(fallback))
+                merged[name] = ResolveDateParameter(parameter, fallback!, clock);
         }
         return merged;
+    }
+
+    /// <summary>
+    /// Resolved default values keyed by parameter id. Date defaults such as 今天 / 前7天 /
+    /// 前2时 are evaluated against the server clock; other defaults are returned as-is.
+    /// </summary>
+    public Dictionary<string, string> ResolvedParameterDefaults(DateTime? now = null)
+    {
+        var clock = now ?? DateTime.Now;
+        var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var parameter in Parameters)
+        {
+            var id = (parameter.Id ?? "").Trim();
+            if (id.Length == 0) continue;
+            var value = parameter.DefaultValue;
+            if (string.IsNullOrWhiteSpace(value) &&
+                string.Equals(parameter.Type, "enum", StringComparison.OrdinalIgnoreCase))
+                value = SqlText.AllValue;
+            if (string.IsNullOrWhiteSpace(value)) continue;
+            result[id] = ResolveDateParameter(parameter, value!, clock);
+        }
+        return result;
+    }
+
+    /// <summary>Evaluate a date parameter value that uses a relative date expression.</summary>
+    public static string ResolveDateParameter(ParameterDefinition? definition, string? value, DateTime? now = null)
+    {
+        var text = value ?? "";
+        if (definition is null || !string.Equals(definition.Type, "date", StringComparison.OrdinalIgnoreCase))
+            return text;
+        if (string.IsNullOrWhiteSpace(text)) return text;
+        return DateParameterValue.TryEvaluate(text, now ?? DateTime.Now, out var resolved) ? resolved : text;
     }
 
     /// <summary>Names of optional parameters (empty value = do not filter).</summary>

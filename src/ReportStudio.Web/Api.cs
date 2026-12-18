@@ -139,6 +139,7 @@ public static class ApiEndpoints
                 // Raw definitions only: resolving datasource-backed enum options here would read
                 // every datasource on every page load.
                 parameters = context.Store.Parameters,
+                parameterDefaults = context.Store.ResolvedParameterDefaults(),
                 projectNames = context.Store.ProjectNames(),
                 reports,
                 wordAvailable = PdfService.WordAvailable,
@@ -1113,6 +1114,7 @@ public static class ApiEndpoints
             parameter.Project,
             parameter.Type,
             DefaultValue = defaultValue,
+            ResolvedDefaultValue = ReportStore.ResolveDateParameter(parameter, defaultValue),
             parameter.Optional,
             parameter.Multiple,
             parameter.Description,

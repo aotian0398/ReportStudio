@@ -83,7 +83,18 @@
               :label="$t('默认值（枚举）')"
               class="flex-grow-1"
             />
+            <v-combobox
+              v-else-if="form.type === 'date'"
+              v-model="form.defaultValue"
+              :items="dateDefaultOptions"
+              :label="$t('默认值')"
+              :placeholder="$t('例如：今天、今天-7天、前2时')"
+              class="flex-grow-1"
+            />
             <v-text-field v-else v-model="form.defaultValue" :label="$t('默认值')" class="flex-grow-1" />
+          </div>
+          <div v-if="form.type === 'date'" class="text-caption rs-muted mb-2">
+            {{ $t('日期默认值支持变量：现在、今天、昨天、本周、上周、本月、上月，以及 前x天 / 后x天 / 前x时 / 后x时 / 前x分钟 / 后x分钟；也可写成 今天-7天、现在+2时。') }}
           </div>
           <template v-if="form.type === 'enum'">
             <div class="d-flex ga-2 flex-wrap align-center mb-2">
@@ -178,9 +189,8 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { apiFetch } from '../lib/api'
 import { projectFilterTitle, useProjectFilter } from '../lib/projectFilter'
-import { parameterOptionTitle } from '../lib/parameters'
+import { ALL_VALUE, dateDefaultSuggestions, parameterOptionTitle, withAllOption } from '../lib/parameters'
 import { t } from '../i18n'
-import { ALL_VALUE, withAllOption } from '../lib/parameters'
 import ParamPicker from '../components/ParamPicker.vue'
 
 type Parameter = {
@@ -231,6 +241,8 @@ const optionsSources = computed(() => [
   { title: t('手动填写'), value: 'manual' },
   { title: t('数据源列（去重）'), value: 'datasource' },
 ])
+
+const dateDefaultOptions = computed(() => dateDefaultSuggestions())
 
 const enumDefaultOptions = computed(() => {
   const raw = form.value.optionsSource === 'datasource'

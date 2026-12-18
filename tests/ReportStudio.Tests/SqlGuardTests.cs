@@ -26,7 +26,7 @@ public class SqlGuardTests
     [InlineData("number", "12.5", "12.5")]
     [InlineData("bool", "true", "TRUE")]
     [InlineData("bool", "否", "FALSE")]
-    [InlineData("date", "2026-10-05 13:00", "'2026-10-05'")]
+    [InlineData("date", "2026-10-05 13:00", "'2026-10-05 13:00:00'")]
     [InlineData("text", "O'Brien", "'O''Brien'")]
     [InlineData("enum", "甲", "'甲'")]
     public void Typed_parameters_render_as_sql_literals(string type, string value, string expected) =>

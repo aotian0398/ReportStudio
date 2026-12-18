@@ -915,7 +915,19 @@ function paramValue(card: any) {
   const key = String(card?.paramName || '').trim()
   if (!key) return String(card?.paramDefault || '')
   const params = dashboard.value?.params || {}
-  return String(params[key] ?? card?.paramDefault ?? '')
+  if (Object.prototype.hasOwnProperty.call(params, key)) return String(params[key] ?? '')
+  const cardDefault = String(card?.paramDefault || '')
+  const project = dashboard.value?.project || '默认项目'
+  const definition = (state.value?.parameters || []).find(
+    (parameter: any) =>
+      String(parameter?.name || '').trim().toLowerCase() === key.toLowerCase() &&
+      (parameter?.project || '默认项目') === project,
+  )
+  if (definition?.type === 'date' && (!cardDefault || cardDefault === String(definition.defaultValue || ''))) {
+    const resolved = state.value?.parameterDefaults?.[String(definition.id || '')]
+    return String(resolved ?? cardDefault)
+  }
+  return cardDefault
 }
 
 /// Writes a parameter input back into dashboard.Params and refreshes every card's data.

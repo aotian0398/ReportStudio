@@ -840,9 +840,9 @@
               />
               <v-text-field
                 v-else
-                :model-value="previewParams[parameter.name]"
+                :model-value="previewFieldValue(parameter)"
                 :label="parameter.optional ? $t('{name}（留空=全部）', { name: parameter.name }) : parameter.name"
-                :type="parameter.type === 'date' ? 'date' : parameter.type === 'number' ? 'number' : 'text'"
+                :type="previewFieldType(parameter)"
                 density="compact"
                 variant="outlined"
                 hide-details
@@ -906,7 +906,7 @@ import FolderMoveDialog from '../components/FolderMoveDialog.vue'
 import ParamPicker from '../components/ParamPicker.vue'
 import { fileNameOnly, formatDateTime } from '../lib/format'
 import { locale, t } from '../i18n'
-import { ALL_VALUE, normalizeAllSelection, parameterOptionTitle, withAllOption } from '../lib/parameters'
+import { ALL_VALUE, dateParamHasTime, dateParamInputValue, normalizeAllSelection, normalizeDateParamInput, parameterOptionTitle, withAllOption } from '../lib/parameters'
 import { collectDatasourceParameterRefs } from '../lib/datasourceParams'
 import { dependentParameterNames, expandReferencedParameterNames, sortParametersForCascade } from '../lib/parameterDeps'
 import { useAuthStore } from '../stores/auth'
@@ -1214,6 +1214,7 @@ const previewDefinition = ref<any>(null)
 const exporting = ref(false)
 const previewParamDefs = ref<any[]>([])
 const previewParams = ref<Record<string, string>>({})
+const resolvedParameterDefaults = ref<Record<string, string>>({})
 const previewTarget = ref<any>(null)
 const optionCache = new Map<string, string[]>()
 
@@ -1266,6 +1267,11 @@ function preparePreviewParams(project: string) {
   for (const parameter of previewParamDefs.value) {
     if (parameter.type === 'bool') {
       previewParams.value[parameter.name] = parameter.defaultValue === 'true' ? 'true' : 'false'
+      continue
+    }
+    if (parameter.type === 'date') {
+      const resolved = resolvedParameterDefaults.value[String(parameter.id || '')]
+      previewParams.value[parameter.name] = String(resolved ?? parameter.defaultValue ?? '').trim()
       continue
     }
     if (parameter.type === 'enum') {
@@ -1321,8 +1327,20 @@ function setPreviewEnum(parameter: any, value: any) {
 }
 
 function setPreviewScalar(parameter: any, value: unknown) {
-  previewParams.value[parameter.name] = String(value ?? '')
+  const text = parameter.type === 'date' ? normalizeDateParamInput(value) : String(value ?? '')
+  previewParams.value[parameter.name] = text
   void cascadePreviewOptions(parameter.name)
+}
+
+function previewFieldType(parameter: any) {
+  if (parameter.type === 'number') return 'number'
+  if (parameter.type !== 'date') return 'text'
+  return dateParamHasTime(previewParams.value[parameter.name]) ? 'datetime-local' : 'date'
+}
+
+function previewFieldValue(parameter: any) {
+  const value = previewParams.value[parameter.name]
+  return parameter.type === 'date' ? dateParamInputValue(value) : value
 }
 
 /// After a parent value changes, reset enum descendants to 全部 and reload their narrowed options.
@@ -1487,6 +1505,7 @@ async function load() {
       // keep the built-in fallback (Owner / Member)
     }
     allParameters.value = s.parameters || []
+    resolvedParameterDefaults.value = s.parameterDefaults || {}
     setProjectNames([
       ...(s.projects || []).map((project: any) => project?.name ?? project),
       ...(s.datasources || []).map((source: any) => source.project || '默认项目'),

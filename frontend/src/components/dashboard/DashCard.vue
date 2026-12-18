@@ -87,8 +87,8 @@
             />
             <v-text-field
               v-else
-              :model-value="currentParam"
-              :type="paramInput === 'date' ? 'date' : paramInput === 'number' ? 'number' : 'text'"
+              :model-value="paramFieldValue()"
+              :type="paramFieldType()"
               density="compact"
               variant="outlined"
               hide-details
@@ -112,7 +112,7 @@
 import { computed } from 'vue'
 import DashChart from './DashChart.vue'
 import { useUiStore } from '../../stores/ui'
-import { ALL_VALUE, enumSelection, normalizeAllSelection, parameterOptionTitle, withAllOption } from '../../lib/parameters'
+import { ALL_VALUE, dateParamHasTime, dateParamInputValue, enumSelection, normalizeAllSelection, normalizeDateParamInput, parameterOptionTitle, withAllOption } from '../../lib/parameters'
 import { t } from '../../i18n'
 import {
   cardBackgroundMode,
@@ -171,8 +171,18 @@ function onSelectParam(value: unknown) {
   emit('update:param', String(value ?? '').trim() || ALL_VALUE)
 }
 
+function paramFieldType() {
+  if (paramInput.value !== 'date') return paramInput.value === 'number' ? 'number' : 'text'
+  return dateParamHasTime(currentParam.value) ? 'datetime-local' : 'date'
+}
+
+function paramFieldValue() {
+  return paramInput.value === 'date' ? dateParamInputValue(currentParam.value) : currentParam.value
+}
+
 function emitParam(value: unknown) {
-  emit('update:param', String(value ?? ''))
+  const text = paramInput.value === 'date' ? normalizeDateParamInput(value) : String(value ?? '')
+  emit('update:param', text)
 }
 
 const metric = computed(() => props.data?.metric)

@@ -42,6 +42,37 @@ export function enumDefaultValue(raw: unknown): string {
 }
 
 /// Normalizes a single / multi enum value (plain string or JSON array) for display.
+/// Suggested date default expressions; the backend accepts both Chinese and English forms
+/// (e.g. 今天 / Today, 前7天 / -7d, 现在+2时 / Now+2h).
+const DATE_DEFAULT_KEYS = [
+  '现在', '今天', '昨天', '本周', '上周', '本月', '上月',
+  '前7天', '后7天', '前2时', '后2时', '前30分钟', '后30分钟',
+]
+
+export function dateDefaultSuggestions(): string[] {
+  return DATE_DEFAULT_KEYS.map((key) => t(key))
+}
+
+/// True when a resolved date parameter carries a time component.
+export function dateParamHasTime(value: unknown): boolean {
+  return String(value ?? '').includes(':')
+}
+
+/// Value for an <input type="date"> / <input type="datetime-local"> control.
+export function dateParamInputValue(value: unknown): string {
+  const raw = String(value ?? '')
+  return dateParamHasTime(raw) ? raw.replace(' ', 'T').slice(0, 16) : raw
+}
+
+/// Converts a datetime-local value (yyyy-MM-ddTHH:mm[:ss]) back to the API's date-time text.
+export function normalizeDateParamInput(value: unknown): string {
+  const raw = String(value ?? '').trim()
+  if (!raw.includes('T')) return raw
+  let text = raw.replace('T', ' ')
+  if (text.length === 16) text += ':00'
+  return text.length > 19 ? text.slice(0, 19) : text
+}
+
 export function enumSelection(raw: unknown, multiple: boolean): string[] {
   const text = String(raw ?? '').trim()
   if (!text || text === ALL_VALUE) return [ALL_VALUE]

@@ -155,8 +155,21 @@ public sealed class DashboardEvaluator
                     value = string.IsNullOrWhiteSpace(definition?.DefaultValue)
                         ? SqlText.AllValue
                         : definition!.DefaultValue!.Trim();
+                else if (!string.IsNullOrWhiteSpace(definition?.DefaultValue))
+                    value = definition!.DefaultValue!.Trim();
             }
             merged[key] = value;
+        }
+        // Resolve relative date defaults/inputs (今天 / 前7天 / 前2时 ...) once so cache keys,
+        // parameter cards and every dependent card see the same concrete timestamp.
+        var now = DateTime.Now;
+        var projectParameters = _store.ProjectParameters(project);
+        foreach (var key in merged.Keys.ToList())
+        {
+            var definition = projectParameters.FirstOrDefault(parameter =>
+                string.Equals(parameter.Name, key, StringComparison.OrdinalIgnoreCase));
+            if (definition is not null)
+                merged[key] = ReportStore.ResolveDateParameter(definition, merged[key], now);
         }
         var parameters = merged.Count == 0 ? null : merged;
         var result = new Dictionary<string, DashboardCardData>(StringComparer.OrdinalIgnoreCase);
@@ -254,10 +267,11 @@ public sealed class DashboardEvaluator
                         ? card.ParamDefault!
                         : (!string.IsNullOrWhiteSpace(definition?.DefaultValue) ? definition!.DefaultValue! : "");
                     if (string.IsNullOrWhiteSpace(fallback) && (isEnum || selectInput)) fallback = SqlText.AllValue;
+                    fallback = ReportStore.ResolveDateParameter(definition, fallback);
                     data.ParamValue = key.Length == 0
                         ? fallback
                         : (parameters is not null && parameters.TryGetValue(key, out var value)
-                            ? value
+                            ? ReportStore.ResolveDateParameter(definition, value)
                             : fallback);
                     data.ParamMultiple = definition?.Multiple ?? false;
                     data.ParamValues = SqlText.MultiValues(data.ParamValue).ToList();

@@ -121,7 +121,21 @@
               hide-details
               style="max-width: 190px"
             />
+            <v-combobox
+              v-else-if="paramForm.type === 'date'"
+              v-model="paramForm.defaultValue"
+              :items="paramDateDefaultOptions"
+              :label="$t('默认值')"
+              :placeholder="$t('例如：今天、今天-7天、前2时')"
+              density="compact"
+              variant="outlined"
+              hide-details
+              style="max-width: 190px"
+            />
             <v-text-field v-else v-model="paramForm.defaultValue" :label="$t('默认值')" density="compact" variant="outlined" hide-details style="max-width: 190px" />
+          </div>
+          <div v-if="paramForm.type === 'date'" class="text-caption rs-muted mb-2">
+            {{ $t('日期默认值支持变量：现在、今天、昨天、本周、上周、本月、上月，以及 前x天 / 后x天 / 前x时 / 后x时 / 前x分钟 / 后x分钟；也可写成 今天-7天、现在+2时。') }}
           </div>
           <v-text-field v-model="paramForm.optionsText" :label="$t('枚举选项（逗号分隔，全部自动提供）')" density="compact" variant="outlined" hide-details class="mb-2" />
           <v-text-field v-model="paramForm.description" :label="$t('说明（可选）')" density="compact" variant="outlined" hide-details class="mb-2" />
@@ -144,7 +158,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { apiFetch } from '../lib/api'
-import { ALL_VALUE, parameterOptionTitle, withAllOption } from '../lib/parameters'
+import { ALL_VALUE, dateDefaultSuggestions, parameterOptionTitle, withAllOption } from '../lib/parameters'
 import { t } from '../i18n'
 
 type Project = {
@@ -249,6 +263,8 @@ const params = ref<any[]>([])
 const paramSaving = ref(false)
 const paramError = ref('')
 const paramForm = ref({ id: '', name: '', type: 'text', defaultValue: '', optionsText: '', description: '' })
+
+const paramDateDefaultOptions = computed(() => dateDefaultSuggestions())
 
 const paramTypeOptions = computed(() => [
   { title: t('数值'), value: 'number' },

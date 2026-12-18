@@ -1,0 +1,351 @@
+using System.Globalization;
+using System.Text;
+
+namespace ReportStudio.Parameters;
+
+/// <summary>
+/// Evaluates date/time default expressions such as <c>今天</c>, <c>昨天</c>, <c>本周</c>,
+/// <c>上月</c>, <c>前7天</c>, <c>前2时</c>, <c>后30分钟</c> or <c>今天-7天</c>.
+/// Literal dates return false from <see cref="TryEvaluate"/> and are handled by the caller.
+/// </summary>
+public static class DateParameterValue
+{
+    private enum UnitKind
+    {
+        Day,
+        Week,
+        Month,
+        Year,
+        Hour,
+        Minute,
+        Second,
+    }
+
+    private enum BaseKind
+    {
+        Now,
+        Today,
+        Yesterday,
+        Tomorrow,
+        ThisWeek,
+        LastWeek,
+        NextWeek,
+        ThisMonth,
+        LastMonth,
+        NextMonth,
+        ThisYear,
+        LastYear,
+        NextYear,
+    }
+
+    private static readonly (string Text, BaseKind Kind)[] Keywords =
+        new (string Text, BaseKind Kind)[]
+        {
+            ("当前时间", BaseKind.Now),
+            ("当前时刻", BaseKind.Now),
+            ("thisweek", BaseKind.ThisWeek),
+            ("lastweek", BaseKind.LastWeek),
+            ("nextweek", BaseKind.NextWeek),
+            ("thismonth", BaseKind.ThisMonth),
+            ("lastmonth", BaseKind.LastMonth),
+            ("nextmonth", BaseKind.NextMonth),
+            ("thisyear", BaseKind.ThisYear),
+            ("lastyear", BaseKind.LastYear),
+            ("nextyear", BaseKind.NextYear),
+            ("现在", BaseKind.Now),
+            ("此刻", BaseKind.Now),
+            ("今天", BaseKind.Today),
+            ("今日", BaseKind.Today),
+            ("本日", BaseKind.Today),
+            ("昨天", BaseKind.Yesterday),
+            ("昨日", BaseKind.Yesterday),
+            ("明天", BaseKind.Tomorrow),
+            ("明日", BaseKind.Tomorrow),
+            ("本周", BaseKind.ThisWeek),
+            ("这周", BaseKind.ThisWeek),
+            ("本星期", BaseKind.ThisWeek),
+            ("这星期", BaseKind.ThisWeek),
+            ("上周", BaseKind.LastWeek),
+            ("上星期", BaseKind.LastWeek),
+            ("下周", BaseKind.NextWeek),
+            ("下星期", BaseKind.NextWeek),
+            ("本月", BaseKind.ThisMonth),
+            ("这个月", BaseKind.ThisMonth),
+            ("本月份", BaseKind.ThisMonth),
+            ("上月", BaseKind.LastMonth),
+            ("上个月", BaseKind.LastMonth),
+            ("上月份", BaseKind.LastMonth),
+            ("下月", BaseKind.NextMonth),
+            ("下个月", BaseKind.NextMonth),
+            ("今年", BaseKind.ThisYear),
+            ("本年", BaseKind.ThisYear),
+            ("本年度", BaseKind.ThisYear),
+            ("去年", BaseKind.LastYear),
+            ("上年", BaseKind.LastYear),
+            ("明年", BaseKind.NextYear),
+            ("today", BaseKind.Today),
+            ("now", BaseKind.Now),
+            ("yesterday", BaseKind.Yesterday),
+            ("tomorrow", BaseKind.Tomorrow),
+        }.OrderByDescending(item => item.Text.Length).ToArray();
+
+    private static readonly (string Text, UnitKind Kind)[] Units =
+        new (string Text, UnitKind Kind)[]
+        {
+            ("seconds", UnitKind.Second),
+            ("minutes", UnitKind.Minute),
+            ("个星期", UnitKind.Week),
+            ("second", UnitKind.Second),
+            ("months", UnitKind.Month),
+            ("minute", UnitKind.Minute),
+            ("星期", UnitKind.Week),
+            ("小时", UnitKind.Hour),
+            ("分钟", UnitKind.Minute),
+            ("秒钟", UnitKind.Second),
+            ("hours", UnitKind.Hour),
+            ("month", UnitKind.Month),
+            ("years", UnitKind.Year),
+            ("weeks", UnitKind.Week),
+            ("礼拜", UnitKind.Week),
+            ("hour", UnitKind.Hour),
+            ("week", UnitKind.Week),
+            ("year", UnitKind.Year),
+            ("secs", UnitKind.Second),
+            ("days", UnitKind.Day),
+            ("个月", UnitKind.Month),
+            ("天", UnitKind.Day),
+            ("日", UnitKind.Day),
+            ("周", UnitKind.Week),
+            ("月", UnitKind.Month),
+            ("年", UnitKind.Year),
+            ("时", UnitKind.Hour),
+            ("分", UnitKind.Minute),
+            ("秒", UnitKind.Second),
+            ("day", UnitKind.Day),
+            ("min", UnitKind.Minute),
+            ("sec", UnitKind.Second),
+            ("mo", UnitKind.Month),
+            ("d", UnitKind.Day),
+            ("w", UnitKind.Week),
+            ("h", UnitKind.Hour),
+            ("m", UnitKind.Minute),
+            ("s", UnitKind.Second),
+        }.OrderByDescending(item => item.Text.Length).ToArray();
+
+    /// <summary>
+    /// Try to evaluate a date/time expression. Returns false when the text is not an
+    /// expression (for example a plain ISO date or an invalid variable).
+    /// </summary>
+    public static bool TryEvaluate(string? expression, DateTime now, out string value)
+    {
+        value = "";
+        if (string.IsNullOrWhiteSpace(expression) || expression.Length > 120) return false;
+
+        var text = Normalize(expression);
+        if (text.Length == 0) return false;
+
+        try
+        {
+            var position = 0;
+            DateTime current;
+            bool hasTime;
+
+            if (TryReadBase(text, ref position, now, out current, out hasTime))
+            {
+                // Base keyword followed by zero or more signed offsets.
+            }
+            else if (TryReadPureRelative(text, ref position, now, out current, out hasTime))
+            {
+                // 前7天 / 后2时 / -30m ...
+            }
+            else
+            {
+                return false;
+            }
+
+            while (position < text.Length)
+            {
+                if (!TryApplyOffset(text, ref position, ref current, ref hasTime)) return false;
+            }
+
+            value = hasTime
+                ? current.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture)
+                : current.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+            return true;
+        }
+        catch (ArgumentOutOfRangeException)
+        {
+            return false;
+        }
+        catch (OverflowException)
+        {
+            return false;
+        }
+    }
+
+    private static string Normalize(string expression)
+    {
+        var sb = new StringBuilder(expression.Length);
+        foreach (var raw in expression)
+        {
+            if (char.IsWhiteSpace(raw)) continue;
+            var ch = raw;
+            if (ch >= '０' && ch <= '９') ch = (char)('0' + (ch - '０'));
+            if (ch is '＋' or '加') ch = '+';
+            else if (ch is '－' or '−' or '减') ch = '-';
+            else if (ch == '：') ch = ':';
+            sb.Append(char.ToLowerInvariant(ch));
+        }
+        return sb.ToString();
+    }
+
+    private static bool TryReadBase(string text, ref int position, DateTime now,
+        out DateTime current, out bool hasTime)
+    {
+        foreach (var item in Keywords)
+        {
+            if (!text.AsSpan(position).StartsWith(item.Text, StringComparison.Ordinal)) continue;
+            position += item.Text.Length;
+            (current, hasTime) = ResolveBase(item.Kind, now);
+            return true;
+        }
+        current = default;
+        hasTime = false;
+        return false;
+    }
+
+    private static (DateTime Current, bool HasTime) ResolveBase(BaseKind kind, DateTime now)
+    {
+        var today = now.Date;
+        var monday = today.AddDays(-(((int)today.DayOfWeek + 6) % 7));
+        var monthStart = new DateTime(today.Year, today.Month, 1);
+        var yearStart = new DateTime(today.Year, 1, 1);
+        return kind switch
+        {
+            BaseKind.Now => (now, true),
+            BaseKind.Today => (today, false),
+            BaseKind.Yesterday => (today.AddDays(-1), false),
+            BaseKind.Tomorrow => (today.AddDays(1), false),
+            BaseKind.ThisWeek => (monday, false),
+            BaseKind.LastWeek => (monday.AddDays(-7), false),
+            BaseKind.NextWeek => (monday.AddDays(7), false),
+            BaseKind.ThisMonth => (monthStart, false),
+            BaseKind.LastMonth => (monthStart.AddMonths(-1), false),
+            BaseKind.NextMonth => (monthStart.AddMonths(1), false),
+            BaseKind.ThisYear => (yearStart, false),
+            BaseKind.LastYear => (yearStart.AddYears(-1), false),
+            BaseKind.NextYear => (yearStart.AddYears(1), false),
+            _ => (today, false),
+        };
+    }
+
+    private static bool TryReadPureRelative(string text, ref int position, DateTime now,
+        out DateTime current, out bool hasTime)
+    {
+        current = default;
+        hasTime = false;
+        if (position >= text.Length) return false;
+        if (!TryReadSign(text, ref position, out var sign)) return false;
+        if (!TryReadNumber(text, ref position, out var amount)) return false;
+        if (!TryReadUnit(text, ref position, out var unit)) return false;
+
+        hasTime = IsTimeUnit(unit);
+        current = hasTime ? now : now.Date;
+        Apply(ref current, ref hasTime, sign, amount, unit);
+        return true;
+    }
+
+    private static bool TryApplyOffset(string text, ref int position, ref DateTime current, ref bool hasTime)
+    {
+        if (position >= text.Length) return false;
+        if (!TryReadSign(text, ref position, out var sign)) return false;
+        if (!TryReadNumber(text, ref position, out var amount)) return false;
+        if (!TryReadUnit(text, ref position, out var unit)) return false;
+        Apply(ref current, ref hasTime, sign, amount, unit);
+        return true;
+    }
+
+    private static bool TryReadSign(string text, ref int position, out int sign)
+    {
+        sign = 0;
+        if (position >= text.Length) return false;
+        switch (text[position])
+        {
+            case '+':
+            case '后':
+                sign = 1;
+                break;
+            case '-':
+            case '前':
+                sign = -1;
+                break;
+            default:
+                return false;
+        }
+        position++;
+        return true;
+    }
+
+    private static bool TryReadNumber(string text, ref int position, out int amount)
+    {
+        amount = 0;
+        var start = position;
+        long value = 0;
+        while (position < text.Length && text[position] is >= '0' and <= '9')
+        {
+            value = value * 10 + (text[position] - '0');
+            if (value > 1_000_000) return false;
+            position++;
+        }
+        if (position == start) return false;
+        amount = (int)value;
+        return true;
+    }
+
+    private static bool TryReadUnit(string text, ref int position, out UnitKind unit)
+    {
+        foreach (var item in Units)
+        {
+            if (!text.AsSpan(position).StartsWith(item.Text, StringComparison.Ordinal)) continue;
+            position += item.Text.Length;
+            unit = item.Kind;
+            return true;
+        }
+        unit = default;
+        return false;
+    }
+
+    private static bool IsTimeUnit(UnitKind unit) =>
+        unit is UnitKind.Hour or UnitKind.Minute or UnitKind.Second;
+
+    private static void Apply(ref DateTime current, ref bool hasTime, int sign, int amount, UnitKind unit)
+    {
+        switch (unit)
+        {
+            case UnitKind.Day:
+                current = current.AddDays(sign * amount);
+                break;
+            case UnitKind.Week:
+                current = current.AddDays(sign * amount * 7);
+                break;
+            case UnitKind.Month:
+                current = current.AddMonths(sign * amount);
+                break;
+            case UnitKind.Year:
+                current = current.AddYears(sign * amount);
+                break;
+            case UnitKind.Hour:
+                current = current.AddHours(sign * amount);
+                hasTime = true;
+                break;
+            case UnitKind.Minute:
+                current = current.AddMinutes(sign * amount);
+                hasTime = true;
+                break;
+            case UnitKind.Second:
+                current = current.AddSeconds(sign * amount);
+                hasTime = true;
+                break;
+        }
+    }
+}
