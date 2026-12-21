@@ -6,6 +6,7 @@
         <p class="rs-page-subtitle">{{ $t('管理 Excel、MySQL / PostgreSQL / SQLite 数据源，支持列选择、行筛选、SQL 片段、计算列与自定义 SQL 加工。') }}</p>
       </div>
       <div class="rs-page-actions">
+        <v-btn variant="outlined" prepend-icon="mdi-folder-search-outline" @click="openBatchDialog">{{ $t('文件夹批量匹配') }}</v-btn>
         <v-btn variant="outlined" prepend-icon="mdi-refresh" :loading="loading" @click="load">{{ $t('刷新') }}</v-btn>
         <v-btn color="primary" prepend-icon="mdi-plus" @click="openNew">{{ $t('新增数据源') }}</v-btn>
       </div>
@@ -39,6 +40,17 @@
         <span class="rs-count">{{ $t('共') }} <b>{{ filteredDatasources.length }}</b> {{ $t('个数据源') }}</span>
       </div>
     </div>
+
+    <v-alert
+      v-if="batchNotice"
+      :type="batchNoticeType"
+      variant="tonal"
+      dismissible
+      class="mb-4"
+      @click:close="batchNotice = ''"
+    >
+      {{ batchNotice }}
+    </v-alert>
 
     <v-card class="rs-list-card">
       <v-card-title class="rs-table-toolbar">
@@ -120,6 +132,67 @@
         </v-table>
       </v-card-text>
     </v-card>
+
+    <v-dialog v-model="batchDialogOpen" max-width="680">
+      <v-card>
+        <v-card-title>{{ $t('按文件夹批量匹配数据源') }}</v-card-title>
+        <v-card-text>
+          <div class="text-body-2 rs-muted mb-3">
+            {{ $t('选择一个本地文件夹，系统会按每个 Excel 数据源的文件名匹配规则（留空时按数据源名称）自动匹配 .xlsx / .xlsm 文件并上传；命中多个文件时按相对路径排序，第 1 个作为主文件、其余作为合并文件，未命中的数据源保持不变。已有文件列表的命中数据源会在上传前确认替换。') }}
+          </div>
+          <v-select
+            :model-value="batchProject"
+            :items="projectChoices"
+            :label="$t('项目')"
+            density="compact"
+            variant="outlined"
+            hide-details
+            class="mb-2"
+            :disabled="batchUploading"
+            @update:model-value="onBatchProjectChange"
+          />
+          <div class="text-caption rs-muted mb-3">
+            {{ $t('可在下方逐个调整文件名规则：留空按数据源名称匹配；支持 *、?、{name}；含 / 的规则按所选文件夹内相对路径匹配（最外层文件夹名可省略），例如 去年/去年同期.xlsx。') }}
+          </div>
+          <div class="text-body-2 mb-2">{{ $t('将匹配以下 Excel 数据源（{count}）', { count: batchExcelSources.length }) }}</div>
+          <div v-if="batchExcelSources.length" class="d-flex flex-column ga-2 mb-3">
+            <div v-for="ds in batchExcelSources" :key="ds.id" class="mb-1">
+              <div class="d-flex align-center ga-2 flex-wrap mb-1">
+                <v-icon icon="mdi-microsoft-excel" size="16" color="teal" />
+                <span class="text-body-2">{{ ds.name }}</span>
+                <span class="text-caption rs-muted">{{ $t('当前 {count} 个文件', { count: (ds.extraFiles?.length || 0) + (ds.filePath ? 1 : 0) }) }}</span>
+              </div>
+              <v-text-field
+                v-model="batchRules[ds.id]"
+                :label="$t('文件名匹配规则（留空按名称匹配）')"
+                :placeholder="batchRuleFallback(ds)"
+                density="compact"
+                variant="outlined"
+                hide-details
+                maxlength="300"
+                :disabled="batchUploading"
+              />
+            </div>
+          </div>
+          <v-alert v-else type="info" variant="tonal" density="compact" class="mb-3">
+            {{ $t('该项目还没有 Excel 数据源；请先新增 Excel 数据源并填写文件名匹配规则或名称。') }}
+          </v-alert>
+          <v-alert v-if="batchError" type="error" variant="tonal" density="compact" class="mb-2">{{ batchError }}</v-alert>
+          <input ref="batchFolderInputRef" type="file" webkitdirectory multiple style="display: none" @change="onBatchFolderSelected" />
+        </v-card-text>
+        <v-card-actions>
+          <v-spacer />
+          <v-btn variant="text" :disabled="batchUploading" @click="batchDialogOpen = false">{{ $t('取消') }}</v-btn>
+          <v-btn
+            color="primary"
+            :loading="batchUploading"
+            :disabled="!batchExcelSources.length"
+            prepend-icon="mdi-folder-search-outline"
+            @click="triggerBatchFolder"
+          >{{ batchUploading ? $t('匹配上传中…') : $t('选择文件夹并开始匹配') }}</v-btn>
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
 
     <!-- Edit/Create modal -->
     <v-dialog v-model="modalOpen" max-width="920" persistent scrollable>
@@ -1005,6 +1078,14 @@ function askFolder(item: any) {
 }
 const keyword = ref('')
 
+const batchDialogOpen = ref(false)
+const batchProject = ref('默认项目')
+const batchUploading = ref(false)
+const batchError = ref('')
+const batchNotice = ref('')
+const batchNoticeType = ref<'success' | 'error' | 'warning'>('success')
+const batchFolderInputRef = ref<HTMLInputElement | null>(null)
+const batchRules = ref<Record<string, string>>({})
 const modalOpen = ref(false)
 const editing = ref(false)
 const editingVersion = ref(0)
@@ -1733,6 +1814,148 @@ function triggerUpload() {
 
 function triggerFolderUpload() {
   if (!uploadingFolder.value) folderInputRef.value?.click()
+}
+
+const batchExcelSources = computed(() =>
+  datasources.value.filter((ds) =>
+    sourceTypeOf(ds) === 'excel' && (ds.project || '默认项目') === batchProject.value,
+  ),
+)
+
+function batchRuleFallback(ds: DataSource): string {
+  return `*${String(ds.name || '').trim()}*`
+}
+
+function batchRuleFor(ds: DataSource): string {
+  const edited = batchRules.value[ds.id]
+  const rule = edited !== undefined ? edited : (ds.filePattern || '')
+  return String(rule || '').trim()
+}
+
+function resetBatchRules() {
+  const map: Record<string, string> = {}
+  for (const ds of batchExcelSources.value) map[ds.id] = String(ds.filePattern || '')
+  batchRules.value = map
+}
+
+function onBatchProjectChange(value: unknown) {
+  batchProject.value = String(value ?? '')
+  batchError.value = ''
+  resetBatchRules()
+}
+
+function openBatchDialog() {
+  batchError.value = ''
+  batchProject.value =
+    projectFilter.value !== '全部项目' && projectChoices.value.includes(projectFilter.value)
+      ? projectFilter.value
+      : (projectChoices.value.includes('默认项目') ? '默认项目' : (projectChoices.value[0] || '默认项目'))
+  resetBatchRules()
+  batchDialogOpen.value = true
+}
+
+function triggerBatchFolder() {
+  if (!batchUploading.value) batchFolderInputRef.value?.click()
+}
+
+async function onBatchFolderSelected(e: Event) {
+  const input = e.target as HTMLInputElement
+  const files = Array.from(input.files || [])
+  if (!files.length) {
+    if (input) input.value = ''
+    return
+  }
+  batchError.value = ''
+  batchNotice.value = ''
+  const sources = batchExcelSources.value
+  if (!sources.length) {
+    batchError.value = t('该项目没有可匹配的 Excel 数据源')
+    if (input) input.value = ''
+    return
+  }
+  const plans: { ds: DataSource; matched: File[]; rule: string }[] = []
+  const skipped: string[] = []
+  const unmatched: string[] = []
+  for (const ds of sources) {
+    const rule = batchRuleFor(ds)
+    const result = matchExcelFolderFiles(files, rule, ds.name)
+    if (result.error === 'needs-name' || result.error === 'needs-rule') {
+      skipped.push(t('{name}：缺少可用的数据源名称或匹配规则，已跳过', { name: ds.name }))
+      continue
+    }
+    if (!result.matched.length) {
+      unmatched.push(ds.name)
+      continue
+    }
+    if (result.matched.length > EXCEL_FOLDER_MAX_FILES) {
+      skipped.push(t('{name}：匹配到 {count} 个文件，超过单数据源最多 {max} 个文件的上限，已跳过', {
+        name: ds.name,
+        count: result.matched.length,
+        max: EXCEL_FOLDER_MAX_FILES,
+      }))
+      continue
+    }
+    plans.push({ ds, matched: result.matched, rule })
+  }
+  if (!plans.length) {
+    batchError.value = skipped.length
+      ? skipped.join('；')
+      : t('所选文件夹中没有匹配当前项目数据源的 .xlsx / .xlsm 文件')
+    if (input) input.value = ''
+    return
+  }
+  const uniqueFiles = Array.from(new Set(plans.flatMap((plan) => plan.matched)))
+  const replaceCount = plans.filter((plan) => !!(plan.ds.filePath || (plan.ds.extraFiles || []).length)).length
+  if (replaceCount > 0 &&
+      !confirm(t('将更新 {sources} 个数据源（共 {files} 个匹配文件、{unique} 个文件需上传），其中 {replace} 个数据源已有文件列表会被替换，继续？', {
+        sources: plans.length,
+        files: plans.reduce((sum, plan) => sum + plan.matched.length, 0),
+        unique: uniqueFiles.length,
+        replace: replaceCount,
+      }))) {
+    if (input) input.value = ''
+    return
+  }
+  batchUploading.value = true
+  try {
+    const uploaded = new Map<File, string>()
+    for (const file of uniqueFiles) uploaded.set(file, await uploadFileToServer(file))
+    const updated: string[] = []
+    const failures: string[] = [...skipped]
+    for (const plan of plans) {
+      const paths = plan.matched.map((file) => uploaded.get(file)).filter((path): path is string => !!path)
+      if (!paths.length) continue
+      try {
+        await apiFetch('/api/datasources', {
+          method: 'POST',
+          body: JSON.stringify({
+            ...plan.ds,
+            filePattern: plan.rule || null,
+            filePath: paths[0],
+            extraFiles: paths.slice(1),
+          }),
+        })
+        updated.push(t('{name}（{count} 个文件）', { name: plan.ds.name, count: paths.length }))
+      } catch (err: any) {
+        failures.push(t('{name}：{message}', { name: plan.ds.name, message: err?.message || t('保存失败') }))
+      }
+    }
+    batchDialogOpen.value = false
+    await load()
+    const parts: string[] = []
+    if (updated.length) parts.push(t('已更新 {count} 个数据源：{list}', { count: updated.length, list: updated.join('、') }))
+    if (unmatched.length) parts.push(t('未匹配到文件（保持原样）：{list}', { list: unmatched.join('、') }))
+    if (failures.length) parts.push(t('跳过 / 失败：{list}', { list: failures.join('；') }))
+    batchNotice.value = parts.join('；')
+    batchNoticeType.value = !updated.length
+      ? 'error'
+      : ((failures.length || unmatched.length) ? 'warning' : 'success')
+  } catch (err: any) {
+    batchError.value = err?.message || t('上传失败')
+  } finally {
+    batchUploading.value = false
+    if (input) input.value = ''
+  }
 }
 
 function triggerExtraUpload() {

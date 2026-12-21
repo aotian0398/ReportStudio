@@ -6,6 +6,12 @@ export const EXCEL_FOLDER_MAX_FILES = 50
 
 export type ExcelFolderRuleError = 'needs-name' | 'needs-rule'
 
+export interface ExcelFolderMatcher {
+  regex: RegExp
+  /// True when the pattern contains / (or \) and should be matched against relative paths
+  matchPath: boolean
+}
+
 export interface FolderFileLike {
   name: string
   webkitRelativePath?: string
@@ -25,7 +31,7 @@ function escapeRegex(text: string): string {
 export function buildExcelFolderMatchers(
   filePattern: string | null | undefined,
   dataSourceName: string | null | undefined,
-): { matchers: RegExp[]; error?: ExcelFolderRuleError } {
+): { matchers: ExcelFolderMatcher[]; error?: ExcelFolderRuleError } {
   const raw = String(filePattern ?? '').trim()
   const name = String(dataSourceName ?? '').trim()
   if (raw && NAME_TOKEN.test(raw) && !name) return { matchers: [], error: 'needs-name' }
@@ -38,12 +44,27 @@ export function buildExcelFolderMatchers(
     .filter(Boolean)
   if (!patterns.length) return { matchers: [], error: 'needs-rule' }
   return {
-    matchers: patterns.map((pattern) =>
-      /[*?]/.test(pattern)
-        ? new RegExp(`^${escapeRegex(pattern).replace(/\*/g, '.*').replace(/\?/g, '.')}$`, 'i')
-        : new RegExp(escapeRegex(pattern), 'i'),
-    ),
+    matchers: patterns.map((pattern) => {
+      const normalized = pattern.replace(/\\/g, '/')
+      const matchPath = normalized.includes('/')
+      const regex = /[*?]/.test(normalized)
+        ? new RegExp(`^${escapeRegex(normalized).replace(/\*/g, '.*').replace(/\?/g, '.')}$`, 'i')
+        : new RegExp(escapeRegex(normalized), 'i')
+      return { regex, matchPath }
+    }),
   }
+}
+
+function pathCandidates(file: FolderFileLike): { name: string; paths: string[] } {
+  const name = String(file?.name ?? '')
+  const relative = String(file?.webkitRelativePath ?? '').replace(/\\/g, '/')
+  const paths: string[] = []
+  if (relative) {
+    paths.push(relative)
+    const firstSlash = relative.indexOf('/')
+    if (firstSlash >= 0) paths.push(relative.slice(firstSlash + 1))
+  }
+  return { name, paths }
 }
 
 /// Selects matching .xlsx / .xlsm files (ignoring Excel lock files `~$...` and dot files) and
@@ -57,9 +78,13 @@ export function matchExcelFolderFiles<T extends FolderFileLike>(
   if (error) return { matched: [], error }
   const matched = files
     .filter((file) => {
-      const name = String(file?.name ?? '')
+      const { name, paths } = pathCandidates(file)
       if (!EXCEL_EXTENSION.test(name) || name.startsWith('~$') || name.startsWith('.')) return false
-      return matchers.some((matcher) => matcher.test(name))
+      return matchers.some((matcher) =>
+        matcher.matchPath
+          ? paths.some((candidate) => matcher.regex.test(candidate))
+          : matcher.regex.test(name),
+      )
     })
     .sort((left, right) => {
       const a = String(left?.webkitRelativePath || left?.name || '')
