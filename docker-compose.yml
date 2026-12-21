@@ -7,10 +7,23 @@ services:
       - "5188:5188"
     environment:
       DataDir: /data
-      Storage__Provider: json
-      Tenancy__SelfSignupCreatesTenant: "true"
-      Tenancy__SeedNewTenants: "false"
-      TZ: Asia/Shanghai
+      Storage__Provider: ${STORAGE_PROVIDER:-json}
+      Storage__Postgres__ConnectionString: ${STORAGE_POSTGRES_CONNECTION:-}
+      Auth__AdminToken: ${AUTH_ADMIN_TOKEN:-}
+      Signing__Secret: ${SIGNING_SECRET:-}
+      Tenancy__SelfSignupCreatesTenant: ${TENANCY_SELF_SIGNUP:-true}
+      Tenancy__SeedNewTenants: ${TENANCY_SEED_NEW_TENANTS:-false}
+      Notify__Enabled: ${NOTIFY_ENABLED:-true}
+      Notify__PublicBaseUrl: ${PUBLIC_BASE_URL:-}
+      Notify__Smtp__Host: ${SMTP_HOST:-}
+      Notify__Smtp__Port: ${SMTP_PORT:-587}
+      Notify__Smtp__EnableSsl: ${SMTP_ENABLE_SSL:-true}
+      Notify__Smtp__User: ${SMTP_USER:-}
+      Notify__Smtp__Password: ${SMTP_PASSWORD:-}
+      Notify__Smtp__From: ${SMTP_FROM:-}
+      Pdf__LibreOfficePath: ${PDF_LIBREOFFICE_PATH:-}
+      Pdf__ChromiumPath: ${PDF_CHROMIUM_PATH:-}
+      TZ: ${TZ:-Asia/Shanghai}
     volumes:
       - reportstudio-data:/data
 

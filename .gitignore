@@ -25,6 +25,16 @@ Geeker-Admin-master/
 lightdash-main/
 superset-master/
 
+# local secrets / environment-specific config
+.env
+.env.*
+!.env.example
+*.local.json
+
+# OS metadata
+.DS_Store
+Thumbs.db
+
 # one-off patch scripts left over from earlier ad-hoc edits
 /*.py
 

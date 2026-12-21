@@ -2,7 +2,6 @@
 
 [English](README.en.md) | [简体中文](README.md)
 
-[![CI](https://github.com/lt/ReportStudio/actions/workflows/ci.yml/badge.svg)](https://github.com/lt/ReportStudio/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
 **ReportStudio** (报告工坊) is a self-hosted platform that automates recurring report delivery for enterprises, utilities and government organizations. It turns "that weekly or monthly report with the fixed layout" from manual number-crunching into an automatic job:
@@ -100,6 +99,8 @@ dotnet build
 dotnet run --project src/ReportStudio.Web
 ```
 
+JSON storage is the default and needs no database. For PostgreSQL set `Storage__Provider=postgres` and `Storage__Postgres__ConnectionString=...` in the environment instead of committing credentials.
+
 Open <http://localhost:5188>:
 
 1. Click **立即注册** (Register) to create an account. **The first registered account becomes the platform administrator.**
@@ -147,6 +148,8 @@ yarn build    # writes src/ReportStudio.Web/wwwroot — commit the result
 The repository includes a `Dockerfile` and `docker-compose.yml`; the image builds the Vue frontend and publishes the ASP.NET Core host:
 
 ```bash
+cp .env.example .env
+# Edit .env: at least set AUTH_ADMIN_TOKEN; add PostgreSQL / SMTP settings when needed
 docker compose up -d --build
 ```
 
@@ -154,6 +157,7 @@ Open <http://localhost:5188>; runtime data is stored in the named volume `report
 
 - The base image contains the .NET runtime and the Chinese/English UI, and supports DOCX / HTML / PPTX output. **PDF** still needs Microsoft Word or LibreOffice, and dashboard PDF/PNG needs Chromium / Edge / Chrome; extend the `Dockerfile` or configure `Pdf__LibreOfficePath` / `Pdf__ChromiumPath` if you need those.
 - Defaults to JSON storage and a single instance; for multiple instances set `Storage__Provider=postgres` and mount shared file storage at the same path.
+- `.env` is ignored by `.gitignore`; never commit `Auth__AdminToken`, SMTP credentials or database passwords. Put HTTPS in front of a public deployment, use a strong random `AUTH_ADMIN_TOKEN`, and set `TENANCY_SELF_SIGNUP=false` when open self-registration is not desired. For local-only use bind the port to `127.0.0.1:5188:5188`.
 - `Urls` in `appsettings.json` takes precedence over `ASPNETCORE_URLS`; the image overrides it with `--urls http://0.0.0.0:5188`.
 
 ## Using it
@@ -360,7 +364,7 @@ dotnet test       # run the test suite
 
 Set `RS_TEST_PG` to a PostgreSQL connection string to also run the storage and queue tests against a real database. Point it at a scratch database, not a production one.
 
-A GitHub Actions workflow (`.github/workflows/ci.yml`) builds the solution and runs the backend tests on Windows, and builds/type-checks the frontend on Ubuntu, on every push and pull request.
+A GitHub Actions workflow (`.github/workflows/ci.yml`) builds the solution and runs the backend tests on Windows, runs the PostgreSQL tests against a service container on Ubuntu, and builds/type-checks the frontend on Ubuntu on every push and pull request. The frontend job also verifies that the committed `src/ReportStudio.Web/wwwroot` matches the source build.
 
 ## Articles
 
@@ -375,4 +379,4 @@ Issues and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for
 
 ## License
 
-Released under the [MIT License](LICENSE).
+Released under the [MIT License](LICENSE). See [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) for third-party components and fonts, and [CHANGELOG.md](CHANGELOG.md) for changes.

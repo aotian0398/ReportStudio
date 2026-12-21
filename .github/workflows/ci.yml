@@ -36,6 +36,40 @@ jobs:
       - name: Test
         run: dotnet test tests/ReportStudio.Tests/ReportStudio.Tests.csproj --no-build --configuration Release
 
+  postgres:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: reportstudio
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d reportstudio"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      RS_TEST_PG: "Host=localhost;Port=5432;Database=reportstudio;Username=postgres;Password=postgres"
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 9.0.x
+
+      - name: Restore
+        run: dotnet restore tests/ReportStudio.Tests/ReportStudio.Tests.csproj
+
+      - name: Test PostgreSQL backend
+        run: dotnet test tests/ReportStudio.Tests/ReportStudio.Tests.csproj --no-restore --configuration Release --filter "FullyQualifiedName~Postgres"
+
   frontend:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -61,3 +95,11 @@ jobs:
 
       - name: Type-check and build
         run: yarn build
+
+      - name: Check committed wwwroot is up to date
+        run: |
+          if [ -n "$(git -C .. status --porcelain -- src/ReportStudio.Web/wwwroot)" ]; then
+            echo "::error::src/ReportStudio.Web/wwwroot 与 frontend 源码不一致，请运行 yarn build 并提交 wwwroot"
+            git -C .. status --short -- src/ReportStudio.Web/wwwroot
+            exit 1
+          fi

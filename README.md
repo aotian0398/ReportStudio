@@ -2,7 +2,6 @@
 
 [English](README.en.md) | 简体中文
 
-[![CI](https://github.com/lt/ReportStudio/actions/workflows/ci.yml/badge.svg)](https://github.com/lt/ReportStudio/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
 面向政企 / 电力 / 集团的**报表交付自动化平台**。它把「每周、每月那份固定版式的报告」从人工填数变成自动生成：
@@ -269,10 +268,10 @@ flowchart TB
 
 启动后端：
 
-```powershell
+```bash
 cd ReportStudio
-dotnet build
-dotnet run --project src\ReportStudio.Web
+dotnet build ReportStudio.slnx
+dotnet run --project src/ReportStudio.Web
 ```
 
 浏览器打开 <http://localhost:5188>：
@@ -281,14 +280,16 @@ dotnet run --project src\ReportStudio.Web
 2. 注册后即可进入管理台；后续用邮箱 + 密码登录，登录态保存在 HttpOnly Cookie 中。
 3. 程序化调用仍然使用 API Key（`Authorization: Bearer <key>`），Key 在 `data/system/bootstrap.api-key`。
 
-```powershell
-Get-Content data\system\bootstrap.api-key
+```bash
+cat data/system/bootstrap.api-key
 ```
+
+> 默认使用 JSON 存储，不需要数据库；如需 PostgreSQL，请设置 `Storage__Provider=postgres` 和 `Storage__Postgres__ConnectionString=...`（不要把真实密码提交到仓库）。
 
 默认端口在 `src/ReportStudio.Web/appsettings.json` 的 `Urls` 中配置，也可以启动时覆盖：
 
-```powershell
-dotnet run --project src\ReportStudio.Web --urls http://localhost:8080
+```bash
+dotnet run --project src/ReportStudio.Web --urls http://localhost:8080
 ```
 
 首次启动后，`data/` 下会生成运行数据：
@@ -326,6 +327,8 @@ data/
 仓库提供 `Dockerfile` 与 `docker-compose.yml`，镜像会先构建 Vue 前端，再发布 ASP.NET Core 宿主：
 
 ```bash
+cp .env.example .env
+# 按需编辑 .env：至少建议设置 AUTH_ADMIN_TOKEN；需要 PostgreSQL / SMTP 时再填写对应变量
 docker compose up -d --build
 ```
 
@@ -333,6 +336,8 @@ docker compose up -d --build
 
 - 基础镜像只包含 .NET 运行时与中英文界面，DOCX / HTML / PPTX 输出可用；**PDF** 仍需要 Microsoft Word 或 LibreOffice，看板 PDF/PNG 需要 Chromium / Edge / Chrome，如需这些能力可基于 `Dockerfile` 扩展安装或通过 `Pdf__LibreOfficePath` / `Pdf__ChromiumPath` 指定可执行文件；
 - 默认使用 JSON 存储、单实例；多实例请设置 `Storage__Provider=postgres`，并把共享文件目录挂载到同一路径；
+- `.env` 已被 `.gitignore` 忽略；`Auth__AdminToken`、SMTP 凭据和数据库密码不要提交到仓库；
+- 对公网开放前请在反向代理层启用 HTTPS，设置强随机 `AUTH_ADMIN_TOKEN`，并评估是否关闭自助注册（`TENANCY_SELF_SIGNUP=false`）；本地使用时建议把端口映射改为 `127.0.0.1:5188:5188`；
 - `appsettings.json` 的 `Urls` 优先级高于 `ASPNETCORE_URLS`，镜像通过命令行 `--urls http://0.0.0.0:5188` 监听容器外地址。
 
 ## 使用流程
@@ -1534,7 +1539,7 @@ dotnet run --project tools\StorageMigrate -- --exec "delete from platform_user w
 
 #### 切换检查清单
 
-1. **停应用**，把整个 `data/` 备份到仓库外（例：`D:\reportstudio-backups\data-<时间戳>`）。切过去之后 JSON 不再更新，回退只能靠这份备份。
+1. **停应用**，把整个 `data/` 备份到仓库外（例：`/backup/reportstudio/data-<时间戳>`）。切过去之后 JSON 不再更新，回退只能靠这份备份。
 2. 执行上面的迁移命令。确认输出里的行数与 JSON 对得上；`projects.json` 也会一起迁移（`definition.kind = 'Project'`）。
 3. 用环境变量切换（推荐，避免把密码写进仓库）：
    ```powershell
@@ -1858,7 +1863,7 @@ dotnet test
 
 测试项目 `tests/ReportStudio.Tests` 使用 xUnit，全部在临时目录中构造数据，不依赖 `data/` 或示例文件，也不依赖 Microsoft Word。
 
-覆盖范围：数值/日期格式化（含 Excel 图表格式代码转换）、派生表达式、标签跨 run 替换、xlsx 读取（多级表头、合并单元格、合计行、类型覆盖）、**多文件合并**（列对齐、缺失列、类型冲突、来源列）、SQLite 数据库数据源、度量值计算（过滤、分组、派生、参数、循环引用、SQL 标量/序列）、表格构建（明细筛选、排序、行数上限、分组聚合、列条件、表达式列、多表关联、SQL 表及校验）、SQL 守卫与参数替换、docx 渲染（行内标签、表格展开、表格定义渲染、警告）、原生图表数据与格式更新、HTML 模板渲染（参数/度量/表格/转义）、PPTX 渲染（文本占位、表格形状、图表序列）、**看板**（卡片数据计算、格式覆盖、HTML/SVG 导出），以及租户隔离（密钥、迁移、路径越界）与签名下载（过期、篡改）、保留清理（孤儿上传被删除，被数据源引用的上传保留）、**存储与文件层**（JSON 版本化写入与 409 冲突；PostgreSQL 租户 / 账号 / 定义 / 任务 / 快照仓储、队列抢占与陈旧任务回收；`IBlobStore` 的写读/列举/删除与文件名校验、`IDataFileStore` 的租约语义（含"下载到临时文件"模拟后端）、队列告警阈值规则；设置 `RS_TEST_PG` 时运行 PostgreSQL 部分）。
+覆盖范围：数值/日期格式化（含 Excel 图表格式代码转换）、派生表达式、标签跨 run 替换、xlsx 读取（多级表头、合并单元格、合计行、类型覆盖）、**多文件合并**（列对齐、缺失列、类型冲突、来源列）、SQLite 数据库数据源、度量值计算（过滤、分组、派生、参数、循环引用、SQL 标量/序列）、表格构建（明细筛选、排序、行数上限、分组聚合、列条件、表达式列、多表关联、SQL 表及校验）、SQL 守卫与参数替换、docx 渲染（行内标签、表格展开、表格定义渲染、警告）、原生图表数据与格式更新、HTML 模板渲染（参数/度量/表格/转义）、PPTX 渲染（文本占位、表格形状、图表序列）、**看板**（卡片数据计算、格式覆盖、HTML/SVG 导出），以及租户隔离（密钥、迁移、路径越界）与签名下载（过期、篡改）、保留清理（孤儿上传被删除，被数据源引用的上传保留）、**存储与文件层**（JSON 版本化写入与 409 冲突；PostgreSQL 租户 / 账号 / 定义 / 任务 / 快照仓储、队列抢占与陈旧任务回收；`IBlobStore` 的写读/列举/删除与文件名校验、`IDataFileStore` 的租约语义（含"下载到临时文件"模拟后端）、队列告警阈值规则；设置 `RS_TEST_PG` 时运行 PostgreSQL 部分）。CI 会在 Windows 上运行完整后端测试、在 Ubuntu + PostgreSQL 服务上运行 PostgreSQL 测试，并在前端 job 中检查提交的 `wwwroot` 是否与前端源码一致。
 
 ## 开发命令
 
@@ -1900,4 +1905,4 @@ yarn build                       # 或 npm run build
 
 ## 许可证
 
-本项目基于 [MIT 许可证](LICENSE) 开源：可自由使用、修改、分发（含商业用途），须在副本中保留版权声明与许可声明。
+本项目基于 [MIT 许可证](LICENSE) 开源：可自由使用、修改、分发（含商业用途），须在副本中保留版权声明与许可声明。第三方组件与字体资源的许可证摘要见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)，版本变更记录见 [CHANGELOG.md](CHANGELOG.md)。
