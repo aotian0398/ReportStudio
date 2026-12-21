@@ -9,7 +9,7 @@
 # dashboard PDF/PNG export needs Chromium/Edge/Chrome; install those in a derived
 # image (or configure Pdf__LibreOfficePath / Pdf__ChromiumPath) if required.
 
-FROM node:22-bookworm-slim AS frontend
+FROM node:25-bookworm-slim AS frontend
 WORKDIR /src/frontend
 RUN corepack enable
 COPY frontend/package.json frontend/yarn.lock ./
