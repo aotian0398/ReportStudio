@@ -41,7 +41,7 @@ The report above was generated from the bundled sample template (DOCX → PDF �
 
 | Module | Capabilities |
 | --- | --- |
-| Data access | Excel (`.xlsx` / `.xlsm`, multi-file merge), MySQL / MariaDB, PostgreSQL, SQLite, derived SQL data sources, hand-typed tables |
+| Data access | Excel (`.xlsx` / `.xlsm`, multi-file merge and folder-pattern import), MySQL / MariaDB, PostgreSQL, SQLite, derived SQL data sources, hand-typed tables |
 | Data preparation | Column type overrides, computed columns, column selection, row filters, WHERE fragments, custom SQL, filter / pre-aggregation / metric pushdown |
 | Metrics | Sum, count, distinct count, average, min / max, concat, first / last; filters, grouping into series, derived expressions (27+ functions), SQL metrics |
 | Tables | Detail and grouped summary tables, multi-source joins, tables built on other tables, SQL mode, expression columns, totals rows, previous-period / year-on-year comparison columns, column widths and order, conditional colouring |
@@ -237,6 +237,8 @@ Every successful render stores the metrics and tables it used as a snapshot, fil
 A dashboard is a free canvas of number, chart, table, text, image and parameter-input cards, with several canvases linked by card clicks. Chart types: bar, horizontal bar, line, area, pie, donut, scatter, bubble, waterfall, funnel, gauge, treemap and heatmap. Charts are drawn as static SVG without a browser-side chart library, so the offline HTML, PDF and PNG exports match what is on screen. Clicking a bar, a pie slice or a heatmap cell filters the other cards on the canvas.
 
 Bar, horizontal bar, line and area charts support multiple series: either pick several grouped-series metrics, or pick several numeric value columns from a table sharing one category column. Multi-series charts use the card colour plus the palette cycle, draw a wrapping legend controlled by the Legend toggle, align categories by union (missing values filled with 0), and keep the single-series layout unchanged when only one metric or column is selected.
+
+Excel datasources can also import a local folder: set a **file name match pattern** (wildcards `*` / `?`, comma-separated rules, `{name}` for the datasource name; when empty the datasource name is used), then choose a folder. Matching `.xlsx` / `.xlsm` files (ignoring `~$` Excel locks) are uploaded and sorted by relative path: the first becomes the main file, the rest are merged files; up to 50 files per datasource. The rule is stored as `filePattern` on the datasource.
 
 X-axis category labels on bar, line, area, waterfall and heatmap cards are controlled by **X-axis label skip (0 = all)** in the card properties: `0` (default) shows every category label; setting `N` skips `N` labels after each shown label (one label per `N+1` categories). Only the axis labels are skipped — bars, lines, points and tooltips keep all data — and the card SVG matches the offline HTML / PDF / PNG export.
 

@@ -164,6 +164,20 @@
                   <v-text-field v-model.number="form.headerRow" :label="$t('表头行')" type="number" min="1" class="mb-2" />
 
                   <div class="span-2">
+                    <v-text-field
+                      v-model="form.filePattern"
+                      :label="$t('文件名匹配规则（选文件夹时使用）')"
+                      variant="outlined"
+                      density="compact"
+                      maxlength="300"
+                      :hint="$t('支持 * 和 ? 通配符，多个规则用逗号分隔；{name} 代表数据源名称。不含通配符按文件名包含匹配；留空时用数据源名称匹配。只处理 .xlsx / .xlsm。')"
+                      persistent-hint
+                      class="mb-2"
+                      :placeholder="$t('*巡检*.xlsx, *2026*明细.xlsm')"
+                    />
+                  </div>
+
+                  <div class="span-2">
                     <div class="text-body-2 mb-1">{{ $t('文件路径（相对 data 目录或绝对路径）') }}</div>
                     <div class="d-flex ga-2 align-center flex-wrap">
                       <v-text-field
@@ -177,6 +191,10 @@
                       <input ref="fileInputRef" type="file" accept=".xlsx,.xlsm,.db,.sqlite,.sqlite3" style="display: none" @change="onFileSelected" />
                       <v-btn variant="outlined" :loading="uploading" prepend-icon="mdi-upload" @click="triggerUpload">
                         {{ uploading ? $t('上传中…') : $t('上传 Excel') }}
+                      </v-btn>
+                      <input ref="folderInputRef" type="file" webkitdirectory multiple style="display: none" @change="onFolderSelected" />
+                      <v-btn variant="outlined" :loading="uploadingFolder" prepend-icon="mdi-folder-search-outline" @click="triggerFolderUpload">
+                        {{ uploadingFolder ? $t('匹配上传中…') : $t('选择文件夹匹配上传') }}
                       </v-btn>
                     </div>
                   </div>
@@ -790,6 +808,7 @@
               </div>
             </v-window-item>
           </v-window>
+          <v-alert v-if="modalInfo && !isDb" type="success" variant="tonal" density="compact" class="mt-4">{{ modalInfo }}</v-alert>
           <v-alert v-if="modalError" type="error" variant="tonal" class="mt-4">{{ modalError }}</v-alert>
         </v-card-text>
         <v-card-actions>
@@ -908,6 +927,7 @@ import { fileNameOnly, formatDateTime } from '../lib/format'
 import { locale, t } from '../i18n'
 import { ALL_VALUE, dateParamHasTime, dateParamInputValue, normalizeAllSelection, normalizeDateParamInput, parameterOptionTitle, withAllOption } from '../lib/parameters'
 import { collectDatasourceParameterRefs } from '../lib/datasourceParams'
+import { EXCEL_FOLDER_MAX_FILES, matchExcelFolderFiles } from '../lib/excelFolder'
 import { dependentParameterNames, expandReferencedParameterNames, sortParametersForCascade } from '../lib/parameterDeps'
 import { useAuthStore } from '../stores/auth'
 
@@ -919,6 +939,7 @@ type DataSource = {
   sourceIds?: string[]
   filePath: string
   extraFiles?: string[]
+  filePattern?: string | null
   sourceFileNameColumn?: string | null
   connectionString?: string | null
   table?: string | null
@@ -1086,7 +1107,9 @@ const sheets = ref<string[]>([])
 const dbTables = ref<string[]>([])
 const uploading = ref(false)
 const uploadingExtra = ref(false)
+const uploadingFolder = ref(false)
 const extraFilesRef = ref<HTMLInputElement | null>(null)
+const folderInputRef = ref<HTMLInputElement | null>(null)
 const extraPathInput = ref('')
 const inspecting = ref(false)
 const testingConnection = ref(false)
@@ -1535,6 +1558,7 @@ function openNew() {
     type: 'excel',
     filePath: '',
     extraFiles: [],
+    filePattern: '',
     sourceFileNameColumn: '',
     connectionString: '',
     table: '',
@@ -1583,6 +1607,7 @@ function openEdit(ds: DataSource) {
     type: ds.type || 'excel',
     filePath: ds.filePath || '',
     extraFiles: Array.isArray(ds.extraFiles) ? [...ds.extraFiles] : [],
+    filePattern: ds.filePattern || '',
     sourceFileNameColumn: ds.sourceFileNameColumn || '',
     connectionString: ds.connectionString || '',
     table: ds.table || '',
@@ -1648,6 +1673,7 @@ function baseDefinition(): any {
     type: form.value.type || 'excel',
     filePath: (form.value.filePath || '').trim(),
     extraFiles: (form.value.extraFiles || []).map((f: string) => f.trim()).filter(Boolean),
+    filePattern: (form.value.filePattern || '').trim() || null,
     sourceFileNameColumn: (form.value.sourceFileNameColumn || '').trim() || null,
     connectionString: (form.value.connectionString || '').trim() || null,
     table: (form.value.table || '').trim() || null,
@@ -1705,6 +1731,10 @@ function triggerUpload() {
   fileInputRef.value?.click()
 }
 
+function triggerFolderUpload() {
+  if (!uploadingFolder.value) folderInputRef.value?.click()
+}
+
 function triggerExtraUpload() {
   extraFilesRef.value?.click()
 }
@@ -1739,6 +1769,73 @@ function removeExtraFile(index: number) {
   const list = [...(form.value.extraFiles || [])]
   list.splice(index, 1)
   form.value.extraFiles = list
+}
+
+async function onFolderSelected(e: Event) {
+  const input = e.target as HTMLInputElement
+  const files = Array.from(input.files || [])
+  if (!files.length) {
+    if (input) input.value = ''
+    return
+  }
+  modalError.value = ''
+  modalInfo.value = ''
+  const result = matchExcelFolderFiles(files, form.value.filePattern, form.value.name)
+  if (result.error === 'needs-name') {
+    modalError.value = t('文件名规则里的 {name} 需要先填写数据源名称')
+    if (input) input.value = ''
+    return
+  }
+  if (result.error === 'needs-rule') {
+    modalError.value = t('请先填写数据源名称或文件名匹配规则，再选择文件夹')
+    if (input) input.value = ''
+    return
+  }
+  if (!result.matched.length) {
+    modalError.value = t('文件夹中没有符合规则的 .xlsx / .xlsm 文件')
+    if (input) input.value = ''
+    return
+  }
+  if (result.matched.length > EXCEL_FOLDER_MAX_FILES) {
+    modalError.value = t('匹配到 {count} 个文件，超过单数据源最多 {max} 个 Excel 文件的限制，请缩小文件夹范围或调整规则', {
+      count: result.matched.length,
+      max: EXCEL_FOLDER_MAX_FILES,
+    })
+    if (input) input.value = ''
+    return
+  }
+  if ((form.value.filePath || (form.value.extraFiles || []).length) &&
+      !confirm(t('将用匹配到的 {count} 个文件替换当前文件列表，继续？', { count: result.matched.length }))) {
+    if (input) input.value = ''
+    return
+  }
+  uploadingFolder.value = true
+  try {
+    const uploaded: string[] = []
+    for (const file of result.matched) uploaded.push(await uploadFileToServer(file))
+    form.value.filePath = uploaded[0] || ''
+    form.value.extraFiles = uploaded.slice(1)
+    if (!form.value.name?.trim()) {
+      const relative = String((result.matched[0] as any).webkitRelativePath || '')
+      const folder = relative.includes('/') ? relative.split('/')[0] : ''
+      form.value.name = folder || result.matched[0].name.replace(/\.[^.]+$/, '')
+    }
+    sheets.value = []
+    dbTables.value = []
+    sourceColumns.value = []
+    await doInspect()
+    if (!modalError.value) {
+      modalInfo.value = t('已匹配并上传 {count} 个文件（1 个主文件 + {extra} 个合并文件）', {
+        count: uploaded.length,
+        extra: Math.max(0, uploaded.length - 1),
+      })
+    }
+  } catch (err: any) {
+    modalError.value = err?.message || t('上传失败')
+  } finally {
+    uploadingFolder.value = false
+    if (input) input.value = ''
+  }
 }
 
 async function onExtraFilesSelected(e: Event) {

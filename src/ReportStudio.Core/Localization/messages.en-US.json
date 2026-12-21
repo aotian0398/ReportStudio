@@ -501,5 +501,6 @@
   "周周期起始日必须在 1–7 之间（1=周一，7=周日）": "Week cycle start day must be between 1 and 7 (1=Monday, 7=Sunday)",
   "月周期起始日必须在 1–31 之间": "Month cycle start day must be between 1 and 31",
   "请选择项目": "Please select a project",
-  "标量卡片只能绑定一个度量值。": "A scalar card can bind only one metric."
+  "标量卡片只能绑定一个度量值。": "A scalar card can bind only one metric.",
+  "文件名匹配规则最多 300 个字符": "File name pattern must be at most 300 characters."
 }

@@ -1571,5 +1571,17 @@
   "X 轴跳过标签数（0=全部）": "X-axis label skip (0 = all)",
   "每显示 1 个 X 轴标签后跳过 N 个再显示；0 显示全部（默认）。数据过多时按需设置，适用于柱状图 / 折线图 / 面积图 / 瀑布图 / 热力图。": "After showing one X-axis label, skip N labels before the next; 0 shows all labels (default). Increase when labels are too dense. Applies to bar, line, area, waterfall and heatmap charts.",
   "X 轴标签": "X-axis labels",
-  "：柱状图、折线图、面积图、瀑布图、热力图的卡片属性可设置「X 轴跳过标签数（0=全部）」。默认 0 显示全部标签；数据过多时设为 N，表示每显示 1 个标签后跳过 N 个再显示，只影响标签显示、不减少数据与柱子。": ": Bar, line, area, waterfall and heatmap cards expose “X-axis label skip (0 = all)” in card properties. The default 0 shows every label; set N to show one label then skip N labels when categories are dense. Only labels are skipped — all data, bars and points remain."
+  "：柱状图、折线图、面积图、瀑布图、热力图的卡片属性可设置「X 轴跳过标签数（0=全部）」。默认 0 显示全部标签；数据过多时设为 N，表示每显示 1 个标签后跳过 N 个再显示，只影响标签显示、不减少数据与柱子。": ": Bar, line, area, waterfall and heatmap cards expose “X-axis label skip (0 = all)” in card properties. The default 0 shows every label; set N to show one label then skip N labels when categories are dense. Only labels are skipped — all data, bars and points remain.",
+  "文件名匹配规则（选文件夹时使用）": "File name match pattern (used when choosing a folder)",
+  "支持 * 和 ? 通配符，多个规则用逗号分隔；{name} 代表数据源名称。不含通配符按文件名包含匹配；留空时用数据源名称匹配。只处理 .xlsx / .xlsm。": "Supports * and ? wildcards; separate multiple rules with commas. {name} inserts the datasource name. A rule without wildcards matches by filename substring; when empty, the datasource name is used. Only .xlsx / .xlsm files are processed.",
+  "*巡检*.xlsx, *2026*明细.xlsm": "*inspection*.xlsx, *2026*detail.xlsm",
+  "选择文件夹匹配上传": "Choose folder & upload matches",
+  "匹配上传中…": "Matching & uploading…",
+  "文件名规则里的 {name} 需要先填写数据源名称": "The {name} token in the file pattern needs the datasource name to be filled in first.",
+  "请先填写数据源名称或文件名匹配规则，再选择文件夹": "Fill in the datasource name or a file name pattern before choosing a folder.",
+  "文件夹中没有符合规则的 .xlsx / .xlsm 文件": "No .xlsx / .xlsm files matching the rule were found in the folder.",
+  "匹配到 {count} 个文件，超过单数据源最多 {max} 个 Excel 文件的限制，请缩小文件夹范围或调整规则": "Matched {count} files, exceeding the limit of {max} Excel files per datasource. Narrow the folder or adjust the rule.",
+  "将用匹配到的 {count} 个文件替换当前文件列表，继续？": "Replace the current file list with the {count} matched files and continue?",
+  "已匹配并上传 {count} 个文件（1 个主文件 + {extra} 个合并文件）": "Matched and uploaded {count} files (1 main file + {extra} merged files).",
+  "也可以点「选择文件夹匹配上传」，按「文件名匹配规则」从本地文件夹（含子文件夹）里自动匹配 .xlsx / .xlsm 并上传：支持 * 和 ? 通配符，多个规则用逗号分隔，{name} 代表数据源名称；规则留空时按数据源名称包含匹配。命中文件按相对路径排序，第 1 个作为主文件、其余加入合并文件，替换当前文件列表；忽略 ~$ 临时锁文件，最多 50 个文件。规则随数据源保存，本地目录不会上传到服务端。": "You can also click “Choose folder & upload matches” to pick a local folder (including subfolders) and upload matching .xlsx / .xlsm files according to the file name match pattern: * and ? wildcards are supported, multiple rules are separated by commas, and {name} inserts the datasource name. When the rule is empty the datasource name is used as a substring match. Matches are sorted by relative path; the first becomes the main file and the rest are merged files, replacing the current file list. Excel lock files starting with ~$ are ignored; at most 50 files are supported. The rule is saved with the datasource; local folder paths never leave the browser."
 }

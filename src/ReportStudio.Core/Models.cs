@@ -190,6 +190,13 @@ public sealed class DataSourceDefinition : IDefinition
     /// <summary>Additional Excel files merged into this source (same sheet / header / columns).</summary>
     public List<string> ExtraFiles { get; set; } = new();
 
+    /// <summary>
+    /// Optional client-side folder-import rule: comma/semicolon separated wildcard patterns matched
+    /// against an Excel file name when choosing a folder (supports * and ?, {name} = datasource name).
+    /// Only .xlsx / .xlsm files are considered; not used when reading stored files.
+    /// </summary>
+    public string? FilePattern { get; set; }
+
     /// <summary>When set, merged rows get a column with this name holding the source file name.</summary>
     public string? SourceFileNameColumn { get; set; }
 

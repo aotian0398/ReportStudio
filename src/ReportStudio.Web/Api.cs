@@ -461,6 +461,11 @@ public static class ApiEndpoints
             input.MaxRows = input.MaxRows is > 0 ? input.MaxRows : null;
             input.DbSql = string.IsNullOrWhiteSpace(input.DbSql) ? null : input.DbSql.Trim();
             input.SourceFileNameColumn = string.IsNullOrWhiteSpace(input.SourceFileNameColumn) ? null : input.SourceFileNameColumn.Trim();
+            input.FilePattern = input.Type == "excel" && !string.IsNullOrWhiteSpace(input.FilePattern)
+                ? input.FilePattern.Trim()
+                : null;
+            if (input.FilePattern is { Length: > 300 })
+                return Results.BadRequest(new { error = "文件名匹配规则最多 300 个字符" });
             input.ExtraFiles = input.Type == "excel"
                 ? NormalizeFileList(input.ExtraFiles, input.FilePath)
                 : new List<string>();
@@ -596,7 +601,10 @@ public static class ApiEndpoints
                 return Results.BadRequest(new { error = "仅支持 .xlsx / .xlsm 或 .db / .sqlite 数据文件" });
 
             var safe = SafeFileName(Path.GetFileNameWithoutExtension(file.FileName));
-            var name = $"{DateTime.Now:yyyyMMddHHmmss}_{safe}{ext}";
+            var stamp = DateTime.Now.ToString("yyyyMMddHHmmss");
+            var name = $"{stamp}_{safe}{ext}";
+            for (var suffix = 2; blobs.Exists(BlobArea.Upload, name); suffix++)
+                name = $"{stamp}_{safe}_{suffix}{ext}";
             var dest = blobs.LocalPath(BlobArea.Upload, name);
             await using (var stream = File.Create(dest)) await file.CopyToAsync(stream);
             if (isExcel && !IsZipPackage(dest))
