@@ -1567,5 +1567,9 @@
   "分类列作为共同 X 轴；每个数值列绘制为一个系列。不选列时自动取第一个文本列和第一个数值列；数值列必须是数字类型。": "The category column is the shared X axis; each numeric column becomes a series. When left empty, the first text column and first numeric column are used; value columns must be numeric.",
   "系列{n}": "Series {n}",
   "多系列": "Multiple series",
-  "：柱状图、横向柱状图、折线图、面积图可多选多个分组序列度量值，或从表格中多选多个数值列（共用分类列），绘制多个系列并自动显示图例；多度量值分类取并集，缺少的分类补 0，最多 12 个系列。": ": Bar, horizontal bar, line and area charts can select several grouped-series metrics or several numeric columns from a table sharing one category column, drawing multiple series with a legend. Metric categories are unioned and missing values filled with 0; up to 12 series are supported."
+  "：柱状图、横向柱状图、折线图、面积图可多选多个分组序列度量值，或从表格中多选多个数值列（共用分类列），绘制多个系列并自动显示图例；多度量值分类取并集，缺少的分类补 0，最多 12 个系列。": ": Bar, horizontal bar, line and area charts can select several grouped-series metrics or several numeric columns from a table sharing one category column, drawing multiple series with a legend. Metric categories are unioned and missing values filled with 0; up to 12 series are supported.",
+  "X 轴跳过标签数（0=全部）": "X-axis label skip (0 = all)",
+  "每显示 1 个 X 轴标签后跳过 N 个再显示；0 显示全部（默认）。数据过多时按需设置，适用于柱状图 / 折线图 / 面积图 / 瀑布图 / 热力图。": "After showing one X-axis label, skip N labels before the next; 0 shows all labels (default). Increase when labels are too dense. Applies to bar, line, area, waterfall and heatmap charts.",
+  "X 轴标签": "X-axis labels",
+  "：柱状图、折线图、面积图、瀑布图、热力图的卡片属性可设置「X 轴跳过标签数（0=全部）」。默认 0 显示全部标签；数据过多时设为 N，表示每显示 1 个标签后跳过 N 个再显示，只影响标签显示、不减少数据与柱子。": ": Bar, line, area, waterfall and heatmap cards expose “X-axis label skip (0 = all)” in card properties. The default 0 shows every label; set N to show one label then skip N labels when categories are dense. Only labels are skipped — all data, bars and points remain."
 }

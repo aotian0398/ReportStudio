@@ -238,6 +238,8 @@ A dashboard is a free canvas of number, chart, table, text, image and parameter-
 
 Bar, horizontal bar, line and area charts support multiple series: either pick several grouped-series metrics, or pick several numeric value columns from a table sharing one category column. Multi-series charts use the card colour plus the palette cycle, draw a wrapping legend controlled by the Legend toggle, align categories by union (missing values filled with 0), and keep the single-series layout unchanged when only one metric or column is selected.
 
+X-axis category labels on bar, line, area, waterfall and heatmap cards are controlled by **X-axis label skip (0 = all)** in the card properties: `0` (default) shows every category label; setting `N` skips `N` labels after each shown label (one label per `N+1` categories). Only the axis labels are skipped — bars, lines, points and tooltips keep all data — and the card SVG matches the offline HTML / PDF / PNG export.
+
 ## Languages and internationalization
 
 The web UI supports Simplified Chinese and English. A language switcher is available on the login / register pages, in the top header after signing in, in the theme settings drawer and in the dashboard designer toolbar. The selection applies immediately and is persisted in `localStorage` under `rs-ui-locale`; Vuetify's built-in labels and date/number formatting follow the same locale.

@@ -426,6 +426,20 @@
                   <v-checkbox v-if="!isPointChart" v-model="selectedCard.showLegend" :label="$t('图例')" density="compact" hide-details @update:model-value="markDirty" />
                   <v-checkbox v-model="selectedCard.showValues" :label="$t('显示数值')" density="compact" hide-details @update:model-value="markDirty" />
                 </div>
+                <v-text-field
+                  v-if="hasCategoryXAxis"
+                  :model-value="selectedCard.xAxisSkip ?? 0"
+                  type="number"
+                  min="0"
+                  max="999"
+                  :label="$t('X 轴跳过标签数（0=全部）')"
+                  :hint="$t('每显示 1 个 X 轴标签后跳过 N 个再显示；0 显示全部（默认）。数据过多时按需设置，适用于柱状图 / 折线图 / 面积图 / 瀑布图 / 热力图。')"
+                  persistent-hint
+                  density="compact"
+                  variant="outlined"
+                  class="prop-field"
+                  @update:model-value="setXAxisSkip"
+                />
                 <v-checkbox v-model="chartFollowsTheme" :label="$t('主色跟随主题色')" density="compact" hide-details class="prop-field" />
                 <v-text-field v-model="selectedCard.chartColor" type="color" :label="$t('自定义主色')" :disabled="chartFollowsTheme" density="compact" variant="outlined" hide-details class="prop-field" @update:model-value="markDirty" />
               </template>
@@ -860,6 +874,19 @@ const supportsMultiSeries = computed(() => {
   const card = selectedCard.value
   return card?.type === 'chart' && multiSeriesChartTypes.has(String(card.chartType || '').toLowerCase())
 })
+const hasCategoryXAxis = computed(() => {
+  const card = selectedCard.value
+  return card?.type === 'chart' && ['bar', 'line', 'area', 'waterfall', 'heatmap'].includes(String(card.chartType || '').toLowerCase())
+})
+
+function setXAxisSkip(value: unknown) {
+  const card = selectedCard.value
+  if (!card) return
+  const number = Math.floor(Number(value))
+  card.xAxisSkip = Number.isFinite(number) ? Math.max(0, Math.min(999, number)) : 0
+  markDirty()
+  touchCardData()
+}
 
 /// Bar / line / pie cards can plot a metric series or table columns.
 const chartSource = ref<'metric' | 'table'>('metric')

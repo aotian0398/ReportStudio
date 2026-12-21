@@ -32,6 +32,7 @@
             :color="chartColor"
             :show-legend="card.showLegend !== false"
             :show-values="!!card.showValues"
+            :x-axis-skip="card.xAxisSkip || 0"
             @select="$emit('select', $event)"
           />
         </template>

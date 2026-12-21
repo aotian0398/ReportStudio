@@ -426,6 +426,7 @@ public static class DashboardApi
                 card.ChartType = ChartTypes.Contains((card.ChartType ?? "").ToLowerInvariant())
                     ? card.ChartType!.ToLowerInvariant()
                     : "bar";
+                card.XAxisSkip = Math.Clamp(card.XAxisSkip, 0, 999);
                 card.Align = (card.Align ?? "").ToLowerInvariant() is "center" or "right" ? card.Align!.ToLowerInvariant() : "left";
                 card.Fit = (card.Fit ?? "").ToLowerInvariant() == "contain" ? "contain" : "cover";
                 card.Format = string.IsNullOrWhiteSpace(card.Format) ? null : card.Format.Trim();

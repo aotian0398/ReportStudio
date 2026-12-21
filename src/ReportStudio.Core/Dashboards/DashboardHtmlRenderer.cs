@@ -410,7 +410,7 @@ public static class DashboardHtmlRenderer
             }
         }
 
-        AppendXLabels(sb, data.Categories, left, top + plotH + 16, plotW, n);
+        AppendXLabels(sb, data.Categories, left, top + plotH + 16, plotW, n, card.XAxisSkip);
         AppendSeriesLegend(sb, legend);
         sb.Append("</svg>");
         return sb.ToString();
@@ -540,7 +540,7 @@ public static class DashboardHtmlRenderer
             }
         }
 
-        AppendXLabels(sb, data.Categories, left, top + plotH + 16, plotW, n);
+        AppendXLabels(sb, data.Categories, left, top + plotH + 16, plotW, n, card.XAxisSkip);
         AppendSeriesLegend(sb, legend);
         sb.Append("</svg>");
         return sb.ToString();
@@ -583,7 +583,7 @@ public static class DashboardHtmlRenderer
             }
         }
 
-        AppendXLabels(sb, data.Categories, left, top + plotH + 16, plotW, n);
+        AppendXLabels(sb, data.Categories, left, top + plotH + 16, plotW, n, card.XAxisSkip);
         sb.Append("</svg>");
         return sb.ToString();
     }
@@ -766,7 +766,7 @@ public static class DashboardHtmlRenderer
             }
         }
 
-        AppendXLabels(sb, data.Categories, left, top + plotH + 16, plotW, n);
+        AppendXLabels(sb, data.Categories, left, top + plotH + 16, plotW, n, card.XAxisSkip);
         sb.Append("</svg>");
         return sb.ToString();
     }
@@ -879,14 +879,14 @@ public static class DashboardHtmlRenderer
     }
 
     private static void AppendXLabels(StringBuilder sb, List<string> categories, double left, double y,
-        double plotW, int count)
+        double plotW, int count, int skip)
     {
         if (count == 0) return;
-        var step = Math.Max(1, (int)Math.Ceiling(count / 8.0));
+        // 0 means show every category (the default); otherwise skip `skip` labels after each shown one.
+        var step = Math.Max(1, skip + 1);
         for (var i = 0; i < count; i += step)
         {
             var x = left + (count == 1 ? plotW / 2 : plotW * i / (count - 1));
-            if (count > 1 && i == count - 1 && i % step != 0) continue;
             sb.Append("<text x=\"").Append(N(x)).Append("\" y=\"").Append(N(y))
                 .Append("\" class=\"chart-axis\" text-anchor=\"middle\">")
                 .Append(E(Trim(categories.ElementAtOrDefault(i) ?? "", 8)))
@@ -978,7 +978,7 @@ public static class DashboardHtmlRenderer
             }
         }
 
-        AppendXLabels(sb, data.Categories, left, top + plotH + 18, plotW, n);
+        AppendXLabels(sb, data.Categories, left, top + plotH + 18, plotW, n, card.XAxisSkip);
         sb.Append("</svg>");
         return sb.ToString();
     }
@@ -1228,7 +1228,8 @@ public static class DashboardHtmlRenderer
                     .Append(E(Trim(cell.Label, 9))).Append("</text>");
         }
 
-        for (var x = 0; x < xLabels.Count; x++)
+        var xLabelStep = Math.Max(1, card.XAxisSkip + 1);
+        for (var x = 0; x < xLabels.Count; x += xLabelStep)
         {
             sb.Append("<text x=\"").Append(N(left + cellW * x + cellW / 2)).Append("\" y=\"")
                 .Append(N(top + plotH + 16)).Append("\" class=\"chart-axis\" text-anchor=\"middle\">")

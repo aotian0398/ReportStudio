@@ -209,14 +209,6 @@
           >
             <title>{{ bar.title }}</title>
           </rect>
-          <text
-            v-for="label in xLabels"
-            :key="'wx' + label.i"
-            :x="label.x"
-            :y="plot.top + plot.h + 16"
-            class="axis"
-            text-anchor="middle"
-          >{{ label.text }}</text>
         </template>
 
         <template v-else-if="isFunnel">
@@ -418,14 +410,16 @@
           >{{ label.text }}</text>
         </template>
 
-        <text
-          v-for="label in xLabels"
-          :key="'x' + label.i"
-          :x="label.x"
-          :y="plot.top + plot.h + 16"
-          class="axis"
-          text-anchor="middle"
-        >{{ label.text }}</text>
+        <template v-if="showCategoryXAxis">
+          <text
+            v-for="label in xLabels"
+            :key="'x' + label.i"
+            :x="label.x"
+            :y="plot.top + plot.h + 16"
+            class="axis"
+            text-anchor="middle"
+          >{{ label.text }}</text>
+        </template>
       </template>
     </svg>
     <div v-else class="chart-empty">{{ $t('暂无数据') }}</div>
@@ -451,6 +445,7 @@ const props = defineProps<{
   color?: string
   showLegend?: boolean
   showValues?: boolean
+  xAxisSkip?: number
 }>()
 
 /// Emitted when a category is clicked — the dashboard turns it into a cross-filter.
@@ -494,6 +489,11 @@ const labels = computed(() => props.labels || [])
 const color = computed(() => props.color || palette.value[0])
 const showLegend = computed(() => props.showLegend !== false)
 const showValues = computed(() => !!props.showValues)
+const xAxisSkip = computed(() => {
+  const value = Math.floor(Number(props.xAxisSkip) || 0)
+  return Math.min(999, Math.max(0, value))
+})
+const showCategoryXAxis = computed(() => ['bar', 'line', 'area', 'waterfall'].includes(chartType.value))
 const supportsMultiSeries = computed(() => ['bar', 'barh', 'line', 'area'].includes(chartType.value))
 const chartSeries = computed(() => {
   const raw = props.series || []
@@ -827,9 +827,9 @@ const areaPoints = computed(() => {
 })
 
 const xLabels = computed(() => {
-  const n = values.value.length
+  const n = categories.value.length || values.value.length
   if (!n) return []
-  const step = Math.max(1, Math.ceil(n / 8))
+  const step = xAxisSkip.value + 1
   const result: { i: number; x: number; text: string }[] = []
   for (let i = 0; i < n; i += step) {
     const x = plot.value.left + (n === 1 ? plot.value.w / 2 : (plot.value.w * i) / (n - 1))
@@ -1207,11 +1207,16 @@ const heatCells = computed(() => {
 const heatXLabels = computed(() => {
   const count = categories.value.length || 1
   const cellW = heatW.value / count
-  return categories.value.map((text, i) => ({
-    i,
-    x: heatLeft + cellW * i + cellW / 2,
-    text: String(text ?? '').slice(0, 8),
-  }))
+  const step = xAxisSkip.value + 1
+  const result: { i: number; x: number; text: string }[] = []
+  for (let i = 0; i < categories.value.length; i += step) {
+    result.push({
+      i,
+      x: heatLeft + cellW * i + cellW / 2,
+      text: String(categories.value[i] ?? '').slice(0, 8),
+    })
+  }
+  return result
 })
 
 const heatYLabels = computed(() => {

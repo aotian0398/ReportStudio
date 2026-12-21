@@ -103,6 +103,8 @@ public sealed class DashboardCard
     // chart card
     public bool ShowLegend { get; set; } = true;
     public bool ShowValues { get; set; }
+    /// <summary>X-axis category labels to skip after each shown label; 0 (default) shows every label.</summary>
+    public int XAxisSkip { get; set; }
     public string? ChartColor { get; set; }
 
     // bar / line / pie cards can also read a category + value column from a table
