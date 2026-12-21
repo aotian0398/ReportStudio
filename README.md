@@ -128,7 +128,7 @@ flowchart LR
     PREVIEW["预览与设计器<br/>（卡片数据按卡请求）"]
   end
 
-  subgraph Web["ASP.NET Core 9"]
+  subgraph Web["ASP.NET Core 11"]
     AUTH["认证中间件<br/>Cookie / API Key + 行级安全角色"]
     API["Minimal API<br/>/api/*"]
     RENDER["渲染 Worker<br/>BackgroundService + 队列"]
@@ -263,7 +263,7 @@ flowchart TB
 环境要求：
 
 - Windows 10/11、Linux 或 macOS（PDF 需要 Microsoft Word 或 LibreOffice；生成示例模板仅支持 Windows + Word）
-- .NET 9 SDK 或更高版本（本项目目标框架为 `net9.0`，并通过 `RollForward=LatestMajor` 允许在更高版本运行时上运行）
+- .NET 11 SDK 或更高版本（本项目目标框架为 `net11.0`，并通过 `RollForward=LatestMajor` 允许在更高版本运行时上运行）
 - 修改前端时需要 Node.js 20+（仓库已提交构建好的 `wwwroot`，只跑服务可以跳过）
 
 启动后端：
@@ -1755,17 +1755,17 @@ dotnet run --project tools\TemplateSeed -- "samples\巡检报告模板.docx"
 - `data` 目录默认为项目根目录下的 `data`（`appsettings.json` 中的 `DataDir` 为相对路径 `../../data`，相对于 Web 项目目录）。部署时建议改为绝对路径或挂载持久化磁盘；**必须备份 `data/system/`（租户表、签名密钥）与各租户目录**。
 - 上传限制为 64 MB；如需调整，修改 `Program.cs` 中的 `MultipartBodyLengthLimit` 与 Kestrel 的 `MaxRequestBodySize`。
 - 对外部署时请在反向代理层终止 TLS，并设置 `Auth__AdminToken`；管理接口不要直接暴露给终端用户。
-- 本机没有 .NET 9 运行时也能运行，是因为 `Directory.Build.props` 中设置了 `RollForward=LatestMajor`。如果部署环境只允许固定运行时，请安装 .NET 9 运行时并移除该设置。
+- 目标框架为 `net11.0`；`Directory.Build.props` 中设置了 `RollForward=LatestMajor`，因此安装更新主版本 .NET 运行时也可运行。如果部署环境只允许固定运行时，请安装 .NET 11 运行时并移除该设置。
 
 ### Linux 部署
 
-后端是跨平台的（`net9.0`）：DOCX / HTML / PPTX 渲染、Excel 与数据库数据源、DuckDB、SQLite、MySQL、快照与对比都能在 Linux 上运行。**PDF 需要 LibreOffice**（或把转换放到 Windows 节点），装好后无需改代码。
+后端是跨平台的（`net11.0`）：DOCX / HTML / PPTX 渲染、Excel 与数据库数据源、DuckDB、SQLite、MySQL、快照与对比都能在 Linux 上运行。**PDF 需要 LibreOffice**（或把转换放到 Windows 节点），装好后无需改代码。
 
 ```bash
 # 1. 构建前端（产物直接写进 wwwroot）
 cd frontend && yarn install --frozen-lockfile && yarn build && cd ..
 
-# 2. 发布后端（需要目标机装 .NET 9 运行时；去掉 --self-contained false 可做自包含）
+# 2. 发布后端（需要目标机装 .NET 11 运行时；去掉 --self-contained false 可做自包含）
 dotnet publish src/ReportStudio.Web -c Release -r linux-x64 --self-contained false -o /opt/reportstudio
 ```
 

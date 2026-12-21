@@ -69,7 +69,7 @@ Generating a report = choose a template + fill in the parameters + choose a repo
 
 ```mermaid
 flowchart LR
-  UI["Browser<br/>Vue 3 + Vuetify"] --> API["ASP.NET Core 9<br/>Minimal API, auth, rate limiting"]
+  UI["Browser<br/>Vue 3 + Vuetify"] --> API["ASP.NET Core 11<br/>Minimal API, auth, rate limiting"]
   API --> CORE["ReportStudio.Core<br/>data sources, metrics, tables, rendering, snapshots"]
   SCHED["Schedule and alert workers"] --> CORE
   CORE --> DB[("MySQL / PostgreSQL / SQLite<br/>Excel files")]
@@ -88,7 +88,7 @@ flowchart LR
 ### Requirements
 
 - Windows 10/11, Linux or macOS. PDF output needs Microsoft Word or LibreOffice. Regenerating the sample template needs Windows and Word.
-- .NET 9 SDK or later. The project targets `net9.0` and sets `RollForward=LatestMajor`, so it also runs on newer runtimes.
+- .NET 11 SDK or later. The project targets `net11.0` and sets `RollForward=LatestMajor`, so it also runs on newer runtimes.
 - Node.js 20 or later, only if you change the frontend. The compiled frontend is committed in `src/ReportStudio.Web/wwwroot`.
 
 ### Run

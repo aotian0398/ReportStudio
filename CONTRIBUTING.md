@@ -4,7 +4,7 @@
 
 ## 开发环境
 
-- .NET 9 SDK（目标框架 `net9.0`，`RollForward=LatestMajor`）
+- .NET 11 SDK（目标框架 `net11.0`，`RollForward=LatestMajor`）
 - 修改前端需要 Node.js 20+ 和 Yarn 1.22（见 `frontend/package.json` 与 `.nvmrc`）
 - 生成示例 Word 模板需要 Windows + Microsoft Word；日常后端测试不需要 Word
 

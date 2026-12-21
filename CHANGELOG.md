@@ -14,6 +14,7 @@
 
 ### Changed
 
+- 目标框架升级至 .NET 11（`net11.0`），同步更新 SDK、Docker 镜像、CI / CodeQL 与发布配置。
 - 默认存储改回 JSON（开箱即用，无需数据库）；PostgreSQL 改为显式配置 `Storage__Provider=postgres` 和连接串。
 - Docker Compose 支持通过 `.env` 配置管理员令牌、签名密钥、存储、公开地址和 PDF 转换器路径。
 - CI 增加 PostgreSQL 服务测试，并检查提交的 `src/ReportStudio.Web/wwwroot` 是否与前端源码构建结果一致。

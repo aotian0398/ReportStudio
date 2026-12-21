@@ -18,7 +18,7 @@ COPY frontend/ ./
 RUN mkdir -p /src/src/ReportStudio.Web/wwwroot \
     && yarn build
 
-FROM mcr.microsoft.com/dotnet/sdk:9.0 AS build
+FROM mcr.microsoft.com/dotnet/sdk:11.0 AS build
 WORKDIR /src
 COPY Directory.Build.props ReportStudio.slnx ./
 COPY src/ReportStudio.Core/ReportStudio.Core.csproj src/ReportStudio.Core/
@@ -30,7 +30,7 @@ COPY --from=frontend /src/src/ReportStudio.Web/wwwroot src/ReportStudio.Web/wwwr
 RUN dotnet publish src/ReportStudio.Web/ReportStudio.Web.csproj \
     -c Release -o /app/publish --no-restore
 
-FROM mcr.microsoft.com/dotnet/aspnet:9.0 AS runtime
+FROM mcr.microsoft.com/dotnet/aspnet:11.0 AS runtime
 WORKDIR /app
 ENV ASPNETCORE_ENVIRONMENT=Production \
     DataDir=/data \

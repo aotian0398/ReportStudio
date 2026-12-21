@@ -3,7 +3,6 @@ using System.Text.RegularExpressions;
 using ReportStudio.Data;
 using ReportStudio.Parameters;
 using ReportStudio.Dashboards;
-using ReportStudio.Dashboards;
 using ReportStudio.Metrics;
 using ReportStudio.Models;
 using ReportStudio.Rendering;
