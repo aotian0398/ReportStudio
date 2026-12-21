@@ -236,6 +236,8 @@ Every successful render stores the metrics and tables it used as a snapshot, fil
 
 A dashboard is a free canvas of number, chart, table, text, image and parameter-input cards, with several canvases linked by card clicks. Chart types: bar, horizontal bar, line, area, pie, donut, scatter, bubble, waterfall, funnel, gauge, treemap and heatmap. Charts are drawn as static SVG without a browser-side chart library, so the offline HTML, PDF and PNG exports match what is on screen. Clicking a bar, a pie slice or a heatmap cell filters the other cards on the canvas.
 
+Bar, horizontal bar, line and area charts support multiple series: either pick several grouped-series metrics, or pick several numeric value columns from a table sharing one category column. Multi-series charts use the card colour plus the palette cycle, draw a wrapping legend controlled by the Legend toggle, align categories by union (missing values filled with 0), and keep the single-series layout unchanged when only one metric or column is selected.
+
 ## Languages and internationalization
 
 The web UI supports Simplified Chinese and English. A language switcher is available on the login / register pages, in the top header after signing in, in the theme settings drawer and in the dashboard designer toolbar. The selection applies immediately and is persisted in `localStorage` under `rs-ui-locale`; Vuetify's built-in labels and date/number formatting follow the same locale.

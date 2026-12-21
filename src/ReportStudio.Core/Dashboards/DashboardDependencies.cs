@@ -47,6 +47,8 @@ public static class DashboardDependencies
                 break;
             case "chart":
                 AddMetric(store, names, card.MetricId, project, new HashSet<string>(StringComparer.OrdinalIgnoreCase));
+                foreach (var metricId in card.MetricIds ?? new List<string>())
+                    AddMetric(store, names, metricId, project, new HashSet<string>(StringComparer.OrdinalIgnoreCase));
                 AddTable(store, names, card.TableId, project, new HashSet<string>(StringComparer.OrdinalIgnoreCase));
                 break;
             case "table":

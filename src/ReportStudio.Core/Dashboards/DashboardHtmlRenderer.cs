@@ -272,19 +272,23 @@ public static class DashboardHtmlRenderer
 
     private static string ChartSvg(DashboardCard card, DashboardMetricData? data, double width, double height)
     {
-        if (data is null || data.Values.Count == 0)
+        var hasValues = data is not null &&
+                        (data.Values.Count > 0 ||
+                         (data.Series?.Any(series => series.Values.Count > 0) ?? false));
+        if (data is null || !hasValues)
             return "<div class=\"card-empty\">暂无数据</div>";
         if (width < 60 || height < 50)
             return "<div class=\"card-empty\">卡片太小</div>";
 
         var type = (card.ChartType ?? "bar").ToLowerInvariant();
+        var multi = HasMultipleSeries(data);
         return type switch
         {
             "pie" => PieSvg(card, data, width, height, 0),
             "donut" => PieSvg(card, data, width, height, 0.56),
-            "line" => LineSvg(card, data, width, height, false),
-            "area" => LineSvg(card, data, width, height, true),
-            "barh" => BarHSvg(card, data, width, height),
+            "line" => multi ? MultiLineSvg(card, data, width, height, false) : LineSvg(card, data, width, height, false),
+            "area" => multi ? MultiLineSvg(card, data, width, height, true) : LineSvg(card, data, width, height, true),
+            "barh" => multi ? MultiBarHSvg(card, data, width, height) : BarHSvg(card, data, width, height),
             "scatter" => PointSvg(card, data, width, height, false),
             "bubble" => PointSvg(card, data, width, height, true),
             "waterfall" => WaterfallSvg(card, data, width, height),
@@ -292,8 +296,254 @@ public static class DashboardHtmlRenderer
             "gauge" => GaugeSvg(card, data, width, height),
             "treemap" => TreemapSvg(card, data, width, height),
             "heatmap" => HeatmapSvg(card, data, width, height),
-            _ => BarSvg(card, data, width, height)
+            _ => multi ? MultiBarSvg(card, data, width, height) : BarSvg(card, data, width, height)
         };
+    }
+
+    private sealed record SeriesLegendEntry(double X, double Y, string Color, string Label);
+    private sealed record SeriesLegendBox(List<SeriesLegendEntry> Entries, double Height);
+
+    private static bool HasMultipleSeries(DashboardMetricData data) =>
+        data.Series is { Count: > 1 };
+
+    /// <summary>First series uses the card's main colour; subsequent series follow the palette.</summary>
+    private static string SeriesColor(DashboardCard card, int index) =>
+        index == 0 ? ChartColor(card) : Palette[index % Palette.Length];
+
+    private static SeriesLegendBox BuildSeriesLegend(DashboardCard card,
+        IReadOnlyList<DashboardSeriesData> series, double width)
+    {
+        var entries = new List<SeriesLegendEntry>();
+        if (!card.ShowLegend || width < 20 || series.Count == 0)
+            return new SeriesLegendBox(entries, 0);
+
+        double x = 6;
+        double y = 6;
+        const double rowHeight = 16;
+        var maxWidth = Math.Max(40, width - 12);
+        for (var i = 0; i < series.Count; i++)
+        {
+            var name = string.IsNullOrWhiteSpace(series[i].Name) ? $"系列{i + 1}" : series[i].Name.Trim();
+            var label = Trim(name, 12);
+            var itemWidth = 16 + Math.Min(name.Length, 12) * 6.5;
+            if (x > 6 && x + itemWidth > maxWidth + 6)
+            {
+                x = 6;
+                y += rowHeight;
+            }
+            entries.Add(new SeriesLegendEntry(x, y, SeriesColor(card, i), label));
+            x += itemWidth + 8;
+        }
+        var rows = entries.Count == 0 ? 0 : (int)Math.Floor((y - 6) / rowHeight) + 1;
+        return new SeriesLegendBox(entries, rows == 0 ? 0 : rows * rowHeight + 2);
+    }
+
+    private static void AppendSeriesLegend(StringBuilder sb, SeriesLegendBox legend)
+    {
+        foreach (var item in legend.Entries)
+        {
+            sb.Append("<rect x=\"").Append(N(item.X)).Append("\" y=\"").Append(N(item.Y))
+                .Append("\" width=\"9\" height=\"9\" rx=\"2\" fill=\"").Append(item.Color).Append("\"></rect>");
+            sb.Append("<text x=\"").Append(N(item.X + 13)).Append("\" y=\"").Append(N(item.Y + 9))
+                .Append("\" class=\"chart-legend\">").Append(E(item.Label)).Append("</text>");
+        }
+    }
+
+    private static double MultiSeriesMax(IReadOnlyList<DashboardSeriesData> series)
+    {
+        var max = 0d;
+        foreach (var item in series)
+        {
+            foreach (var value in item.Values)
+                max = Math.Max(max, value);
+        }
+        return max > 0 ? max : 1;
+    }
+
+    private static string SeriesDisplayName(DashboardSeriesData series, int index) =>
+        string.IsNullOrWhiteSpace(series.Name) ? $"系列{index + 1}" : series.Name.Trim();
+
+    private static string MultiBarSvg(DashboardCard card, DashboardMetricData data, double width, double height)
+    {
+        var series = data.Series;
+        var (left, topBase, plotW, plotHBase) = PlotArea(width, height);
+        var legend = BuildSeriesLegend(card, series, width);
+        var top = topBase + legend.Height;
+        var plotH = plotHBase - legend.Height;
+        if (plotW <= 10 || plotH <= 10) return "";
+
+        var n = Math.Max(data.Categories.Count, series.Max(item => item.Values.Count));
+        if (n == 0) return "<div class=\"card-empty\">暂无数据</div>";
+        var max = MultiSeriesMax(series);
+        var sb = new StringBuilder();
+        sb.Append("<svg class=\"chart\" viewBox=\"0 0 ").Append(N(width)).Append(' ').Append(N(height))
+            .Append("\" preserveAspectRatio=\"none\" xmlns=\"http://www.w3.org/2000/svg\">");
+        AppendGrid(sb, left, top, plotW, plotH, max);
+
+        var slot = plotW / n;
+        var groupWidth = Math.Max(1, slot * 0.8);
+        var gap = Math.Min(2, slot * 0.04);
+        var barWidth = Math.Max(1, (groupWidth - gap * (series.Count - 1)) / series.Count);
+        for (var i = 0; i < n; i++)
+        {
+            var category = data.Categories.ElementAtOrDefault(i) ?? "";
+            var groupX = left + slot * i + (slot - groupWidth) / 2;
+            for (var s = 0; s < series.Count; s++)
+            {
+                var item = series[s];
+                var value = Math.Max(item.Values.ElementAtOrDefault(i), 0);
+                var label = item.ValueLabels.ElementAtOrDefault(i) ?? "";
+                var barHeight = max <= 0 ? 0 : value / max * plotH;
+                var x = groupX + s * (barWidth + gap);
+                var y = top + plotH - barHeight;
+                sb.Append("<rect x=\"").Append(N(x)).Append("\" y=\"").Append(N(y))
+                    .Append("\" width=\"").Append(N(barWidth)).Append("\" height=\"").Append(N(Math.Max(barHeight, 0)))
+                    .Append("\" rx=\"3\" fill=\"").Append(SeriesColor(card, s)).Append("\"><title>")
+                    .Append(E(category)).Append(" · ").Append(E(SeriesDisplayName(item, s))).Append(": ")
+                    .Append(E(label)).Append("</title></rect>");
+                if (card.ShowValues && label.Length > 0)
+                {
+                    sb.Append("<text x=\"").Append(N(x + barWidth / 2)).Append("\" y=\"").Append(N(y - 4))
+                        .Append("\" class=\"chart-value\" text-anchor=\"middle\">")
+                        .Append(E(label)).Append("</text>");
+                }
+            }
+        }
+
+        AppendXLabels(sb, data.Categories, left, top + plotH + 16, plotW, n);
+        AppendSeriesLegend(sb, legend);
+        sb.Append("</svg>");
+        return sb.ToString();
+    }
+
+    private static string MultiBarHSvg(DashboardCard card, DashboardMetricData data, double width, double height)
+    {
+        var series = data.Series;
+        const double left = 78;
+        const double right = 44;
+        const double topBase = 8;
+        const double bottom = 8;
+        var legend = BuildSeriesLegend(card, series, width);
+        var top = topBase + legend.Height;
+        var plotW = width - left - right;
+        var plotH = height - top - bottom;
+        if (plotW <= 10 || plotH <= 10) return "";
+
+        var n = Math.Max(data.Categories.Count, series.Max(item => item.Values.Count));
+        if (n == 0) return "<div class=\"card-empty\">暂无数据</div>";
+        var max = MultiSeriesMax(series);
+        var sb = new StringBuilder();
+        sb.Append("<svg class=\"chart\" viewBox=\"0 0 ").Append(N(width)).Append(' ').Append(N(height))
+            .Append("\" preserveAspectRatio=\"none\" xmlns=\"http://www.w3.org/2000/svg\">");
+
+        for (var i = 0; i <= 4; i++)
+        {
+            var x = left + plotW * i / 4;
+            sb.Append("<line x1=\"").Append(N(x)).Append("\" y1=\"").Append(N(top))
+                .Append("\" x2=\"").Append(N(x)).Append("\" y2=\"").Append(N(top + plotH))
+                .Append("\" stroke=\"#e5e7eb\" stroke-width=\"1\"></line>");
+        }
+
+        var rowSlot = plotH / n;
+        var groupHeight = Math.Max(1, rowSlot * 0.78);
+        var gap = Math.Min(2, rowSlot * 0.04);
+        var barHeight = Math.Max(1, (groupHeight - gap * (series.Count - 1)) / series.Count);
+        for (var i = 0; i < n; i++)
+        {
+            var category = data.Categories.ElementAtOrDefault(i) ?? "";
+            var rowTop = top + rowSlot * i;
+            var groupTop = rowTop + (rowSlot - groupHeight) / 2;
+            sb.Append("<text x=\"").Append(N(left - 6)).Append("\" y=\"").Append(N(rowTop + rowSlot / 2 + 3.5))
+                .Append("\" class=\"chart-axis\" text-anchor=\"end\">")
+                .Append(E(Trim(category, 10))).Append("</text>");
+            for (var s = 0; s < series.Count; s++)
+            {
+                var item = series[s];
+                var value = Math.Max(item.Values.ElementAtOrDefault(i), 0);
+                var label = item.ValueLabels.ElementAtOrDefault(i) ?? "";
+                var barWidth = value / max * plotW;
+                var y = groupTop + s * (barHeight + gap);
+                sb.Append("<rect x=\"").Append(N(left)).Append("\" y=\"").Append(N(y))
+                    .Append("\" width=\"").Append(N(Math.Max(barWidth, 0))).Append("\" height=\"").Append(N(barHeight))
+                    .Append("\" rx=\"3\" fill=\"").Append(SeriesColor(card, s)).Append("\"><title>")
+                    .Append(E(category)).Append(" · ").Append(E(SeriesDisplayName(item, s))).Append(": ")
+                    .Append(E(label)).Append("</title></rect>");
+                if (card.ShowValues && label.Length > 0)
+                {
+                    sb.Append("<text x=\"").Append(N(left + barWidth + 5))
+                        .Append("\" y=\"").Append(N(y + barHeight / 2 + 3.5))
+                        .Append("\" class=\"chart-value\">").Append(E(label)).Append("</text>");
+                }
+            }
+        }
+
+        AppendSeriesLegend(sb, legend);
+        sb.Append("</svg>");
+        return sb.ToString();
+    }
+
+    private static string MultiLineSvg(DashboardCard card, DashboardMetricData data, double width, double height, bool area)
+    {
+        var series = data.Series;
+        var (left, topBase, plotW, plotHBase) = PlotArea(width, height);
+        var legend = BuildSeriesLegend(card, series, width);
+        var top = topBase + legend.Height;
+        var plotH = plotHBase - legend.Height;
+        if (plotW <= 10 || plotH <= 10) return "";
+
+        var n = Math.Max(data.Categories.Count, series.Max(item => item.Values.Count));
+        if (n == 0) return "<div class=\"card-empty\">暂无数据</div>";
+        var max = MultiSeriesMax(series);
+        var sb = new StringBuilder();
+        sb.Append("<svg class=\"chart\" viewBox=\"0 0 ").Append(N(width)).Append(' ').Append(N(height))
+            .Append("\" preserveAspectRatio=\"none\" xmlns=\"http://www.w3.org/2000/svg\">");
+        AppendGrid(sb, left, top, plotW, plotH, max);
+
+        for (var s = 0; s < series.Count; s++)
+        {
+            var item = series[s];
+            var color = SeriesColor(card, s);
+            var name = SeriesDisplayName(item, s);
+            var points = new List<(double X, double Y)>();
+            for (var i = 0; i < n; i++)
+            {
+                var value = Math.Max(item.Values.ElementAtOrDefault(i), 0);
+                var x = left + (n == 1 ? plotW / 2 : plotW * i / (n - 1));
+                var y = top + plotH - value / max * plotH;
+                points.Add((x, y));
+            }
+            var poly = string.Join(" ", points.Select(point => N(point.X) + "," + N(point.Y)));
+            if (area)
+            {
+                var baseline = top + plotH;
+                sb.Append("<polygon points=\"").Append(N(points[0].X)).Append(',').Append(N(baseline))
+                    .Append(' ').Append(poly)
+                    .Append(' ').Append(N(points[^1].X)).Append(',').Append(N(baseline))
+                    .Append("\" fill=\"").Append(color).Append("\" fill-opacity=\".12\"></polygon>");
+            }
+            sb.Append("<polyline points=\"").Append(poly).Append("\" fill=\"none\" stroke=\"")
+                .Append(color).Append("\" stroke-width=\"2.4\" stroke-linejoin=\"round\" stroke-linecap=\"round\"></polyline>");
+            for (var i = 0; i < points.Count; i++)
+            {
+                var category = data.Categories.ElementAtOrDefault(i) ?? "";
+                var label = item.ValueLabels.ElementAtOrDefault(i) ?? "";
+                sb.Append("<circle cx=\"").Append(N(points[i].X)).Append("\" cy=\"").Append(N(points[i].Y))
+                    .Append("\" r=\"3.2\" fill=\"#fff\" stroke=\"").Append(color).Append("\" stroke-width=\"2\"><title>")
+                    .Append(E(category)).Append(" · ").Append(E(name)).Append(": ").Append(E(label))
+                    .Append("</title></circle>");
+                if (card.ShowValues && label.Length > 0)
+                {
+                    sb.Append("<text x=\"").Append(N(points[i].X)).Append("\" y=\"").Append(N(points[i].Y - 8))
+                        .Append("\" class=\"chart-value\" text-anchor=\"middle\">")
+                        .Append(E(label)).Append("</text>");
+                }
+            }
+        }
+
+        AppendXLabels(sb, data.Categories, left, top + plotH + 16, plotW, n);
+        AppendSeriesLegend(sb, legend);
+        sb.Append("</svg>");
+        return sb.ToString();
     }
 
     private static string BarSvg(DashboardCard card, DashboardMetricData data, double width, double height)

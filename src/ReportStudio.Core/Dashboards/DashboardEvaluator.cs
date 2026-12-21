@@ -46,6 +46,8 @@ public sealed class DashboardMetricData
     public List<double> Values { get; set; } = new();
     /// <summary>Values formatted with the card/metric format (used by charts).</summary>
     public List<string> ValueLabels { get; set; } = new();
+    /// <summary>Multiple named series for grouped bar / multi-line charts; empty for legacy single-series data.</summary>
+    public List<DashboardSeriesData> Series { get; set; } = new();
     /// <summary>Scatter / bubble points (table-driven charts).</summary>
     public List<DashboardPointData> Points { get; set; } = new();
 
@@ -60,6 +62,14 @@ public sealed class DashboardMetricData
     public string? XAxis { get; set; }
     public string? YAxis { get; set; }
     public string? SizeAxis { get; set; }
+}
+
+/// <summary>One named series inside a multi-series chart.</summary>
+public sealed class DashboardSeriesData
+{
+    public string Name { get; set; } = "";
+    public List<double> Values { get; set; } = new();
+    public List<string> ValueLabels { get; set; } = new();
 }
 
 /// <summary>
@@ -289,13 +299,50 @@ public sealed class DashboardEvaluator
     private DashboardMetricData EvaluateMetric(DashboardCard card, IReadOnlyDictionary<string, string>? parameters,
         DuckDbSession db, bool requireSeries, DashboardCrossFilter? crossFilter = null)
     {
-        var id = (card.MetricId ?? "").Trim();
-        if (id.Length == 0) throw new InvalidOperationException("未选择度量值。");
-        var metric = _store.Metrics.FirstOrDefault(m =>
-            string.Equals(m.Id, id, StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(m.Name, id, StringComparison.OrdinalIgnoreCase))
-            ?? throw new InvalidOperationException($"度量值不存在：{id}");
+        var metricIds = ResolveMetricIds(card);
+        if (metricIds.Count == 0) throw new InvalidOperationException("未选择度量值。");
+        if (metricIds.Count == 1)
+            return EvaluateSingleMetric(card, ResolveMetric(metricIds[0]), parameters, db, requireSeries, crossFilter);
 
+        if (!requireSeries)
+            throw new InvalidOperationException("标量卡片只能绑定一个度量值。");
+
+        var evaluated = new List<(MetricDefinition Metric, DashboardMetricData Data)>();
+        foreach (var id in metricIds)
+        {
+            var metric = ResolveMetric(id);
+            evaluated.Add((metric, EvaluateSingleMetric(card, metric, parameters, db, true, crossFilter)));
+        }
+        return CombineMetricSeries(evaluated);
+    }
+
+    private static List<string> ResolveMetricIds(DashboardCard card)
+    {
+        var ids = (card.MetricIds ?? new List<string>())
+            .Select(id => (id ?? "").Trim())
+            .Where(id => id.Length > 0)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Take(12)
+            .ToList();
+        if (ids.Count == 0 && !string.IsNullOrWhiteSpace(card.MetricId))
+            ids.Add(card.MetricId!.Trim());
+        return ids;
+    }
+
+    private MetricDefinition ResolveMetric(string id)
+    {
+        var key = (id ?? "").Trim();
+        if (key.Length == 0) throw new InvalidOperationException("未选择度量值。");
+        return _store.Metrics.FirstOrDefault(m =>
+                   string.Equals(m.Id, key, StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(m.Name, key, StringComparison.OrdinalIgnoreCase))
+               ?? throw new InvalidOperationException($"度量值不存在：{key}");
+    }
+
+    private DashboardMetricData EvaluateSingleMetric(DashboardCard card, MetricDefinition metric,
+        IReadOnlyDictionary<string, string>? parameters, DuckDbSession db, bool requireSeries,
+        DashboardCrossFilter? crossFilter = null)
+    {
         // A scalar card can still react to a pick made on another card when it declares which
         // column the cross-filter targets.
         var metricForCard = metric;
@@ -381,6 +428,81 @@ public sealed class DashboardEvaluator
         return data;
     }
 
+    private static DashboardMetricData CombineMetricSeries(
+        List<(MetricDefinition Metric, DashboardMetricData Data)> evaluated)
+    {
+        var categories = new List<string>();
+        var categorySeen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var item in evaluated)
+        {
+            foreach (var category in item.Data.Categories)
+            {
+                if (categorySeen.Add(category)) categories.Add(category);
+            }
+        }
+
+        var series = new List<DashboardSeriesData>();
+        var usedNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var item in evaluated)
+        {
+            var name = UniqueSeriesName(item.Metric.Name, item.Metric.Id, usedNames);
+            var byCategory = new Dictionary<string, (double Value, string Label)>(StringComparer.Ordinal);
+            for (var i = 0; i < item.Data.Categories.Count && i < item.Data.Values.Count; i++)
+            {
+                byCategory[item.Data.Categories[i]] =
+                    (item.Data.Values[i], i < item.Data.ValueLabels.Count ? item.Data.ValueLabels[i] : "");
+            }
+
+            var values = new List<double>(categories.Count);
+            var labels = new List<string>(categories.Count);
+            foreach (var category in categories)
+            {
+                if (byCategory.TryGetValue(category, out var point))
+                {
+                    values.Add(point.Value);
+                    labels.Add(point.Label);
+                }
+                else
+                {
+                    values.Add(0);
+                    labels.Add("");
+                }
+            }
+            series.Add(new DashboardSeriesData { Name = name, Values = values, ValueLabels = labels });
+        }
+
+        var first = evaluated[0].Data;
+        var units = evaluated
+            .Select(item => (item.Metric.Unit ?? "").Trim())
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+        return new DashboardMetricData
+        {
+            IsSeries = true,
+            Unit = units.Count == 1 && units[0].Length > 0 ? units[0] : null,
+            Categories = categories,
+            Values = series.Count > 0 ? series[0].Values.ToList() : new List<double>(),
+            ValueLabels = series.Count > 0 ? series[0].ValueLabels.ToList() : new List<string>(),
+            Series = series,
+            CategoryField = first.CategoryField,
+            XAxis = first.XAxis,
+            YAxis = string.Join(" / ", series.Select(item => item.Name)),
+        };
+    }
+
+    private static string UniqueSeriesName(string? name, string? fallbackId, HashSet<string> used)
+    {
+        var baseName = !string.IsNullOrWhiteSpace(name)
+            ? name.Trim()
+            : (!string.IsNullOrWhiteSpace(fallbackId) ? fallbackId!.Trim() : "系列");
+        if (used.Add(baseName)) return baseName;
+        for (var i = 2; ; i++)
+        {
+            var candidate = $"{baseName} ({i})";
+            if (used.Add(candidate)) return candidate;
+        }
+    }
+
     /// <summary>Maps a project parameter type to the dashboard input control.</summary>
     private static string ParamInputFor(string? type) => (type ?? "").Trim().ToLowerInvariant() switch
     {
@@ -421,9 +543,14 @@ public sealed class DashboardEvaluator
     /// <summary>A bar / line / pie card is table-driven when it points at a table and no longer at a metric.</summary>
     private static bool UsesTableData(DashboardCard card) =>
         !string.IsNullOrWhiteSpace(card.TableId) &&
-        (string.IsNullOrWhiteSpace(card.MetricId) ||
+        (!HasMetricBinding(card) ||
          !string.IsNullOrWhiteSpace(card.CategoryColumn) ||
-         !string.IsNullOrWhiteSpace(card.ValueColumn));
+         !string.IsNullOrWhiteSpace(card.ValueColumn) ||
+         (card.ValueColumns?.Any(column => !string.IsNullOrWhiteSpace(column)) ?? false));
+
+    private static bool HasMetricBinding(DashboardCard card) =>
+        !string.IsNullOrWhiteSpace(card.MetricId) ||
+        (card.MetricIds?.Any(id => !string.IsNullOrWhiteSpace(id)) ?? false);
 
     private static bool IsHeatmapChart(string? chartType) =>
         string.Equals((chartType ?? "").Trim(), "heatmap", StringComparison.OrdinalIgnoreCase);
@@ -531,9 +658,9 @@ public sealed class DashboardEvaluator
     }
 
     /// <summary>
-    /// Bar / line / pie charts can plot a table column instead of a metric series: one category
-    /// column (X / labels) plus one numeric column (Y). Unset columns fall back to the first
-    /// text column and the first numeric column.
+    /// Bar / line / pie charts can plot one or more table value columns instead of a metric series:
+    /// one category column (X / labels) plus one or more numeric columns (Y). Unset columns fall
+    /// back to the first text column and the first numeric column.
     /// </summary>
     private DashboardMetricData EvaluateSeriesFromTable(DashboardCard card,
         IReadOnlyDictionary<string, string>? parameters, DuckDbSession db, out DashboardTableData tableInfo,
@@ -567,48 +694,136 @@ public sealed class DashboardEvaluator
         }
         if (categoryIndex < 0) categoryIndex = 0;   // an all-numeric table still needs labels
 
-        var valueIndex = ColumnIndex(table, card.ValueColumn);
-        if (valueIndex < 0) valueIndex = numeric.FirstOrDefault(index => index != categoryIndex, -1);
-        if (valueIndex < 0)
+        var requestedColumns = (card.ValueColumns ?? new List<string>())
+            .Select(column => (column ?? "").Trim())
+            .Where(column => column.Length > 0)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Take(12)
+            .ToList();
+        if (requestedColumns.Count == 0 && !string.IsNullOrWhiteSpace(card.ValueColumn))
+            requestedColumns.Add(card.ValueColumn!.Trim());
+
+        var valueIndices = new List<int>();
+        foreach (var name in requestedColumns)
+        {
+            var idx = ColumnIndex(table, name);
+            if (idx < 0 || idx == categoryIndex || valueIndices.Contains(idx)) continue;
+            if (!string.Equals(table.Columns[idx].Type, "Number", StringComparison.OrdinalIgnoreCase)) continue;
+            valueIndices.Add(idx);
+        }
+        if (valueIndices.Count == 0)
+        {
+            var auto = numeric.FirstOrDefault(index => index != categoryIndex, -1);
+            if (auto >= 0) valueIndices.Add(auto);
+        }
+        if (valueIndices.Count == 0)
             throw new InvalidOperationException(
                 $"表格「{definition.Name}」没有可用的数值列，图表无法绘制（分类列：{table.Columns[categoryIndex].Name}）。");
 
         var categoryField = table.Columns[categoryIndex].Name;
-        var labelFormat = !string.IsNullOrWhiteSpace(card.Format)
-            ? card.Format!.Trim()
-            : (string.IsNullOrWhiteSpace(table.Columns[valueIndex].Format)
-                ? "#,##0.##"
-                : table.Columns[valueIndex].Format!);
-
         const int maxPoints = 200;
-        var categories = new List<string>();
-        var values = new List<double>();
-        var labels = new List<string>();
-        foreach (var row in table.Rows)
-        {
-            var value = ToNumber(row, valueIndex);
-            if (value is null) continue;
+        string CategoryAt(object?[] row) => categoryIndex < row.Length
+            ? Convert.ToString(row[categoryIndex], System.Globalization.CultureInfo.InvariantCulture) ?? ""
+            : "";
 
-            categories.Add(categoryIndex < row.Length
-                ? Convert.ToString(row[categoryIndex], System.Globalization.CultureInfo.InvariantCulture) ?? ""
-                : "");
-            values.Add(value.Value);
-            labels.Add(ValueFormatter.Format(value.Value, labelFormat));
-            if (values.Count >= maxPoints) break;
+        if (valueIndices.Count == 1)
+        {
+            var valueIndex = valueIndices[0];
+            var labelFormat = !string.IsNullOrWhiteSpace(card.Format)
+                ? card.Format!.Trim()
+                : (string.IsNullOrWhiteSpace(table.Columns[valueIndex].Format)
+                    ? "#,##0.##"
+                    : table.Columns[valueIndex].Format!);
+
+            var categories = new List<string>();
+            var values = new List<double>();
+            var labels = new List<string>();
+            foreach (var row in table.Rows)
+            {
+                var value = ToNumber(row, valueIndex);
+                if (value is null) continue;
+
+                categories.Add(CategoryAt(row));
+                values.Add(value.Value);
+                labels.Add(ValueFormatter.Format(value.Value, labelFormat));
+                if (values.Count >= maxPoints) break;
+            }
+
+            if (values.Count == 0)
+                throw new InvalidOperationException($"表格「{definition.Name}」没有可用的数值行，图表无法绘制。");
+
+            return new DashboardMetricData
+            {
+                IsSeries = true,
+                CategoryField = categoryField,
+                Categories = categories,
+                Values = values,
+                ValueLabels = labels,
+                XAxis = table.Columns[categoryIndex].Name,
+                YAxis = table.Columns[valueIndex].Name
+            };
         }
 
-        if (values.Count == 0)
+        var usedNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var series = new List<DashboardSeriesData>();
+        var formats = new List<string>();
+        foreach (var valueIndex in valueIndices)
+        {
+            series.Add(new DashboardSeriesData
+            {
+                Name = UniqueSeriesName(table.Columns[valueIndex].Name, table.Columns[valueIndex].Name, usedNames)
+            });
+            formats.Add(!string.IsNullOrWhiteSpace(card.Format)
+                ? card.Format!.Trim()
+                : (string.IsNullOrWhiteSpace(table.Columns[valueIndex].Format)
+                    ? "#,##0.##"
+                    : table.Columns[valueIndex].Format!));
+        }
+
+        var multiCategories = new List<string>();
+        foreach (var row in table.Rows)
+        {
+            var rowValues = new List<double?>(valueIndices.Count);
+            var hasValue = false;
+            foreach (var valueIndex in valueIndices)
+            {
+                var value = ToNumber(row, valueIndex);
+                rowValues.Add(value);
+                if (value is not null) hasValue = true;
+            }
+            if (!hasValue) continue;
+
+            multiCategories.Add(CategoryAt(row));
+            for (var i = 0; i < series.Count; i++)
+            {
+                var value = rowValues[i];
+                if (value is not null)
+                {
+                    series[i].Values.Add(value.Value);
+                    series[i].ValueLabels.Add(ValueFormatter.Format(value.Value, formats[i]));
+                }
+                else
+                {
+                    series[i].Values.Add(0);
+                    series[i].ValueLabels.Add("");
+                }
+            }
+            if (multiCategories.Count >= maxPoints) break;
+        }
+
+        if (multiCategories.Count == 0)
             throw new InvalidOperationException($"表格「{definition.Name}」没有可用的数值行，图表无法绘制。");
 
         return new DashboardMetricData
         {
             IsSeries = true,
             CategoryField = categoryField,
-            Categories = categories,
-            Values = values,
-            ValueLabels = labels,
+            Categories = multiCategories,
+            Series = series,
+            Values = series[0].Values.ToList(),
+            ValueLabels = series[0].ValueLabels.ToList(),
             XAxis = table.Columns[categoryIndex].Name,
-            YAxis = table.Columns[valueIndex].Name
+            YAxis = string.Join(" / ", series.Select(item => item.Name))
         };
     }
 

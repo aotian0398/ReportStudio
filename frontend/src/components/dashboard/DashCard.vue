@@ -22,6 +22,7 @@
             :categories="metric?.categories || []"
             :values="metric?.values || []"
             :labels="metric?.valueLabels || []"
+            :series="metric?.series || []"
             :points="metric?.points || []"
             :row-categories="metric?.rowCategories || []"
             :heat-cells="metric?.heatCells || []"

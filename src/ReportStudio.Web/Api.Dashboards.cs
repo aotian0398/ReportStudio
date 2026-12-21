@@ -440,6 +440,18 @@ public static class DashboardApi
                 card.LabelColumn = string.IsNullOrWhiteSpace(card.LabelColumn) ? null : card.LabelColumn.Trim();
                 card.CategoryColumn = string.IsNullOrWhiteSpace(card.CategoryColumn) ? null : card.CategoryColumn.Trim();
                 card.ValueColumn = string.IsNullOrWhiteSpace(card.ValueColumn) ? null : card.ValueColumn.Trim();
+                card.MetricIds = (card.MetricIds ?? new List<string>())
+                    .Select(item => (item ?? "").Trim())
+                    .Where(item => item.Length > 0)
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .Take(12)
+                    .ToList();
+                card.ValueColumns = (card.ValueColumns ?? new List<string>())
+                    .Select(item => (item ?? "").Trim())
+                    .Where(item => item.Length > 0)
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .Take(12)
+                    .ToList();
                 card.ParamName = string.IsNullOrWhiteSpace(card.ParamName) ? null : card.ParamName.Trim();
                 card.ParamLabel = string.IsNullOrWhiteSpace(card.ParamLabel) ? null : card.ParamLabel.Trim();
                 card.ParamInput = (card.ParamInput ?? "").Trim().ToLowerInvariant() is "select" or "date" or "number" or "bool"

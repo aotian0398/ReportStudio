@@ -6,6 +6,13 @@
       preserveAspectRatio="none"
       xmlns="http://www.w3.org/2000/svg"
     >
+      <g v-if="showMultiLegend">
+        <g v-for="item in seriesLegendItems" :key="item.key">
+          <rect :x="item.x" :y="item.y" width="9" height="9" rx="2" :fill="item.color" />
+          <text :x="item.x + 13" :y="item.y + 9" class="axis">{{ item.label }}</text>
+        </g>
+      </g>
+
       <template v-if="isPie">
         <g v-for="slice in slices" :key="slice.key">
           <path
@@ -56,28 +63,60 @@
       </template>
 
       <template v-else-if="chartType === 'barh'">
-        <line
-          v-for="(line, i) in barhGrid"
-          :key="'hg' + i"
-          :x1="line.x"
-          :y1="barhPlot.top"
-          :x2="line.x"
-          :y2="barhPlot.top + barhPlot.h"
-          stroke="#e5e7eb"
-          stroke-width="1"
-        />
-        <g v-for="bar in barhBars" :key="'hb' + bar.i">
-          <rect :x="bar.x" :y="bar.y" :width="bar.width" :height="bar.height" rx="3" :fill="color">
-            <title>{{ bar.category }}：{{ bar.label }}</title>
-          </rect>
-          <text :x="bar.x - 6" :y="bar.y + bar.height / 2 + 3.5" class="axis" text-anchor="end">{{ bar.category }}</text>
-          <text
-            v-if="showValues"
-            :x="bar.x + bar.width + 5"
-            :y="bar.y + bar.height / 2 + 3.5"
-            class="value"
-          >{{ bar.label }}</text>
-        </g>
+        <template v-if="!isMultiSeries">
+          <line
+            v-for="(line, i) in barhGrid"
+            :key="'hg' + i"
+            :x1="line.x"
+            :y1="barhPlot.top"
+            :x2="line.x"
+            :y2="barhPlot.top + barhPlot.h"
+            stroke="#e5e7eb"
+            stroke-width="1"
+          />
+          <g v-for="bar in barhBars" :key="'hb' + bar.i">
+            <rect :x="bar.x" :y="bar.y" :width="bar.width" :height="bar.height" rx="3" :fill="color">
+              <title>{{ bar.category }}：{{ bar.label }}</title>
+            </rect>
+            <text :x="bar.x - 6" :y="bar.y + bar.height / 2 + 3.5" class="axis" text-anchor="end">{{ bar.category }}</text>
+            <text
+              v-if="showValues"
+              :x="bar.x + bar.width + 5"
+              :y="bar.y + bar.height / 2 + 3.5"
+              class="value"
+            >{{ bar.label }}</text>
+          </g>
+        </template>
+        <template v-else>
+          <line
+            v-for="(line, i) in barhGrid"
+            :key="'mhg' + i"
+            :x1="line.x"
+            :y1="barhPlot.top"
+            :x2="line.x"
+            :y2="barhPlot.top + barhPlot.h"
+            stroke="#e5e7eb"
+            stroke-width="1"
+          />
+          <g v-for="bar in multiBarhBars" :key="bar.key">
+            <rect :x="bar.x" :y="bar.y" :width="bar.width" :height="bar.height" rx="3" :fill="bar.color">
+              <title>{{ bar.category }} · {{ bar.seriesName }}：{{ bar.label }}</title>
+            </rect>
+            <text
+              v-if="bar.showCategory"
+              :x="bar.categoryX"
+              :y="bar.categoryY"
+              class="axis"
+              text-anchor="end"
+            >{{ bar.category }}</text>
+            <text
+              v-if="showValues && bar.showLabel"
+              :x="bar.x + bar.width + 5"
+              :y="bar.y + bar.height / 2 + 3.5"
+              class="value"
+            >{{ bar.label }}</text>
+          </g>
+        </template>
       </template>
 
       <template v-else>
@@ -87,20 +126,45 @@
         </g>
 
         <template v-if="chartType === 'bar'">
-          <rect
-            v-for="bar in bars"
-            :key="'b' + bar.i"
-            :x="bar.x"
-            :y="bar.y"
-            :width="bar.width"
-            :height="bar.height"
-            rx="3"
-            :fill="color"
-            style="cursor: pointer"
-            @click="pick(bar.i, $event)"
-          >
-            <title>{{ categories[bar.i] }}：{{ labels[bar.i] }}</title>
-          </rect>
+          <template v-if="!isMultiSeries">
+            <rect
+              v-for="bar in bars"
+              :key="'b' + bar.i"
+              :x="bar.x"
+              :y="bar.y"
+              :width="bar.width"
+              :height="bar.height"
+              rx="3"
+              :fill="color"
+              style="cursor: pointer"
+              @click="pick(bar.i, $event)"
+            >
+              <title>{{ categories[bar.i] }}：{{ labels[bar.i] }}</title>
+            </rect>
+          </template>
+          <template v-else>
+            <g v-for="bar in multiBars" :key="bar.key">
+              <rect
+                :x="bar.x"
+                :y="bar.y"
+                :width="bar.width"
+                :height="bar.height"
+                rx="3"
+                :fill="bar.color"
+                style="cursor: pointer"
+                @click="pick(bar.i, $event)"
+              >
+                <title>{{ bar.category }} · {{ bar.seriesName }}：{{ bar.label }}</title>
+              </rect>
+              <text
+                v-if="showValues && bar.showLabel"
+                :x="bar.x + bar.width / 2"
+                :y="bar.y - 4"
+                class="value"
+                text-anchor="middle"
+              >{{ bar.label }}</text>
+            </g>
+          </template>
         </template>
 
         <template v-else-if="isWaterfall">
@@ -281,30 +345,69 @@
         </template>
 
         <template v-else>
-          <polygon v-if="chartType === 'area'" :points="areaPoints" :fill="color" fill-opacity="0.18" />
-          <polyline
-            :points="linePoints"
-            fill="none"
-            :stroke="color"
-            stroke-width="2.4"
-            stroke-linejoin="round"
-            stroke-linecap="round"
-          />
-          <circle
-            v-for="point in points"
-            :key="'p' + point.i"
-            :cx="point.x"
-            :cy="point.y"
-            r="3.2"
-            fill="#fff"
-            :stroke="color"
-            stroke-width="2"
-          >
-            <title>{{ categories[point.i] }}：{{ labels[point.i] }}</title>
-          </circle>
+          <template v-if="!isMultiSeries">
+            <polygon v-if="chartType === 'area'" :points="areaPoints" :fill="color" fill-opacity="0.18" />
+            <polyline
+              :points="linePoints"
+              fill="none"
+              :stroke="color"
+              stroke-width="2.4"
+              stroke-linejoin="round"
+              stroke-linecap="round"
+            />
+            <circle
+              v-for="point in points"
+              :key="'p' + point.i"
+              :cx="point.x"
+              :cy="point.y"
+              r="3.2"
+              fill="#fff"
+              :stroke="color"
+              stroke-width="2"
+            >
+              <title>{{ categories[point.i] }}：{{ labels[point.i] }}</title>
+            </circle>
+          </template>
+          <template v-else>
+            <template v-for="s in multiLineSeries" :key="'mls' + s.i">
+              <polygon
+                v-if="chartType === 'area'"
+                :points="s.areaPoints"
+                :fill="s.color"
+                fill-opacity="0.12"
+              />
+              <polyline
+                :points="s.polyline"
+                fill="none"
+                :stroke="s.color"
+                stroke-width="2.4"
+                stroke-linejoin="round"
+                stroke-linecap="round"
+              />
+              <template v-for="pt in s.points" :key="'mlp' + s.i + '-' + pt.i">
+                <circle
+                  :cx="pt.x"
+                  :cy="pt.y"
+                  r="3.2"
+                  fill="#fff"
+                  :stroke="s.color"
+                  stroke-width="2"
+                >
+                  <title>{{ pt.title }}</title>
+                </circle>
+                <text
+                  v-if="showValues && pt.label"
+                  :x="pt.x"
+                  :y="pt.y - 8"
+                  class="value"
+                  text-anchor="middle"
+                >{{ pt.label }}</text>
+              </template>
+            </template>
+          </template>
         </template>
 
-        <template v-if="showValues">
+        <template v-if="showValues && !isMultiSeries">
           <text
             v-for="label in valueLabels"
             :key="'v' + label.i"
@@ -338,6 +441,7 @@ const props = defineProps<{
   categories?: string[]
   values?: number[]
   labels?: string[]
+  series?: { name?: string; values?: number[]; valueLabels?: string[] }[]
   points?: { label: string; x: number; y: number; size: number }[]
   rowCategories?: string[]
   heatCells?: { x: number; y: number; value: number; label: string }[]
@@ -390,6 +494,25 @@ const labels = computed(() => props.labels || [])
 const color = computed(() => props.color || palette.value[0])
 const showLegend = computed(() => props.showLegend !== false)
 const showValues = computed(() => !!props.showValues)
+const supportsMultiSeries = computed(() => ['bar', 'barh', 'line', 'area'].includes(chartType.value))
+const chartSeries = computed(() => {
+  const raw = props.series || []
+  if (!raw.length) return [{ name: '', values: values.value, valueLabels: labels.value }]
+  return raw.map((item, index) => ({
+    name: String(item?.name || (raw.length > 1 ? t('系列{n}', { n: index + 1 }) : '')),
+    values: Array.isArray(item?.values) ? item.values : [],
+    valueLabels: Array.isArray(item?.valueLabels) ? item.valueLabels : [],
+  }))
+})
+const seriesSets = computed(() =>
+  chartSeries.value.map((item, index) => ({
+    ...item,
+    index,
+    displayName: item.name || t('系列{n}', { n: index + 1 }),
+    color: palette.value[index % palette.value.length],
+  })),
+)
+const isMultiSeries = computed(() => supportsMultiSeries.value && chartSeries.value.length > 1)
 const isPie = computed(() => chartType.value === 'pie' || chartType.value === 'donut')
 const isWaterfall = computed(() => chartType.value === 'waterfall')
 const isFunnel = computed(() => chartType.value === 'funnel')
@@ -398,18 +521,48 @@ const isTreemap = computed(() => chartType.value === 'treemap')
 const isHeatmap = computed(() => chartType.value === 'heatmap')
 const isPoint = computed(() => chartType.value === 'scatter' || chartType.value === 'bubble')
 const pointsData = computed(() => props.points || [])
-const hasData = computed(() => (isPoint.value ? pointsData.value.length > 0 : values.value.length > 0))
+const hasData = computed(() =>
+  isPoint.value
+    ? pointsData.value.length > 0
+    : values.value.length > 0 || chartSeries.value.some((item) => item.values.length > 0),
+)
 const ready = computed(() => w.value >= 40 && h.value >= 30)
+
+const showMultiLegend = computed(() => isMultiSeries.value && showLegend.value)
+const seriesLegendLayout = computed(() => {
+  const items: { key: string; x: number; y: number; color: string; label: string }[] = []
+  if (!showMultiLegend.value || w.value < 20) return { items, height: 0 }
+  let x = 6
+  let y = 6
+  const rowHeight = 16
+  const maxW = Math.max(40, w.value - 12)
+  for (let i = 0; i < seriesSets.value.length; i += 1) {
+    const item = seriesSets.value[i]
+    const label = truncate(item.displayName, 12)
+    const itemW = 16 + Math.min(item.displayName.length, 12) * 6.5
+    if (x > 6 && x + itemW > maxW + 6) {
+      x = 6
+      y += rowHeight
+    }
+    items.push({ key: 'sl' + i, x, y, color: item.color, label })
+    x += itemW + 8
+  }
+  const rows = items.length ? Math.floor((y - 6) / rowHeight) + 1 : 0
+  return { items, height: rows ? rows * rowHeight + 2 : 0 }
+})
+const seriesLegendItems = computed(() => seriesLegendLayout.value.items)
+const legendHeight = computed(() => seriesLegendLayout.value.height)
 
 const plot = computed(() => ({
   left: 46,
-  top: 8,
+  top: 8 + legendHeight.value,
   w: Math.max(1, w.value - 58),
-  h: Math.max(1, h.value - 38),
+  h: Math.max(1, h.value - 38 - legendHeight.value),
 }))
 
 const maxValue = computed(() => {
-  const max = Math.max(0, ...values.value)
+  const list = isMultiSeries.value ? chartSeries.value.flatMap((item) => item.values) : values.value
+  const max = Math.max(0, ...list)
   return max > 0 ? max : 1
 })
 
@@ -457,9 +610,9 @@ const points = computed(() => {
 
 const barhPlot = computed(() => ({
   left: 72,
-  top: 8,
+  top: 8 + legendHeight.value,
   w: Math.max(1, w.value - 72 - 44),
-  h: Math.max(1, h.value - 16),
+  h: Math.max(1, h.value - 16 - legendHeight.value),
 }))
 
 const barhGrid = computed(() => [0, 1, 2, 3, 4].map((i) => ({ x: barhPlot.value.left + (barhPlot.value.w * i) / 4 })))
@@ -479,6 +632,138 @@ const barhBars = computed(() => {
       category: truncate(categories.value[i] ?? '', 10),
       label: labels.value[i] ?? compact(value),
     }
+  })
+})
+
+const multiBars = computed(() => {
+  if (!isMultiSeries.value || chartType.value !== 'bar') return []
+  const list = seriesSets.value
+  const n = Math.max(categories.value.length, ...list.map((item) => item.values.length))
+  const slot = plot.value.w / Math.max(n, 1)
+  const groupWidth = Math.max(1, slot * 0.8)
+  const gap = Math.min(2, slot * 0.04)
+  const barWidth = Math.max(1, (groupWidth - gap * (list.length - 1)) / list.length)
+  const result: {
+    key: string
+    i: number
+    si: number
+    category: string
+    seriesName: string
+    color: string
+    label: string
+    showLabel: boolean
+    x: number
+    y: number
+    width: number
+    height: number
+  }[] = []
+  for (let i = 0; i < n; i += 1) {
+    const category = categories.value[i] ?? ''
+    const groupX = plot.value.left + slot * i + (slot - groupWidth) / 2
+    for (let si = 0; si < list.length; si += 1) {
+      const item = list[si]
+      const value = Math.max(item.values[i] ?? 0, 0)
+      const label = item.valueLabels[i] ?? ''
+      const height = (value / maxValue.value) * plot.value.h
+      result.push({
+        key: `mb-${si}-${i}`,
+        i,
+        si,
+        category,
+        seriesName: item.displayName,
+        color: item.color,
+        label,
+        showLabel: !!label,
+        x: groupX + si * (barWidth + gap),
+        y: plot.value.top + plot.value.h - height,
+        width: barWidth,
+        height: Math.max(height, 0),
+      })
+    }
+  }
+  return result
+})
+
+const multiBarhBars = computed(() => {
+  if (!isMultiSeries.value || chartType.value !== 'barh') return []
+  const list = seriesSets.value
+  const n = Math.max(categories.value.length, ...list.map((item) => item.values.length))
+  const slot = barhPlot.value.h / Math.max(n, 1)
+  const groupHeight = Math.max(1, slot * 0.78)
+  const gap = Math.min(2, slot * 0.04)
+  const barHeight = Math.max(1, (groupHeight - gap * (list.length - 1)) / list.length)
+  const result: {
+    key: string
+    i: number
+    si: number
+    category: string
+    seriesName: string
+    color: string
+    label: string
+    showLabel: boolean
+    showCategory: boolean
+    x: number
+    y: number
+    width: number
+    height: number
+    categoryX: number
+    categoryY: number
+  }[] = []
+  for (let i = 0; i < n; i += 1) {
+    const category = categories.value[i] ?? ''
+    const rowTop = barhPlot.value.top + slot * i
+    const groupTop = rowTop + (slot - groupHeight) / 2
+    for (let si = 0; si < list.length; si += 1) {
+      const item = list[si]
+      const value = Math.max(item.values[i] ?? 0, 0)
+      const label = item.valueLabels[i] ?? ''
+      result.push({
+        key: `mhb-${si}-${i}`,
+        i,
+        si,
+        category,
+        seriesName: item.displayName,
+        color: item.color,
+        label,
+        showLabel: !!label,
+        showCategory: si === 0,
+        x: barhPlot.value.left,
+        y: groupTop + si * (barHeight + gap),
+        width: Math.max((value / maxValue.value) * barhPlot.value.w, 0),
+        height: barHeight,
+        categoryX: barhPlot.value.left - 6,
+        categoryY: rowTop + slot / 2 + 3.5,
+      })
+    }
+  }
+  return result
+})
+
+const multiLineSeries = computed(() => {
+  if (!isMultiSeries.value || !['line', 'area'].includes(chartType.value)) return []
+  const n = Math.max(categories.value.length, ...seriesSets.value.map((item) => item.values.length))
+  return seriesSets.value.map((item, si) => {
+    const points: { i: number; x: number; y: number; label: string; title: string }[] = []
+    for (let i = 0; i < n; i += 1) {
+      const value = Math.max(item.values[i] ?? 0, 0)
+      const x = plot.value.left + (n === 1 ? plot.value.w / 2 : (plot.value.w * i) / (n - 1))
+      const y = plot.value.top + plot.value.h - (value / maxValue.value) * plot.value.h
+      const label = item.valueLabels[i] ?? ''
+      const category = categories.value[i] ?? ''
+      points.push({
+        i,
+        x,
+        y,
+        label,
+        title: `${category} · ${item.displayName}：${label}`,
+      })
+    }
+    const polyline = points.map((point) => `${point.x},${point.y}`).join(' ')
+    const baseline = plot.value.top + plot.value.h
+    const areaPoints = points.length
+      ? `${points[0].x},${baseline} ${polyline} ${points[points.length - 1].x},${baseline}`
+      : ''
+    return { i: si, color: item.color, points, polyline, areaPoints }
   })
 })
 

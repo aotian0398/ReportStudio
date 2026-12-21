@@ -238,7 +238,7 @@
               </template>
 
               <template v-else-if="selectedCard.type === 'chart'">
-                <v-select v-model="selectedCard.chartType" :items="chartTypeOptions" :label="$t('图表类型')" density="compact" variant="outlined" hide-details class="prop-field" @update:model-value="touchCardData" />
+                <v-select v-model="selectedCard.chartType" :items="chartTypeOptions" :label="$t('图表类型')" density="compact" variant="outlined" hide-details class="prop-field" @update:model-value="onChartTypeChange" />
 
                 <template v-if="isPointChart">
                   <v-select
@@ -315,15 +315,31 @@
 
                   <template v-if="chartSource === 'metric'">
                     <v-select
-                      v-model="selectedCard.metricId"
+                      v-if="supportsMultiSeries"
+                      :model-value="selectedMetricIds"
+                      :items="seriesMetricOptions"
+                      :label="$t('度量值（可多选多个系列）')"
+                      multiple
+                      chips
+                      closable-chips
+                      density="compact"
+                      variant="outlined"
+                      hide-details
+                      class="prop-field"
+                      @update:model-value="setMetricIds"
+                    />
+                    <v-select
+                      v-else
+                      :model-value="selectedMetricId"
                       :items="metricOptions"
                       :label="$t('度量值（分组序列）')"
                       density="compact"
                       variant="outlined"
                       hide-details
                       class="prop-field"
-                      @update:model-value="touchCardData"
+                      @update:model-value="setMetricId"
                     />
+                    <div v-if="supportsMultiSeries" class="panel-hint">{{ $t('选择多个分组序列度量值时会合并分类并绘制为多个系列；只选一个时保持单系列。分类不一致时，缺少的分类按 0 补齐。') }}</div>
                   </template>
 
                   <template v-else>
@@ -349,7 +365,7 @@
                         @update:model-value="touchCardData"
                       />
                     </div>
-                    <div class="prop-grid">
+                    <template v-if="supportsMultiSeries">
                       <v-combobox
                         v-model="selectedCard.categoryColumn"
                         :items="pointColumnOptions"
@@ -358,21 +374,50 @@
                         variant="outlined"
                         hide-details
                         clearable
+                        class="prop-field"
                         @update:model-value="touchCardData"
                       />
-                      <v-combobox
-                        v-model="selectedCard.valueColumn"
+                      <v-select
+                        :model-value="selectedValueColumns"
                         :items="pointColumnOptions"
-                        :label="$t('数值列（Y 轴）')"
+                        :label="$t('数值列（可多选多个系列）')"
+                        multiple
+                        chips
+                        closable-chips
                         density="compact"
                         variant="outlined"
                         hide-details
-                        clearable
-                        @update:model-value="touchCardData"
+                        class="prop-field"
+                        @update:model-value="setValueColumns"
                       />
-                    </div>
-                    <div class="panel-hint"> {{ $t('不选列时自动取表格第一个文本列作分类、第一个数值列作数值；数值列必须是数字类型。') }} </div>
-                    <div v-if="isHeatmapChart" class="panel-hint"> {{ $t('热力图需要三列：分类列（横轴）、行 / 系列列（纵轴）、数值列；同一组「行 × 列」会求和。') }} </div>
+                      <div class="panel-hint">{{ $t('分类列作为共同 X 轴；每个数值列绘制为一个系列。不选列时自动取第一个文本列和第一个数值列；数值列必须是数字类型。') }}</div>
+                    </template>
+                    <template v-else>
+                      <div class="prop-grid">
+                        <v-combobox
+                          v-model="selectedCard.categoryColumn"
+                          :items="pointColumnOptions"
+                          :label="$t('分类列（X 轴）')"
+                          density="compact"
+                          variant="outlined"
+                          hide-details
+                          clearable
+                          @update:model-value="touchCardData"
+                        />
+                        <v-combobox
+                          :model-value="selectedValueColumn"
+                          :items="pointColumnOptions"
+                          :label="$t('数值列（Y 轴）')"
+                          density="compact"
+                          variant="outlined"
+                          hide-details
+                          clearable
+                          @update:model-value="setValueColumn"
+                        />
+                      </div>
+                      <div class="panel-hint"> {{ $t('不选列时自动取表格第一个文本列作分类、第一个数值列作数值；数值列必须是数字类型。') }} </div>
+                      <div v-if="isHeatmapChart" class="panel-hint"> {{ $t('热力图需要三列：分类列（横轴）、行 / 系列列（纵轴）、数值列；同一组「行 × 列」会求和。') }} </div>
+                    </template>
                   </template>
                 </template>
 
@@ -765,6 +810,11 @@ const fontFamilyOptions = computed(() => FONT_FAMILY_OPTIONS.map((option) => ({ 
 const metricOptions = computed(() =>
   (state.value?.metrics || []).map((m: any) => ({ title: `${m.name}（${m.id}）`, value: m.id })),
 )
+const seriesMetricOptions = computed(() =>
+  (state.value?.metrics || [])
+    .filter((m: any) => String(m?.groupBy || '').trim().length > 0)
+    .map((m: any) => ({ title: `${m.name}（${m.id}）`, value: m.id })),
+)
 const scalarMetricOptions = computed(() =>
   (state.value?.metrics || [])
     .filter((m: any) => !m.groupBy)
@@ -805,33 +855,87 @@ const isPointChart = computed(() => {
 
 const isBubbleChart = computed(() => isPointChart.value && selectedCard.value?.chartType === 'bubble')
 const isHeatmapChart = computed(() => selectedCard.value?.chartType === 'heatmap')
+const multiSeriesChartTypes = new Set(['bar', 'barh', 'line', 'area'])
+const supportsMultiSeries = computed(() => {
+  const card = selectedCard.value
+  return card?.type === 'chart' && multiSeriesChartTypes.has(String(card.chartType || '').toLowerCase())
+})
 
-/// Bar / line / pie cards can plot a metric series or a table column.
+/// Bar / line / pie cards can plot a metric series or table columns.
 const chartSource = ref<'metric' | 'table'>('metric')
 
-watch(selectedCard, (card: any) => {
+function syncChartSource(card: any) {
   if (!card || card.type !== 'chart') return
+  const type = String(card.chartType || '').toLowerCase()
   // A heatmap always reads from a table: it needs X / row / value columns.
-  if (isHeatmapChart.value) {
+  if (type === 'heatmap') {
     chartSource.value = 'table'
     return
   }
-  chartSource.value =
-    card.tableId && (!card.metricId || card.categoryColumn || card.valueColumn) ? 'table' : 'metric'
-})
+  if (type === 'scatter' || type === 'bubble') return
+  const hasMetric = !!String(card.metricId || '').trim() ||
+    (Array.isArray(card.metricIds) && card.metricIds.some((id: any) => !!String(id || '').trim()))
+  const hasTableColumns = !!String(card.categoryColumn || '').trim() ||
+    !!String(card.valueColumn || '').trim() ||
+    (Array.isArray(card.valueColumns) && card.valueColumns.some((c: any) => !!String(c || '').trim()))
+  chartSource.value = card.tableId && (!hasMetric || hasTableColumns) ? 'table' : 'metric'
+}
+
+watch(selectedCard, (card: any) => syncChartSource(card))
+
+function onChartTypeChange() {
+  const card = selectedCard.value
+  if (!card) return
+  syncChartSource(card)
+  touchCardData()
+}
 
 function onChartSourceChange(value: string) {
   const card = selectedCard.value
   if (!card) return
   if (value === 'table') {
     card.metricId = null
+    card.metricIds = []
   } else {
     card.tableId = null
     card.categoryColumn = null
     card.valueColumn = null
+    card.valueColumns = []
     card.seriesColumn = null
   }
-  markDirty()
+  touchCardData()
+}
+
+const selectedMetricIds = computed<string[]>(() => {
+  const card = selectedCard.value
+  if (!card) return []
+  const list = (card.metricIds || []).map((id: any) => String(id ?? '').trim()).filter(Boolean)
+  if (list.length) return list
+  const single = String(card.metricId || '').trim()
+  return single ? [single] : []
+})
+
+const selectedMetricId = computed(() => String(selectedCard.value?.metricId || selectedMetricIds.value[0] || ''))
+
+function setMetricIds(value: unknown) {
+  const card = selectedCard.value
+  if (!card) return
+  const ids = Array.from(new Set(
+    (Array.isArray(value) ? value : [])
+      .map((item: any) => String(item ?? '').trim())
+      .filter(Boolean),
+  )).slice(0, 12)
+  card.metricIds = ids
+  card.metricId = ids[0] || null
+  touchCardData()
+}
+
+function setMetricId(value: unknown) {
+  const card = selectedCard.value
+  if (!card) return
+  const id = String(value ?? '').trim()
+  card.metricId = id || null
+  card.metricIds = id ? [id] : []
   touchCardData()
 }
 
@@ -847,6 +951,39 @@ const metricColumnOptions = computed(() => {
 })
 
 /// Columns offered for X / Y / size / label — the selected table's configured columns.
+const selectedValueColumns = computed<string[]>(() => {
+  const card = selectedCard.value
+  if (!card) return []
+  const list = (card.valueColumns || []).map((column: any) => String(column ?? '').trim()).filter(Boolean)
+  if (list.length) return list
+  const single = String(card.valueColumn || '').trim()
+  return single ? [single] : []
+})
+
+const selectedValueColumn = computed(() => String(selectedCard.value?.valueColumn || selectedValueColumns.value[0] || ''))
+
+function setValueColumns(value: unknown) {
+  const card = selectedCard.value
+  if (!card) return
+  const columns = Array.from(new Set(
+    (Array.isArray(value) ? value : [])
+      .map((item: any) => String(item ?? '').trim())
+      .filter(Boolean),
+  )).slice(0, 12)
+  card.valueColumns = columns
+  card.valueColumn = columns[0] || null
+  touchCardData()
+}
+
+function setValueColumn(value: unknown) {
+  const card = selectedCard.value
+  if (!card) return
+  const column = String(value ?? '').trim()
+  card.valueColumn = column || null
+  card.valueColumns = column ? [column] : []
+  touchCardData()
+}
+
 const pointColumnOptions = computed(() => {
   const tableId = selectedCard.value?.tableId
   const table = (state.value?.tables || []).find((t: any) => t?.id === tableId)

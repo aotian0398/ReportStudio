@@ -62,6 +62,8 @@ public sealed class DashboardCard
 
     // metric / chart / table bindings
     public string? MetricId { get; set; }
+    /// <summary>Multiple series metrics for chart cards; MetricId stays the single/default binding.</summary>
+    public List<string> MetricIds { get; set; } = new();
     public string? TableId { get; set; }
     public string? ChartType { get; set; } = "bar";
     public string? Format { get; set; }
@@ -118,6 +120,8 @@ public sealed class DashboardCard
     /// <summary>Second dimension column (heatmap rows / series).</summary>
     public string? SeriesColumn { get; set; }
     public string? ValueColumn { get; set; }
+    /// <summary>Multiple value columns for table-driven multi-series charts; ValueColumn stays the single/default binding.</summary>
+    public List<string> ValueColumns { get; set; } = new();
 
     // scatter / bubble cards read points from a table
     public string? XColumn { get; set; }
