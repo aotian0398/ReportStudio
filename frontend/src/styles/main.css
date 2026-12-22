@@ -368,6 +368,21 @@ a:hover {
   color: var(--rs-primary);
 }
 
+.sidebar-icp {
+  padding: 4px 4px 2px;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--rs-text-secondary);
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sidebar-icp .site-footer-link {
+  color: inherit;
+}
+
 .app-sidebar.v-navigation-drawer--rail .sidebar-logo {
   justify-content: center;
   padding: 0;
@@ -583,6 +598,10 @@ a:hover {
 .site-footer-link:hover {
   color: var(--rs-primary);
   text-decoration: underline;
+}
+
+.sidebar-icp .site-footer-link:hover {
+  color: var(--rs-primary);
 }
 
 .v-main > .v-container,

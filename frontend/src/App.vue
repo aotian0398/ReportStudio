@@ -120,9 +120,9 @@
           </template>
         </div>
 
-        <template v-if="!isMobile" #append>
+        <template #append>
           <div class="sidebar-footer">
-            <v-list nav density="compact">
+            <v-list v-if="!isMobile" nav density="compact">
               <v-list-item
                 :prepend-icon="rail ? 'mdi-chevron-right' : 'mdi-chevron-left'"
                 :title="rail ? t('展开菜单') : t('收起菜单')"
@@ -130,6 +130,14 @@
                 @click.stop="rail = !rail"
               />
             </v-list>
+            <div v-if="!rail || isMobile" class="sidebar-icp">
+              <a
+                class="site-footer-link"
+                href="http://beian.miit.gov.cn/"
+                target="_blank"
+                rel="noopener noreferrer"
+              >{{ t('鲁ICP备2026079071号') }}</a>
+            </div>
           </div>
         </template>
       </v-navigation-drawer>
@@ -280,7 +288,6 @@
               </transition>
             </router-view>
           </div>
-          <SiteFooter />
         </div>
       </v-main>
     </template>
@@ -300,7 +307,6 @@ import { computed, onBeforeUnmount, onMounted, ref, watch, watchEffect } from 'v
 import { foldersFor, loadFolders } from './lib/folders'
 import { useRoute, useRouter } from 'vue-router'
 import { useDisplay, useLocale, useTheme } from 'vuetify'
-import SiteFooter from './components/SiteFooter.vue'
 import ThemeDrawer from './components/ThemeDrawer.vue'
 import LocaleSwitcher from './components/LocaleSwitcher.vue'
 import { localeMeta, useI18n } from './i18n'
@@ -449,20 +455,11 @@ const allSections: NavSection[] = [
     ],
   },
   {
-    title: '配置',
-    items: [
-      { title: '数据源', to: '/datasources', icon: 'mdi-database-outline' },
-      { title: '度量值', to: '/metrics', icon: 'mdi-chart-box-outline' },
-      { title: '表格', to: '/tables', icon: 'mdi-table-large' },
-      { title: '模板', to: '/templates', icon: 'mdi-file-word-outline' },
-      { title: '使用帮助', to: '/help', icon: 'mdi-help-circle-outline' },
-    ],
-  },
-  {
     title: '系统',
     items: [
       { title: '租户成员', to: '/tenant/members', icon: 'mdi-account-multiple-outline', owner: true },
       { title: '用户管理', to: '/admin/users', icon: 'mdi-account-cog-outline', admin: true },
+      { title: '使用帮助', to: '/help', icon: 'mdi-help-circle-outline' },
     ],
   },
 ]
