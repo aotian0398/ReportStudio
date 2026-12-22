@@ -33,6 +33,12 @@ public interface IDataFileStore
     /// Retention treats those as datasource inputs and never deletes them.
     /// </summary>
     bool TryGetUploadName(string reference, out string name);
+
+    /// <summary>
+    /// Stable identity of this store's data root for cross-request read caches (e.g. the tenant
+    /// root path). Null disables cross-instance sharing for stores that cannot provide one.
+    /// </summary>
+    string? CacheScope => null;
 }
 
 /// <summary>Tenant files as they are laid out on disk (the current deployment model).</summary>
@@ -41,6 +47,8 @@ public sealed class LocalDataFileStore : IDataFileStore
     private readonly AppPaths _paths;
 
     public LocalDataFileStore(AppPaths paths) => _paths = paths;
+
+    public string CacheScope => _paths.Root;
 
     public bool Exists(string reference) => Resolve(reference) is not null;
 

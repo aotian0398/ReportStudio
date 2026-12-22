@@ -20,7 +20,7 @@ yarn dev
 yarn build
 ```
 
-> 仓库提交了 `src/ReportStudio.Web/wwwroot` 构建产物。修改 `frontend/` 后必须运行 `yarn build` 并把新的 `wwwroot` 一起提交，否则运行时界面不会变化。`yarn build` 会先清空整个输出目录，请避免与他人同时构建。
+> 仓库提交了 `src/ReportStudio.Web/wwwroot` 构建产物。修改 `frontend/` 后必须运行 `yarn build` 并把新的 `wwwroot` 一起提交，否则运行时界面不会变化。`yarn build` 会先清空整个输出目录，请避免与他人同时构建。`.gitattributes` 已把 `frontend/**` 与 `wwwroot/**` 固定为 LF 行尾（Vue scoped-style 哈希依赖源文件字节），请保持不要改回 CRLF。
 >
 > 可选：设置 `RS_TEST_PG` 为临时 PostgreSQL 连接串，可以额外运行 PostgreSQL 仓储 / 队列测试。请使用测试库，不要连接生产数据。
 

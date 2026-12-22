@@ -1,7 +1,14 @@
-# Normalize line endings in the index; working tree keeps whatever the editor wrote.
+# Normalize line endings in the index; the working tree keeps whatever the editor wrote.
 * text=auto
 
-# Binary formats that must never be normalized or diffed as text.
+# Vue scoped-style IDs hash source bytes: LF keeps frontend builds and wwwroot asset hashes
+# identical on Windows and Linux.
+frontend/** text eol=lf
+src/ReportStudio.Web/wwwroot/** text eol=lf
+.github/** text eol=lf
+
+# Binary formats must never be normalized or diffed as text. Keep this block after the
+# eol=lf rules above so binary overrides win for fonts inside wwwroot.
 *.docx binary
 *.xlsx binary
 *.xlsm binary

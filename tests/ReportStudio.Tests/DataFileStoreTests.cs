@@ -69,6 +69,29 @@ public sealed class DataFileStoreTests : IDisposable
     }
 
     [Fact]
+    public void SharedReadCacheDoesNotCrossDataRootsWithTheSameSignature()
+    {
+        using var envA = new TestEnv();
+        using var envB = new TestEnv();
+        var pathA = Path.Combine(envA.Root, "samples", "测试明细.xlsx");
+        var pathB = Path.Combine(envB.Root, "samples", "测试明细.xlsx");
+        File.Copy(pathA, pathB, overwrite: true);
+        var stamp = new DateTime(2026, 1, 2, 3, 4, 5, DateTimeKind.Utc);
+        File.SetLastWriteTimeUtc(pathA, stamp);
+        File.SetLastWriteTimeUtc(pathB, stamp);
+
+        var dsA = envA.Store.DataSources.Single(d => d.Id == TestEnv.SourceId);
+        var dsB = envB.Store.DataSources.Single(d => d.Id == TestEnv.SourceId);
+        // First read populates the process-wide cache under envA's data root.
+        Assert.Equal(3, new XlsxService(new LocalDataFileStore(envA.Paths)).Read(dsA).Rows.Count);
+
+        var storeB = new CountingStore(new LocalDataFileStore(envB.Paths));
+        var tableB = new XlsxService(storeB).Read(dsB);
+        Assert.Equal(3, tableB.Rows.Count);
+        Assert.Equal(1, storeB.Leases);
+    }
+
+    [Fact]
     public void MissingFileSurfacesAsFileNotFound()
     {
         var source = new DataSourceDefinition
@@ -80,6 +103,31 @@ public sealed class DataFileStoreTests : IDisposable
         };
 
         Assert.Throws<FileNotFoundException>(() => new XlsxService(_env.Files).Read(source));
+    }
+
+    private sealed class CountingStore : IDataFileStore
+    {
+        private readonly IDataFileStore _inner;
+
+        public CountingStore(IDataFileStore inner) => _inner = inner;
+
+        public int Leases { get; private set; }
+
+        public string? CacheScope => _inner.CacheScope;
+
+        public bool Exists(string reference) => _inner.Exists(reference);
+
+        public DateTime? LastWriteTime(string reference) => _inner.LastWriteTime(reference);
+
+        public long? Size(string reference) => _inner.Size(reference);
+
+        public bool TryGetUploadName(string reference, out string name) => _inner.TryGetUploadName(reference, out name);
+
+        public IDataFileLease Lease(string reference)
+        {
+            Leases++;
+            return _inner.Lease(reference);
+        }
     }
 
     /// <summary>Simulates an object-storage backend: every lease is a downloaded temp copy.</summary>

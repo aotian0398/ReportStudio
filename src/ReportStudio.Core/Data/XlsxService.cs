@@ -125,11 +125,16 @@ public sealed class XlsxService
             .Where(c => !string.IsNullOrWhiteSpace(c.Name))
             .Select(c => $"{c.Name}={c.Expression}|{c.Format}"));
         var key = $"{string.Join(";", references)}|{ds.Sheet}|{ds.HeaderRow}|{ds.HeaderRowCount}|{ds.Range}|{ds.DataStartRow}|{ds.ForwardFillMerged}|{ds.SkipHiddenRows}|{ds.StopAtTotalRow}|{string.Join(",", ds.TypeOverrides.OrderBy(x => x.Key).Select(x => $"{x.Key}={x.Value}"))}|SRC:{ds.SourceFileNameColumn}|SEL:{selKey}|F:{filtKey}|SQL:{sqlKey2}|CSQL:{customKey}|CC:{computedKey}|TRK:{string.Join(",", (ds.TotalRowKeywords ?? new List<string>()).OrderBy(x => x, StringComparer.Ordinal))}|TRA:{ds.TotalRowAction}|R:{Role ?? ""}|P:{ParameterKey(parameters)}";
+        // SharedCache is process-wide, so the key must include the store's data-root identity.
+        // Otherwise two tenants (or parallel test fixtures) with the same relative path, size and
+        // mtime can share a table from the wrong data root.
+        var cacheScope = _files.CacheScope;
+        var sharedKey = cacheScope is null ? null : $"{cacheScope}|{key}";
 
         if (_cache.TryGetValue(key, out var cached) && cached.Signature == signature)
             return cached.Table;
 
-        if (SharedCache.TryGetValue(key, out var shared) && shared.Signature == signature)
+        if (sharedKey is not null && SharedCache.TryGetValue(sharedKey, out var shared) && shared.Signature == signature)
         {
             _cache[key] = shared;
             return shared.Table;
@@ -152,8 +157,11 @@ public sealed class XlsxService
         }
         var entry = new CacheEntry(signature, table, DateTime.UtcNow);
         _cache[key] = entry;
-        SharedCache[key] = entry;
-        TrimSharedCache();
+        if (sharedKey is not null)
+        {
+            SharedCache[sharedKey] = entry;
+            TrimSharedCache();
+        }
         return table;
     }
 

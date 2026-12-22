@@ -25,7 +25,7 @@ public class ParameterOptionsResolverTests
 
         var options = resolver.Resolve(parameter);
 
-        Assert.Equal(new[] { "甲", "乙" }, options.OrderBy(v => v, StringComparer.CurrentCulture));
+        AssertOptionsEqual(new[] { "甲", "乙" }, options);
     }
 
     [Fact]
@@ -72,7 +72,7 @@ public class ParameterOptionsResolverTests
         };
 
         // 父参数默认「全部」，条件被丢弃，子选项保持全部
-        Assert.Equal(new[] { "甲", "乙" }, resolver.Resolve(parameter).OrderBy(v => v, StringComparer.CurrentCulture));
+        AssertOptionsEqual(new[] { "甲", "乙" }, resolver.Resolve(parameter));
         // 选了父参数后，子选项收窄
         Assert.Equal(new[] { "甲" }, resolver.Resolve(parameter,
             new Dictionary<string, string> { ["大类"] = "甲" }));
@@ -97,8 +97,8 @@ public class ParameterOptionsResolverTests
 
         Assert.Equal(new[] { "甲" }, resolver.Resolve(parameter,
             new Dictionary<string, string> { ["大类"] = "[\"甲\"]" }));
-        Assert.Equal(new[] { "甲", "乙" }, resolver.Resolve(parameter,
-            new Dictionary<string, string> { ["大类"] = "[\"甲\",\"乙\"]" }).OrderBy(v => v, StringComparer.CurrentCulture));
+        AssertOptionsEqual(new[] { "甲", "乙" }, resolver.Resolve(parameter,
+            new Dictionary<string, string> { ["大类"] = "[\"甲\",\"乙\"]" }));
     }
 
     [Fact]
@@ -114,6 +114,14 @@ public class ParameterOptionsResolverTests
             Options = { "A", "B" }
         };
 
-        Assert.Equal(new[] { "A", "B" }, resolver.Resolve(parameter));
+        AssertOptionsEqual(new[] { "A", "B" }, resolver.Resolve(parameter));
+    }
+
+    /// <summary>Option order follows the host culture; assert membership/count instead.</summary>
+    private static void AssertOptionsEqual(string[] expected, IEnumerable<string> actual)
+    {
+        var values = actual.ToList();
+        Assert.Equal(expected.Length, values.Count);
+        foreach (var item in expected) Assert.Contains(item, values);
     }
 }
