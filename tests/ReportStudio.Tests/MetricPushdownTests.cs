@@ -156,6 +156,52 @@ public class MetricPushdownTests
     }
 
     [Fact]
+    public void Pushed_metric_substitutes_parameters_in_query_sql_and_filters()
+    {
+        using var env = new TestEnv();
+        var source = Source(env);
+        source.DbSql = "SELECT * FROM sales WHERE company = '{{p:公司}}'";
+        env.Store.DataSources.Add(source);
+        env.Store.Save(new ParameterDefinition
+        {
+            Id = "p_company", Name = "公司", Project = "测试项目", Type = "text", DefaultValue = "浦东"
+        });
+        env.Store.Save(new ParameterDefinition
+        {
+            Id = "p_min_qty", Name = "minQty", Project = "测试项目", Type = "number", DefaultValue = "10"
+        });
+        var metric = new MetricDefinition
+        {
+            Id = "m_param_push", Name = "参数下推", Project = "测试项目",
+            SourceId = "ds_metric_push", Agg = "sum", Field = "qty",
+            Filters = { new FilterDefinition { Field = "qty", Operator = ">=", Value = "{{p:minQty}}" } }
+        };
+        env.Store.Metrics.Add(metric);
+
+        var effective = env.Store.EffectiveParameters("测试项目", null);
+        var sql = MetricSqlPushdown.TryBuild(source, metric, effective,
+            env.Store.ParameterTypes("测试项目"), env.Store.OptionalParameterNames("测试项目"), null, out _);
+
+        Assert.NotNull(sql);
+        Assert.Contains("company = '浦东'", sql);
+        Assert.Contains("\"qty\" >= 10", sql);
+        Assert.DoesNotContain("{{", sql);
+
+        var (engine, _) = Services(env);
+        using (var db = new DuckDbSession())
+        {
+            var result = engine.Evaluate("m_param_push", db, null);
+            Assert.Equal(30d, Convert.ToDouble(result.Value));
+        }
+        using (var db = new DuckDbSession())
+        {
+            var result = engine.Evaluate("m_param_push", db,
+                new Dictionary<string, string> { ["公司"] = "闵行", ["minQty"] = "0" });
+            Assert.Equal(12d, Convert.ToDouble(result.Value));
+        }
+    }
+
+    [Fact]
     public void The_pushed_result_matches_the_in_memory_path()
     {
         using var env = new TestEnv();

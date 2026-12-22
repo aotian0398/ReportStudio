@@ -228,7 +228,10 @@ public sealed class MetricEngine
         IReadOnlyDictionary<string, string>? parameters, out MetricResult? result)
     {
         result = null;
-        var sql = MetricSqlPushdown.TryBuild(source, metric, parameters, _store.ParameterTypes(metric.Project),
+        // Match the regular read path: parameter defaults and date-relative values must resolve
+        // before they are rendered into the pushed-down SQL.
+        var effective = _store.EffectiveParameters(metric.Project, parameters);
+        var sql = MetricSqlPushdown.TryBuild(source, metric, effective, _store.ParameterTypes(metric.Project),
             _store.OptionalParameterNames(metric.Project), _xlsx.RowSecurityClauses(source), out _);
         if (sql is null) return false;
 

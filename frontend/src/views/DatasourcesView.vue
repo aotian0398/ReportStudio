@@ -592,15 +592,18 @@
                       </v-btn>
                       <v-btn variant="outlined" prepend-icon="mdi-connection" :loading="testingConnection" @click="testConnection"> {{ $t('测试连接') }} </v-btn>
                     </div>
+                    <div class="mt-3 mb-2">
+                      <ParamPicker :parameters="allParameters" :project="form.project" @insert="(token) => (form.dbSql = (form.dbSql || '') + token)" />
+                      <span class="text-caption rs-muted ml-2">{{ $t('插入已定义的参数（下拉选择），也可以手写') }} <code v-pre>{{p:名称}}</code>。</span>
+                    </div>
                     <v-textarea
                       v-model="form.dbSql"
                       :label="$t('查询 SQL（可选，填写后忽略表名）')"
                       variant="outlined"
                       density="comfortable"
                       rows="4"
-                      class="mt-3"
                       placeholder="SELECT * FROM my_table WHERE status = 'active'"
-                      :hint="$t('只允许单条 SELECT / WITH 查询。')"
+                      :hint="$t('只允许单条 SELECT / WITH 查询；支持参数占位符，读取、读取列与下推时都会按参数类型替换。')"
                       persistent-hint
                     />
                     <v-text-field
@@ -620,7 +623,7 @@
 
                   <div class="span-2 rs-form-section">
                     <div class="rs-form-section-title">{{ $t('下推（可选）') }}</div>
-                    <v-alert type="info" variant="tonal" density="compact" class="mb-3"> {{ $t('行筛选条件会自动下推成数据库的') }} <code>WHERE</code>{{ $t('，只把符合条件的行读回来； 无法安全翻译的条件（如数字列 contains、带参数的 LIKE）仍会在读取后过滤。') }} </v-alert>
+                    <v-alert type="info" variant="tonal" density="compact" class="mb-3"> {{ $t('行筛选条件会自动下推成数据库的') }} <code>WHERE</code>{{ $t('，只把符合条件的行读回来；参数会按类型替换，带参数的 LIKE 也会下推；无法安全翻译的条件（如数字列 contains、未知列名）仍会在读取后过滤。') }} </v-alert>
                     <div class="text-caption rs-muted mb-2"> {{ $t('预聚合：勾选分组字段并添加聚合列后，数据库直接返回汇总行（') }}<code>GROUP BY</code>{{ $t('）， 百万行明细不会全部读进内存。开启后下游度量值请用') }} <b>sum</b> {{ $t('汇总这些列，') }} <b>{{ $t('不要用 count') }}</b>{{ $t('（count 会变成分组数）。') }} </div>
                     <v-select
                       v-model="form.groupBy"
@@ -2149,7 +2152,7 @@ async function loadColumns() {
     }
     const res = await apiFetch<any>('/api/datasources/preview', {
       method: 'POST',
-      body: JSON.stringify({ definition: def, limit: 0 }),
+      body: JSON.stringify({ definition: def, limit: 0, params: previewParams.value }),
     })
     const cols = Array.isArray(res?.columns) ? res.columns.map((c: any) => c.name) : []
     sourceColumns.value = cols
@@ -2220,7 +2223,7 @@ async function doInspect() {
     try {
       const info = await apiFetch<any>('/api/datasources/db/inspect', {
         method: 'POST',
-        body: JSON.stringify({ definition: baseDefinition() }),
+        body: JSON.stringify({ definition: baseDefinition(), params: previewParams.value }),
       })
       dbTables.value = info.tables || []
       sourceColumns.value = info.columns || []

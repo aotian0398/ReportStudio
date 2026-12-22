@@ -540,7 +540,6 @@
   "连接字符串会保存在当前租户配置中，建议为报表使用只读数据库账号。": "The connection string is stored in the current tenant's configuration; a read-only database account is recommended.",
   "下推（可选）": "Pushdown (optional)",
   "行筛选条件会自动下推成数据库的": "Row filters are pushed down as database ",
-  "，只把符合条件的行读回来； 无法安全翻译的条件（如数字列 contains、带参数的 LIKE）仍会在读取后过滤。": ", reading back only matching rows; conditions that cannot be translated safely (e.g. contains on numeric columns, parameterized LIKE) are still filtered after reading.",
   "预聚合：勾选分组字段并添加聚合列后，数据库直接返回汇总行（": "Pre-aggregation: after selecting group fields and adding aggregate columns, the database returns summary rows (",
   "）， 百万行明细不会全部读进内存。开启后下游度量值请用": "), so millions of detail rows are not loaded into memory. Downstream metrics should use ",
   "汇总这些列，": " to aggregate these columns; ",
@@ -1179,7 +1178,6 @@
   "：行筛选条件变成数据库的": ": row filters become database ",
   "，只把符合条件的行读回来； 参数会按类型渲染，多选枚举自动变成": " conditions; parameters render by type, multi-select enums become ",
   "，可选参数留空则整条条件丢弃。": ", and an empty optional parameter drops the whole condition.",
-  "无法安全翻译的条件（数字列 contains、带参数的 LIKE、未知列名）不会下推，仍在读取后过滤。": "Conditions that cannot be translated safely (contains on numeric columns, parameterized LIKE, unknown columns) are still applied after reading.",
   "预聚合": "Pre-aggregation",
   "：勾选分组字段 + 聚合列后，数据库直接": ": select group fields and aggregate columns so the database returns ",
   "返回汇总行， 百万行明细不会全部进内存。开启后下游度量值请用 sum，不要用 count（会变成分组数）。": " summary rows directly, avoiding loading millions of detail rows into memory. Downstream metrics should use sum rather than count (which would count groups).",
@@ -1815,5 +1813,13 @@
   "单独的段落会替换为「表格布局」解析后的 Word 表格（含合并表头、分组小计、合计与表尾）。": "A standalone paragraph is replaced by the Word table resolved from the Table layout (including merged headers, group subtotals, totals and footer).",
   "：列表页可导出 Excel / Word / HTML；报告设计器的 HTML / PDF / PNG 导出直接渲染布局；HTML 模板与 Word 模板都支持": ": The list page exports Excel / Word / HTML; report designer HTML / PDF / PNG exports render layouts directly; HTML and Word templates both support",
   "标签（Word 中该段落会替换为对应的合并表格，建议单独一行放置）。": " tag (in Word the paragraph becomes the merged table; placing it on its own line is recommended).",
-  "第 {row} 行，第 {col} 列": "Row {row}, column {col}"
+  "第 {row} 行，第 {col} 列": "Row {row}, column {col}",
+  "，只把符合条件的行读回来；参数会按类型替换，带参数的 LIKE 也会下推；无法安全翻译的条件（如数字列 contains、未知列名）仍会在读取后过滤。": " and reads back only matching rows; parameters are rendered with their declared types and parameterized LIKE filters are pushed down too; conditions that cannot be translated safely (e.g. contains on numeric columns, unknown columns) are still filtered after reading.",
+  "只允许单条 SELECT / WITH 查询；支持参数占位符，读取、读取列与下推时都会按参数类型替换。": "Only a single SELECT / WITH query is allowed; parameter placeholders are supported and substituted with their typed values when reading, loading columns and pushing down.",
+  "查询 SQL 与下推参数": "Query SQL and pushdown parameters",
+  "：查询 SQL、行筛选、行级安全条件与预聚合中的": ": Placeholders such as",
+  "都会在下推 SQL 中按参数类型替换；简单指标的聚合下推也会使用项目参数默认值，并校验查询 SQL。": "in query SQL, row filters, row-security clauses and pre-aggregation are substituted with their declared types when building pushed-down SQL; simple metric pushdown also applies project parameter defaults and validates the query SQL.",
+  "，可选参数留空则整条条件丢弃；单个参数值的": ", optional parameters left empty drop the whole condition; a single-parameter",
+  "也会下推。": "is pushed down too.",
+  "无法安全翻译的条件（数字列 contains、混合表达式 LIKE、未知列名）不会下推，仍在读取后过滤。": "Conditions that cannot be translated safely (contains on numeric columns, mixed-expression LIKE, unknown columns) are not pushed down and are still filtered after reading."
 }

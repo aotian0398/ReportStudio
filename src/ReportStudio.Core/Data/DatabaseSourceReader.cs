@@ -22,6 +22,8 @@ public sealed class DatabaseInspectResult
 /// </summary>
 public sealed class DatabaseSourceReader
 {
+    private static readonly Regex SingleLikeParam = new(@"^'?\s*\{\{\s*p:[^}|]+?\s*\}\}\s*'?$", RegexOptions.Compiled);
+
     private readonly IDataFileStore _files;
     private readonly List<IDataFileLease> _leases = new();
 
@@ -60,7 +62,8 @@ public sealed class DatabaseSourceReader
         return table;
     }
 
-    public DatabaseInspectResult Inspect(DataSourceDefinition source)
+    public DatabaseInspectResult Inspect(DataSourceDefinition source,
+        IReadOnlyDictionary<string, string>? parameters = null)
     {
         using var connection = CreateConnection(source);
         connection.Open();
@@ -72,7 +75,7 @@ public sealed class DatabaseSourceReader
         };
 
         result.Tables = ListTables(connection, source);
-        result.Columns = ListColumns(connection, source);
+        result.Columns = ListColumns(connection, source, parameters);
         return result;
     }
 
@@ -113,18 +116,7 @@ public sealed class DatabaseSourceReader
         IReadOnlyDictionary<string, string>? types = null, IReadOnlySet<string>? optional = null,
         bool pushdown = false, IReadOnlyList<string>? rowSecurity = null)
     {
-        string sql;
-        if (!string.IsNullOrWhiteSpace(source.DbSql))
-        {
-            sql = SqlText.Substitute(SqlGuard.Validate(source.DbSql, $"数据源「{source.Name}」"), parameters, types);
-        }
-        else
-        {
-            if (string.IsNullOrWhiteSpace(source.Table))
-                throw new InvalidOperationException("请选择数据库表，或填写查询 SQL。");
-            sql = $"SELECT * FROM {QuoteTable(source, source.Table!)}";
-        }
-
+        var sql = ResolveBaseSql(source, parameters, types);
         GuardDatabaseSql(sql);
 
         // Filters and pre-aggregation are only pushed down on a real read (parameters known);
@@ -136,6 +128,19 @@ public sealed class DatabaseSourceReader
 
         // Wrap instead of appending, so user SQL that already has ORDER BY / LIMIT still works.
         return DataSourceProviders.DialectFor(source.Type).ApplyLimit(sql, limit.Value);
+    }
+
+    private static string ResolveBaseSql(DataSourceDefinition source,
+        IReadOnlyDictionary<string, string>? parameters, IReadOnlyDictionary<string, string>? types)
+    {
+        if (!string.IsNullOrWhiteSpace(source.DbSql))
+        {
+            var sql = SqlGuard.Validate(source.DbSql!, $"数据源「{source.Name}」");
+            return SqlText.Substitute(sql, parameters, types);
+        }
+        if (string.IsNullOrWhiteSpace(source.Table))
+            throw new InvalidOperationException("请选择数据库表，或填写查询 SQL。");
+        return $"SELECT * FROM {QuoteTable(source, source.Table!)}";
     }
 
     /// <summary>
@@ -151,7 +156,7 @@ public sealed class DatabaseSourceReader
         if (rowSecurity is { Count: > 0 })
             conditions.AddRange(rowSecurity
                 .Where(clause => !string.IsNullOrWhiteSpace(clause))
-                .Select(clause => "(" + clause.Trim() + ")"));
+                .Select(clause => "(" + SqlText.Substitute(clause.Trim(), parameters, types).Trim() + ")"));
         var grouped = BuildPreAggregate(source, out var groupBy);
 
         if (conditions.Count == 0 && grouped is null) return baseSql;
@@ -208,7 +213,9 @@ public sealed class DatabaseSourceReader
                 "notnull" => $"{column} IS NOT NULL",
                 "in" or "notin" => InCondition(column, op, raw),
                 "contains" or "notcontains" or "startswith" =>
-                    LikeCondition(source, column, op, raw, known[field]),
+                    TryLikeValue(raw, parameters, types, out var likeValue)
+                        ? LikeCondition(source, column, op, likeValue, known[field])
+                        : null,
                 "=" or "!=" or "<>" or ">" or ">=" or "<" or "<=" =>
                     $"{column} {NormalizeOperator(op)} {ValueSql(raw)}",
                 _ => null
@@ -230,9 +237,8 @@ public sealed class DatabaseSourceReader
         IReadOnlyDictionary<string, string>? types = null, IReadOnlySet<string>? optional = null,
         IReadOnlyList<string>? rowSecurity = null)
     {
-        var baseSql = string.IsNullOrWhiteSpace(source.DbSql)
-            ? $"SELECT * FROM {QuoteTable(source, source.Table ?? "t")}"
-            : source.DbSql!;
+        var baseSql = ResolveBaseSql(source, parameters, types);
+        GuardDatabaseSql(baseSql);
         return PushDown(source, baseSql, parameters, types, optional, rowSecurity);
     }
 
@@ -296,13 +302,40 @@ public sealed class DatabaseSourceReader
         return $"{column}{negate} IN ({string.Join(", ", values.Select(value => "'" + value.Replace("'", "''") + "'"))})";
     }
 
+    /// <summary>
+    /// Resolves a LIKE filter value. A lone <c>{{p:name}}</c> placeholder is rendered to its typed
+    /// literal and turned back into plain text so the dialect can build its LIKE pattern; values
+    /// with mixed expressions or multi-value arrays stay in the in-memory pass.
+    /// </summary>
+    private static bool TryLikeValue(string raw, IReadOnlyDictionary<string, string>? parameters,
+        IReadOnlyDictionary<string, string>? types, out string value)
+    {
+        value = "";
+        var text = raw.Trim();
+        if (text.Length == 0) return false;
+        if (SqlText.References(text).Count == 0)
+        {
+            value = text;
+            return true;
+        }
+        if (!SingleLikeParam.IsMatch(text)) return false;
+        var rendered = SqlText.Substitute(text, parameters, types).Trim();
+        if (rendered.Length == 0) return false;
+        if (rendered.Length >= 2 && rendered[0] == '\'' && rendered[^1] == '\'')
+        {
+            value = rendered[1..^1].Replace("''", "'");
+            return value.Length > 0;
+        }
+        // Numeric / boolean literal (e.g. a number parameter used on a text column).
+        value = rendered;
+        return value.Length > 0 && !value.Contains(',');
+    }
+
     private static string? LikeCondition(DataSourceDefinition source, string column, string op, string raw,
         string type)
     {
-        // LIKE is only meaningful on text, and a parameter placeholder would need dialect-specific
-        // concatenation — both cases stay in the in-memory pass.
+        // LIKE is only meaningful on text.
         if (!string.Equals(type, "Text", StringComparison.OrdinalIgnoreCase)) return null;
-        if (SqlText.References(raw).Count > 0) return null;
 
         var value = raw.Trim().Replace("'", "''");
         if (value.Length == 0) return null;
@@ -388,10 +421,11 @@ public sealed class DatabaseSourceReader
         return tables.Where(t => t.Length > 0).ToList();
     }
 
-    private List<string> ListColumns(DbConnection connection, DataSourceDefinition source)
+    private List<string> ListColumns(DbConnection connection, DataSourceDefinition source,
+        IReadOnlyDictionary<string, string>? parameters = null)
     {
         if (string.IsNullOrWhiteSpace(source.Table) && string.IsNullOrWhiteSpace(source.DbSql)) return new();
-        var sourceSql = ResolveSql(source);
+        var sourceSql = ResolveSql(source, parameters);
         var sql = $"SELECT * FROM ({sourceSql}) AS __rs_columns LIMIT 0";
         try
         {

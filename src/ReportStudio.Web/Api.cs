@@ -51,6 +51,8 @@ public sealed class InspectRequest
 {
     public string FilePath { get; set; } = "";
     public DataSourceDefinition? Definition { get; set; }
+    /// <summary>Values for {{p:name}} placeholders when inspecting a database query.</summary>
+    public Dictionary<string, string>? Params { get; set; }
 }
 
 public sealed class MetricTestRequest
@@ -512,11 +514,15 @@ public static class ApiEndpoints
             catch (Exception ex) { return Results.BadRequest(new { error = ex.Message }); }
         });
 
-        api.MapPost("/datasources/db/inspect", (InspectRequest request, DatabaseSourceReader database) =>
+        api.MapPost("/datasources/db/inspect", (InspectRequest request, DatabaseSourceReader database, ReportStore store) =>
         {
             if (request.Definition is null || !request.Definition.IsDatabase)
                 return Results.BadRequest(new { error = "需要提供数据库数据源定义" });
-            try { return Results.Ok(database.Inspect(request.Definition)); }
+            try
+            {
+                var effective = store.EffectiveParameters(request.Definition.Project, request.Params);
+                return Results.Ok(database.Inspect(request.Definition, effective));
+            }
             catch (Exception ex) { return Results.BadRequest(new { error = ex.Message }); }
         });
 
@@ -816,7 +822,7 @@ public static class ApiEndpoints
                     var source = store.DataSources.FirstOrDefault(d =>
                                      string.Equals(d.Id, id, StringComparison.OrdinalIgnoreCase))
                                  ?? throw new InvalidOperationException($"数据源不存在：{id}");
-                    table = xlsx.Read(source);
+                    table = xlsx.Read(source, request.Params);
                 }
 
                 return Results.Ok(new

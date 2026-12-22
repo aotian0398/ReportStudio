@@ -57,6 +57,21 @@ public class DatabaseSourceTests
     }
 
     [Fact]
+    public void Inspect_substitutes_parameters_in_database_query_sql()
+    {
+        using var env = new TestEnv();
+        CreateSqlite(env);
+        var source = Source();
+        source.Table = null;
+        source.DbSql = "SELECT name, amount FROM items WHERE amount >= {{p:min}}";
+
+        var info = new DatabaseSourceReader(env.Files).Inspect(source,
+            new Dictionary<string, string> { ["min"] = "2" });
+
+        Assert.Equal(new[] { "name", "amount" }, info.Columns);
+    }
+
+    [Fact]
     public void Sqlite_preview_honours_limit_and_column_selection()
     {
         using var env = new TestEnv();

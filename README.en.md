@@ -201,7 +201,7 @@ Date parameters accept relative variables and arithmetic in their default values
 
 Adding a database type means implementing `IDatabaseProvider` and `ISqlDialect` and registering the provider; the reader, the API and the frontend pick it up automatically.
 
-**Pushdown.** For database sources, row filters, row-level security rules and optional pre-aggregation (`GROUP BY`) are translated into SQL, so only the rows that are needed leave the database. Simple metrics (`sum`, `count`, `countDistinct`, `avg`, `min`, `max`) are aggregated inside the database; anything more complex falls back to in-memory aggregation with the same results.
+**Pushdown.** For database sources, row filters, row-level security rules and optional pre-aggregation (`GROUP BY`) are translated into SQL, so only the rows that are needed leave the database. `{{p:name}}` parameters are supported in the database query SQL, filters, row-security clauses and metric filters, and are rendered with their declared types when the pushed-down SQL is built (simple metric pushdown also merges project parameter defaults); parameterized text LIKE filters with a single placeholder are pushed down too. Simple metrics (`sum`, `count`, `countDistinct`, `avg`, `min`, `max`) are aggregated inside the database; anything more complex falls back to in-memory aggregation with the same results.
 
 ## Template tags (Word)
 

@@ -161,14 +161,83 @@ public class DatasourcePushdownTests
         source.Filters.Add(new FilterDefinition { Field = "qty", Operator = "contains", Value = "1" });
         // Unknown column → not pushed down.
         source.Filters.Add(new FilterDefinition { Field = "不存在", Operator = "=", Value = "x" });
-        // LIKE with a parameter needs dialect-specific concatenation → not pushed down.
+
+        var sql = DatabaseSourceReader.DescribePushDown(source);
+
+        Assert.DoesNotContain("WHERE", sql);
+    }
+
+    [Fact]
+    public void Parameterized_contains_filter_is_pushed_with_typed_value()
+    {
+        var source = Source();
         source.Filters.Add(new FilterDefinition { Field = "note", Operator = "contains", Value = "{{p:关键词}}" });
 
         var sql = DatabaseSourceReader.DescribePushDown(source,
             new Dictionary<string, string> { ["关键词"] = "网格" },
             new Dictionary<string, string> { ["关键词"] = "text" });
 
-        Assert.DoesNotContain("WHERE", sql);
+        Assert.Contains("LOWER(\"note\") LIKE LOWER('%网格%')", sql);
+        Assert.DoesNotContain("{{", sql);
+    }
+
+    [Fact]
+    public void Quoted_parameter_like_filter_and_startswith_are_pushed()
+    {
+        var source = Source();
+        source.Filters.Add(new FilterDefinition { Field = "note", Operator = "startswith", Value = "'{{p:前缀}}'" });
+
+        var sql = DatabaseSourceReader.DescribePushDown(source,
+            new Dictionary<string, string> { ["前缀"] = "网格" },
+            new Dictionary<string, string> { ["前缀"] = "text" });
+
+        Assert.Contains("LOWER(\"note\") LIKE LOWER('网格%')", sql);
+        Assert.DoesNotContain("{{", sql);
+    }
+
+    [Fact]
+    public void Datasource_query_sql_parameters_are_substituted_before_pushdown()
+    {
+        var source = Source();
+        source.DbSql = "SELECT company, qty FROM sales WHERE qty >= {{p:min}} AND company = '{{p:company}}'";
+        source.Filters.Add(new FilterDefinition { Field = "category", Operator = "=", Value = "{{p:category}}" });
+
+        var sql = DatabaseSourceReader.DescribePushDown(source,
+            new Dictionary<string, string> { ["min"] = "10", ["company"] = "浦东", ["category"] = "抢修" },
+            new Dictionary<string, string> { ["min"] = "number", ["company"] = "text", ["category"] = "text" });
+
+        Assert.Contains("FROM (SELECT company, qty FROM sales WHERE qty >= 10 AND company = '浦东') AS __rs_src", sql);
+        Assert.Contains("\"category\" = '抢修'", sql);
+        Assert.DoesNotContain("{{", sql);
+    }
+
+    [Fact]
+    public void Datasource_query_sql_uses_parameter_types_for_typed_literals()
+    {
+        var source = Source();
+        source.DbSql = "SELECT * FROM sales WHERE qty >= {{p:min}} AND company = {{p:company}}";
+
+        var sql = DatabaseSourceReader.DescribePushDown(source,
+            new Dictionary<string, string> { ["min"] = "10", ["company"] = "浦'东" },
+            new Dictionary<string, string> { ["min"] = "number", ["company"] = "text" });
+
+        Assert.Contains("qty >= 10", sql);
+        Assert.Contains("company = '浦''东'", sql);
+    }
+
+    [Fact]
+    public void Row_security_parameters_are_substituted_in_pushdown()
+    {
+        var source = Source();
+        source.Filters.Add(new FilterDefinition { Field = "category", Operator = "=", Value = "抢修" });
+
+        var sql = DatabaseSourceReader.DescribePushDown(source,
+            new Dictionary<string, string> { ["公司"] = "浦东" },
+            new Dictionary<string, string> { ["公司"] = "text" },
+            rowSecurity: new List<string> { "\"company\" = {{p:公司}}" });
+
+        Assert.Contains("\"company\" = '浦东'", sql);
+        Assert.DoesNotContain("{{", sql);
     }
 
     [Fact]
