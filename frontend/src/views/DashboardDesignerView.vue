@@ -286,7 +286,8 @@
 
                   <div class="props-help-section">{{ $t('表格卡片') }}</div>
                   <ul class="props-help-list">
-                    <li>{{ $t('表格卡片：选择数据表格并设置最大行数、字号、冻结前几列、单元格对齐和要显示的列。') }}</li>
+                    <li>{{ $t('表格卡片：选择数据表格并设置起始行、最大行数、字号、冻结前几列、单元格对齐和要显示的列。') }}</li>
+                    <li>{{ $t('表格跨页显示时，可以把同一个表格卡片放到不同的画布，每页设置不同起始行：例如每页最大 10 行，第一页起始行 1，第二页起始行 11，第二页就会从第 11 行数据开始显示。合计行始终按表格定义的「表首 / 表尾」固定显示在每一页。') }}</li>
                     <li>{{ $t('宽表向右滚动时，前 N 列保持可见；列宽在表格定义里设置。隐藏的列不会渲染，也不参与横向滚动和冻结列偏移。选择表格并加载数据后可以勾选要显示的列。') }}</li>
                   </ul>
 
@@ -678,9 +679,21 @@
                   @update:model-value="touchCardData"
                 />
                 <div class="prop-grid">
+                  <v-text-field
+                    v-model.number="selectedCard.startRow"
+                    type="number"
+                    min="1"
+                    step="1"
+                    :label="$t('起始行（从 1 开始）')"
+                    density="compact"
+                    variant="outlined"
+                    hide-details
+                    @update:model-value="touchCardData"
+                    @change="normalizeStartRow"
+                  />
                   <v-text-field v-model.number="selectedCard.maxRows" type="number" :label="$t('最大行数')" density="compact" variant="outlined" hide-details @update:model-value="touchCardData" />
-                  <v-text-field v-model.number="selectedCard.fontSize" type="number" :label="$t('字号')" density="compact" variant="outlined" hide-details @update:model-value="markDirty" />
                 </div>
+                <v-text-field v-model.number="selectedCard.fontSize" type="number" :label="$t('字号')" density="compact" variant="outlined" hide-details class="prop-field" @update:model-value="markDirty" />
                 <v-select
                   v-model="selectedCard.freezeColumns"
                   :items="freezeOptions"
@@ -2203,11 +2216,19 @@ const canvasBackgroundMode = computed<ColorMode>({
   },
 })
 
+function normalizeStartRow() {
+  const card = selectedCard.value
+  if (!card) return
+  const number = Math.floor(Number(card.startRow))
+  card.startRow = Number.isFinite(number) ? Math.max(1, number) : 1
+  markDirty()
+}
+
 function addCard(type: string) {
   const defaults: Record<string, any> = {
     metric: { w: 300, h: 170, title: t('指标'), valueSize: 44 },
     chart: { w: 560, h: 340, title: t('图表'), chartType: 'bar' },
-    table: { w: 600, h: 380, title: t('表格'), maxRows: 12, fontSize: 12 },
+    table: { w: 600, h: 380, title: t('表格'), startRow: 1, maxRows: 12, fontSize: 12 },
     text: { w: 360, h: 150, title: '', text: t('在右侧属性面板编辑文本'), fontSize: 16 },
     image: { w: 340, h: 220, title: t('图片') },
     param: { w: 240, h: 110, title: '', paramLabel: t('参数'), paramName: '', paramInput: 'text', paramDefault: '' },

@@ -200,6 +200,16 @@ public class DashboardFormattingTests
         Assert.Equal(0, topSummary);
         Assert.Equal("合计", Convert.ToString(topRows[0][0]));
 
+        // Paged cards: start row 3 skips the first two sorted data rows while pinning the summary.
+        var (pageRows, pageSummary) = TableEngine.TakeRowsPreservingSummary(bottom, 1, 3);
+        Assert.Equal(2, pageRows.Count);
+        Assert.Equal(1, pageSummary);
+        Assert.Equal("合计", Convert.ToString(pageRows[1][0]));
+        var (topPageRows, topPageSummary) = TableEngine.TakeRowsPreservingSummary(top, 1, 3);
+        Assert.Equal(2, topPageRows.Count);
+        Assert.Equal(0, topPageSummary);
+        Assert.Equal("合计", Convert.ToString(topPageRows[0][0]));
+
         var html = Render(new DashboardCard
         {
             Id = "card_sum", Type = "table", Padding = 0, W = 600, H = 400

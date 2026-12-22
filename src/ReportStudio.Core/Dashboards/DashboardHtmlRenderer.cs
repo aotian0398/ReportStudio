@@ -316,8 +316,22 @@ public static class DashboardHtmlRenderer
         }
         sb.Append("</tbody></table></div>");
         if (data.Truncated)
-            sb.Append("<div class=\"table-note\">共 ").Append(data.TotalRows).Append(" 行，显示前 ")
-                .Append(data.Rows.Count).Append(" 行</div>");
+        {
+            var summaryCount = data.SummaryRowIndex >= 0 ? 1 : 0;
+            var totalData = data.DataRowCount > 0
+                ? data.DataRowCount
+                : Math.Max(0, data.TotalRows - summaryCount);
+            var displayed = data.DisplayedDataRows > 0
+                ? data.DisplayedDataRows
+                : Math.Max(0, data.Rows.Count - summaryCount);
+            var from = data.StartRow > 0 ? data.StartRow : 1;
+            if (displayed > 0)
+                sb.Append("<div class=\"table-note\">共 ").Append(totalData).Append(" 行数据，显示第 ")
+                    .Append(from).Append("–").Append(from + displayed - 1).Append(" 行</div>");
+            else
+                sb.Append("<div class=\"table-note\">共 ").Append(totalData).Append(" 行数据，起始行 ")
+                    .Append(from).Append(" 超出范围</div>");
+        }
         return sb.ToString();
     }
 

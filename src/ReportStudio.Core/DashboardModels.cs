@@ -84,6 +84,8 @@ public sealed class DashboardCard
     public string? ChartType { get; set; } = "bar";
     public string? Format { get; set; }
     public int? MaxRows { get; set; } = 20;
+    /// <summary>First data row shown by a table card (1-based), useful for splitting a table across canvases/pages.</summary>
+    public int StartRow { get; set; } = 1;
 
     // metric card
     public string? Prefix { get; set; }

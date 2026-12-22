@@ -1717,5 +1717,10 @@
   "右侧设置面板右上角的「?」按钮会打开统一的填写说明，包含画布设置和各类卡片的字段说明；设置面板内不再显示零散提示。": "The “?” button at the top-right of the right settings panel opens unified field help covering canvas settings and every card type; inline hints are no longer shown inside the panel.",
   "边框模式": "Border mode",
   "边框颜色": "Border color",
-  "外观对整张卡片生效：背景模式 / 背景色、边框模式（跟随主题 / 主题色 / 自定义） / 边框颜色、文字颜色模式 / 文字颜色、字体、圆角、阴影、透明背景、内边距。复制、置顶、置底、删除操作也在这里。": "Appearance applies to the whole card: background mode / color, border mode (follow theme / primary color / custom) / border color, text color mode / color, font, corner radius, shadow, transparent background and padding. Duplicate, bring to front, send to back and delete actions are here too."
+  "外观对整张卡片生效：背景模式 / 背景色、边框模式（跟随主题 / 主题色 / 自定义） / 边框颜色、文字颜色模式 / 文字颜色、字体、圆角、阴影、透明背景、内边距。复制、置顶、置底、删除操作也在这里。": "Appearance applies to the whole card: background mode / color, border mode (follow theme / primary color / custom) / border color, text color mode / color, font, corner radius, shadow, transparent background and padding. Duplicate, bring to front, send to back and delete actions are here too.",
+  "起始行（从 1 开始）": "Start row (1-based)",
+  "表格卡片：选择数据表格并设置起始行、最大行数、字号、冻结前几列、单元格对齐和要显示的列。": "Table card: choose a data table and set the start row, max rows, font size, frozen leading columns, cell alignment and visible columns.",
+  "表格跨页显示时，可以把同一个表格卡片放到不同的画布，每页设置不同起始行：例如每页最大 10 行，第一页起始行 1，第二页起始行 11，第二页就会从第 11 行数据开始显示。合计行始终按表格定义的「表首 / 表尾」固定显示在每一页。": "To split a table across pages/canvases, place the same table card on each page with a different start row: for example with 10 rows per page, page 1 uses start row 1 and page 2 uses start row 11, so page 2 starts at data row 11. The totals row stays pinned to the top or bottom on every page according to the table definition.",
+  "共 {total} 行数据，显示第 {from}–{to} 行": "{total} data rows, showing rows {from}–{to}",
+  "共 {total} 行数据，起始行 {from} 超出范围": "{total} data rows; start row {from} is out of range"
 }

@@ -83,18 +83,22 @@ public sealed class TableEngine
     /// configured totals row pinned to its top / bottom position. The totals row never counts
     /// against <paramref name="maxRows"/> and is never sorted or dropped by a row cap.
     /// </summary>
-    public static (List<object?[]> Rows, int SummaryRowIndex) TakeRowsPreservingSummary(TableData table, int maxRows)
+    public static (List<object?[]> Rows, int SummaryRowIndex) TakeRowsPreservingSummary(
+        TableData table, int maxRows, int startRow = 1)
     {
         var limit = Math.Max(0, maxRows);
+        var startIndex = Math.Max(0, startRow - 1);
         var rows = new List<object?[]>();
         var summary = table.SummaryRowIndex;
         var hasSummary = summary >= 0 && summary < table.Rows.Count;
         if (hasSummary && summary == 0) rows.Add(table.Rows[summary]);
 
+        var dataIndex = 0;
         var taken = 0;
         for (var i = 0; i < table.Rows.Count && taken < limit; i++)
         {
             if (i == summary) continue;
+            if (dataIndex++ < startIndex) continue;
             rows.Add(table.Rows[i]);
             taken++;
         }

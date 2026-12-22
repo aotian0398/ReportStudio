@@ -120,6 +120,15 @@ public sealed class DashboardTableData
 
     public int TotalRows { get; set; }
     public bool Truncated { get; set; }
+
+    /// <summary>First data row shown (1-based) on this table card.</summary>
+    public int StartRow { get; set; } = 1;
+
+    /// <summary>Number of data rows actually shown by this table card (excludes the totals row).</summary>
+    public int DisplayedDataRows { get; set; }
+
+    /// <summary>Total number of data rows in the table (excludes the totals row).</summary>
+    public int DataRowCount { get; set; }
     public List<string> Warnings { get; set; } = new();
 }
 
@@ -1005,8 +1014,10 @@ public sealed class DashboardEvaluator
         var table = _tables.Build(definition, db, parameters);
         ApplyCrossFilter(table, crossFilter);
         var maxRows = Math.Clamp(card.MaxRows ?? 20, 1, 200);
-        var (rows, summaryRowIndex) = TableEngine.TakeRowsPreservingSummary(table, maxRows);
+        var startRow = Math.Max(1, card.StartRow);
+        var (rows, summaryRowIndex) = TableEngine.TakeRowsPreservingSummary(table, maxRows, startRow);
         var dataRowCount = table.Rows.Count - (table.SummaryRowIndex >= 0 ? 1 : 0);
+        var displayedDataRows = Math.Max(0, Math.Min(maxRows, dataRowCount - (startRow - 1)));
 
         return new DashboardTableData
         {
@@ -1020,7 +1031,10 @@ public sealed class DashboardEvaluator
             SummaryRowIndex = summaryRowIndex,
             SummaryRowBold = table.SummaryRowBold,
             TotalRows = table.Rows.Count,
-            Truncated = dataRowCount > maxRows,
+            Truncated = startRow > 1 || dataRowCount > maxRows,
+            StartRow = startRow,
+            DisplayedDataRows = displayedDataRows,
+            DataRowCount = dataRowCount,
             Warnings = table.Warnings.ToList()
         };
     }

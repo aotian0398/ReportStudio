@@ -73,7 +73,7 @@
               </tbody>
             </table>
           </div>
-          <div v-if="table?.truncated" class="table-note"> {{ $t('共') }} {{ table.totalRows }} {{ $t('行，显示前') }} {{ (table.rows || []).length }} {{ $t('行') }} </div>
+          <div v-if="table?.truncated" class="table-note">{{ tableNoteText }}</div>
         </template>
 
         <template v-else-if="card.type === 'text'">
@@ -233,6 +233,27 @@ const visibleTableColumns = computed<{ name: string; index: number }[]>(() => {
   return data.columns
     .map((name: any, index: number) => ({ name: String(name), index }))
     .filter((column: { name: string }) => !hidden.has(column.name.toLowerCase()))
+})
+
+const tableNoteText = computed(() => {
+  const data = table.value
+  if (!data) return ''
+  const summaryCount = Number(data.summaryRowIndex) >= 0 ? 1 : 0
+  const totalData = data.dataRowCount !== undefined && data.dataRowCount !== null
+    ? Number(data.dataRowCount)
+    : Math.max(0, Number(data.totalRows || 0) - summaryCount)
+  const displayed = data.displayedDataRows !== undefined && data.displayedDataRows !== null
+    ? Number(data.displayedDataRows)
+    : Math.max(0, (data.rows || []).length - summaryCount)
+  const from = Number(data.startRow) > 0 ? Number(data.startRow) : 1
+  if (displayed <= 0) {
+    return t('共 {total} 行数据，起始行 {from} 超出范围', { total: totalData, from })
+  }
+  return t('共 {total} 行数据，显示第 {from}–{to} 行', {
+    total: totalData,
+    from,
+    to: from + displayed - 1,
+  })
 })
 
 function columnWidth(index: number): number | null {

@@ -434,6 +434,7 @@ public static class DashboardApi
                 card.H = Math.Clamp(Finite(card.H, 180), 40, dashboard.Height);
                 card.Z = Math.Max(card.Z, 0);
                 card.MaxRows = Math.Clamp(card.MaxRows ?? 20, 1, 200);
+                card.StartRow = Math.Clamp(card.StartRow, 1, 1_000_000);
                 card.FontSize = Math.Clamp(Finite(card.FontSize, 15), 8, 96);
                 card.ValueSize = Math.Clamp(Finite(card.ValueSize, 42), 12, 200);
                 card.CornerRadius = Math.Clamp(Finite(card.CornerRadius, 10), 0, 48);
