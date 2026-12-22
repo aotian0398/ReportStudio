@@ -466,7 +466,10 @@ a:hover {
 }
 
 .app-breadcrumb .crumb {
+  max-width: 220px;
+  overflow: hidden;
   color: var(--rs-text-secondary);
+  text-overflow: ellipsis;
 }
 
 .app-breadcrumb .crumb-sep {

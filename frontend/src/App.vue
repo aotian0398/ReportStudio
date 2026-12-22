@@ -155,10 +155,8 @@
               @click="toggleSidebar"
             />
             <div class="app-breadcrumb">
-              <v-icon icon="mdi-home-outline" size="15" />
-              <span class="crumb">ReportStudio</span>
-              <v-icon icon="mdi-chevron-right" size="14" class="crumb-sep" />
-              <span class="crumb">{{ currentSection }}</span>
+              <v-icon :icon="breadcrumbIcon" size="15" />
+              <span class="crumb" :title="breadcrumbProject">{{ breadcrumbProject }}</span>
               <v-icon icon="mdi-chevron-right" size="14" class="crumb-sep" />
               <span class="crumb-current">{{ currentTitle }}</span>
             </div>
@@ -478,14 +476,32 @@ const navSections = computed(() =>
 const isAuthPage = computed(() => route.name === 'login' || route.name === 'register')
 const isBarePage = computed(() => route.name === 'dashboard-designer')
 const currentTitle = computed(() => t((route.meta.title as string) || '概览'))
-const currentSection = computed(() => {
-  for (const section of allSections) {
-    if (section.items.some((item) => (item.to === '/' ? route.path === '/' : route.path.startsWith(item.to)))) {
-      return t(section.title)
-    }
-  }
-  return t('工作台')
+
+/// Project-scoped list pages read their current project from ?project=; without it they show all projects.
+const projectScopedPrefixes = [
+  '/datasources',
+  '/metrics',
+  '/tables',
+  '/templates',
+  '/dashboards',
+  '/parameters',
+  '/schedules',
+  '/alerts',
+  '/generate',
+]
+const isProjectScopedRoute = computed(() =>
+  projectScopedPrefixes.some((path) => route.path === path || route.path.startsWith(path + '/')),
+)
+const breadcrumbProject = computed(() => {
+  const fromQuery = String(route.query.project || '').trim()
+  if (fromQuery) return fromQuery
+  return isProjectScopedRoute.value ? t('全部项目') : 'ReportStudio'
 })
+const breadcrumbIcon = computed(() =>
+  isProjectScopedRoute.value || String(route.query.project || '').trim()
+    ? 'mdi-folder-outline'
+    : 'mdi-home-outline',
+)
 
 watchEffect(() => {
   if (typeof document !== 'undefined') document.title = `${currentTitle.value} · ReportStudio`
