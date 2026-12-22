@@ -1722,5 +1722,6 @@
   "表格卡片：选择数据表格并设置起始行、最大行数、字号、冻结前几列、单元格对齐和要显示的列。": "Table card: choose a data table and set the start row, max rows, font size, frozen leading columns, cell alignment and visible columns.",
   "表格跨页显示时，可以把同一个表格卡片放到不同的画布，每页设置不同起始行：例如每页最大 10 行，第一页起始行 1，第二页起始行 11，第二页就会从第 11 行数据开始显示。合计行始终按表格定义的「表首 / 表尾」固定显示在每一页。": "To split a table across pages/canvases, place the same table card on each page with a different start row: for example with 10 rows per page, page 1 uses start row 1 and page 2 uses start row 11, so page 2 starts at data row 11. The totals row stays pinned to the top or bottom on every page according to the table definition.",
   "共 {total} 行数据，显示第 {from}–{to} 行": "{total} data rows, showing rows {from}–{to}",
-  "共 {total} 行数据，起始行 {from} 超出范围": "{total} data rows; start row {from} is out of range"
+  "共 {total} 行数据，起始行 {from} 超出范围": "{total} data rows; start row {from} is out of range",
+  "SQL 查询自己生成的合计行（前 4 列中出现「合计」「总计」「小计」等标签）也会自动识别，固定到表格尾行并加粗；排序、分页、刷新图表或切换筛选后位置保持不变。": "Totals rows produced by a SQL query itself (a label such as 合计 / 总计 / 小计 in the first four cells) are detected automatically, pinned to the bottom and bolded; their position stays stable after sorting, pagination, chart refreshes or filter changes."
 }

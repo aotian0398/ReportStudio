@@ -156,6 +156,31 @@ public class DashboardFormattingTests
     }
 
     [Fact]
+    public void Sql_generated_total_row_is_pinned_to_bottom_and_paginates()
+    {
+        using var env = new TestEnv();
+        var definition = new TableDefinition
+        {
+            Id = "tbl_sql_total",
+            Name = "SQL合计",
+            SourceId = TestEnv.SourceId,
+            Sql = "SELECT 名称, 数量 FROM (SELECT 'A' AS 名称, 1 AS 数量 UNION ALL SELECT '合计', 3 UNION ALL SELECT 'B', 2) t ORDER BY 数量 DESC"
+        };
+        var engine = new TableEngine(env.Store, new XlsxService(env.Files));
+        using var db = new DuckDbSession();
+        var data = engine.Build(definition, db, null);
+
+        // The query returns 合计 first (ORDER BY 数量 DESC), but the engine pins it to the tail.
+        Assert.Equal(new[] { "B", "A", "合计" }, data.Rows.Select(row => Convert.ToString(row[0])).ToArray());
+        Assert.Equal(2, data.SummaryRowIndex);
+        Assert.True(data.SummaryRowBold);
+
+        var (paged, summary) = TableEngine.TakeRowsPreservingSummary(data, 1, 2);
+        Assert.Equal(new[] { "A", "合计" }, paged.Select(row => Convert.ToString(row[0])).ToArray());
+        Assert.Equal(1, summary);
+    }
+
+    [Fact]
     public void Table_truncation_keeps_summary_row_pinned_with_sorting()
     {
         using var env = new TestEnv();

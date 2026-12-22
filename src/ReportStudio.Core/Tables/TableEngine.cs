@@ -70,12 +70,59 @@ public sealed class TableEngine
                 : BuildStructured(definition, db, parameters, snapshots, path, out hiddenTotals);
             ApplyDefaultNumberFormat(result, definition);
             ApplySummaryRow(result, definition, db, hiddenTotals);
+            PinDetectedTotalRows(result);
             return result;
         }
         finally
         {
             path.Remove(definition.Id);
         }
+    }
+
+    private static readonly string[] DetectedTotalLabels =
+    {
+        "合计", "总计", "小计", "total", "grandtotal", "subtotal"
+    };
+
+    /// <summary>
+    /// Some SQL tables build their totals row themselves (for example with GROUPING SETS and a
+    /// label such as 合计) instead of configuring <see cref="TableDefinition.SummaryRow"/>. Those
+    /// rows are ordinary query rows, so a plain ORDER BY or an unordered query can move them into
+    /// the middle (and an unordered query can move them again on every refresh). Detect the last
+    /// such row and pin it to the bottom as a summary row, so every consumer (preview, dashboard
+    /// cards, exports and pagination) sees a stable totals row.
+    /// </summary>
+    private static void PinDetectedTotalRows(TableData result)
+    {
+        if (result.SummaryRowIndex >= 0 || result.Rows.Count <= 1) return;
+        var match = -1;
+        for (var i = 0; i < result.Rows.Count; i++)
+        {
+            if (LooksLikeDetectedTotal(result.Rows[i])) match = i;
+        }
+        if (match < 0) return;
+        if (match != result.Rows.Count - 1)
+        {
+            var row = result.Rows[match];
+            result.Rows.RemoveAt(match);
+            result.Rows.Add(row);
+        }
+        result.SummaryRowIndex = result.Rows.Count - 1;
+        result.SummaryRowBold = true;
+    }
+
+    private static bool LooksLikeDetectedTotal(object?[] row)
+    {
+        // Look only at the leading cells so a data value named 合计 elsewhere is unlikely to match.
+        foreach (var cell in row.Take(4))
+        {
+            if (cell is not string text) continue;
+            var normalized = new string(text.Where(ch => !char.IsWhiteSpace(ch)).ToArray()).ToLowerInvariant();
+            if (normalized.Length == 0) continue;
+            if (DetectedTotalLabels.Any(label => label.Equals(normalized, StringComparison.OrdinalIgnoreCase)))
+                return true;
+        }
+        return false;
     }
 
     /// <summary>
