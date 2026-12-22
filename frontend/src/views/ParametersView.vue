@@ -3,7 +3,7 @@
     <div class="rs-page-header">
       <div>
         <h1 class="rs-page-title">{{ $t('参数') }}</h1>
-        <p class="rs-page-subtitle"> {{ $t('项目级参数：数据源 / 度量值 / 表格的 SQL 用') }} <code v-pre>{{p:参数名}}</code> {{ $t('引用，看板输入卡片按类型选择控件。') }} </p>
+        <p class="rs-page-subtitle"> {{ $t('项目级参数：数据源 / 度量值 / 表格的 SQL 用') }} <code v-pre>{{p:参数名}}</code> {{ $t('引用，报告设计器输入卡片按类型选择控件。') }} </p>
       </div>
       <div class="rs-page-actions">
         <v-btn variant="outlined" prepend-icon="mdi-calendar-range" @click="openCycleSettings">{{ $t('周期设置') }}</v-btn>

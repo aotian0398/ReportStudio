@@ -161,7 +161,7 @@ public static class HtmlPdfConverter
         var chromium = FindChromium();
         if (chromium is null)
         {
-            error = "未找到 Chromium / Edge / Chrome。看板 PDF 需要 Chromium（可配置 Pdf:ChromiumPath），也可以先导出 HTML 离线查看。";
+            error = "未找到 Chromium / Edge / Chrome。报告 PDF 需要 Chromium（可配置 Pdf:ChromiumPath），也可以先导出 HTML 离线查看。";
             return Array.Empty<byte>();
         }
 

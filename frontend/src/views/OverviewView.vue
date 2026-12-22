@@ -23,7 +23,7 @@
         </div>
 
         <div class="hero-visual">
-          <img class="hero-shot" src="/hero-report.png" :alt="$t('导出的离线看板报告页面示例')" width="1280" height="700" fetchpriority="high" decoding="async" />
+          <img class="hero-shot" src="/hero-report.png" :alt="$t('导出的离线报告页面示例')" width="1280" height="700" fetchpriority="high" decoding="async" />
           <div class="hero-float-card">
             <v-icon icon="mdi-file-check-outline" size="20" />
             <div>

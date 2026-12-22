@@ -71,7 +71,7 @@ public static class DashboardApi
         api.MapGet("/dashboards/{id}", (string id, ReportStore store) =>
         {
             var dashboard = Find(store, id);
-            return dashboard is null ? Results.NotFound(new { error = "看板不存在" }) : Results.Ok(dashboard);
+            return dashboard is null ? Results.NotFound(new { error = "报告不存在" }) : Results.Ok(dashboard);
         });
 
         api.MapPost("/dashboards", (DashboardDefinition input, ReportStore store) =>
@@ -125,7 +125,7 @@ public static class DashboardApi
             ParameterOptionsResolver parameterOptions) =>
         {
             var dashboard = Find(context.Store, id);
-            if (dashboard is null) return Results.NotFound(new { error = "看板不存在" });
+            if (dashboard is null) return Results.NotFound(new { error = "报告不存在" });
             return Evaluate(dashboard, canvasId, context.Store, metrics, tables, parameterOptions, ParseCards(cards),
                 refresh == true, context.Tenant?.Id, ParseCrossFilter(xfCard, xfField, xfValue, SplitValues(xfValues)));
         });
@@ -177,7 +177,7 @@ public static class DashboardApi
             ParameterOptionsResolver parameterOptions) =>
         {
             var dashboard = Find(context.Store, id);
-            if (dashboard is null) return Results.NotFound(new { error = "看板不存在" });
+            if (dashboard is null) return Results.NotFound(new { error = "报告不存在" });
 
             var kind = (format ?? "html").Trim().ToLowerInvariant();
             if (kind is not ("html" or "pdf" or "png"))
@@ -367,14 +367,34 @@ public static class DashboardApi
     private static string? ValidateAndNormalize(DashboardDefinition dashboard)
     {
         if (!IdPattern.IsMatch(dashboard.Id ?? ""))
-            return "看板 ID 只能包含字母、数字、下划线和短横线（1-64 位）";
-        if (string.IsNullOrWhiteSpace(dashboard.Name)) return "请填写看板名称";
+            return "报告 ID 只能包含字母、数字、下划线和短横线（1-64 位）";
+        if (string.IsNullOrWhiteSpace(dashboard.Name)) return "请填写报告名称";
 
         dashboard.Name = dashboard.Name.Trim();
         dashboard.Project = ProjectDefaults.Normalize(dashboard.Project);
         dashboard.Description = string.IsNullOrWhiteSpace(dashboard.Description) ? null : dashboard.Description.Trim();
         dashboard.Width = Math.Clamp(Finite(dashboard.Width, 1280), 320, 4000);
         dashboard.Height = Math.Clamp(Finite(dashboard.Height, 800), 240, 4000);
+        var guideIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var guides = new List<DashboardGuide>();
+        foreach (var guide in dashboard.Guides ?? new List<DashboardGuide>())
+        {
+            if (guide is null) continue;
+            var orientation = (guide.Orientation ?? "").Trim().ToLowerInvariant();
+            if (orientation is not ("vertical" or "horizontal")) continue;
+            var guideId = (guide.Id ?? "").Trim();
+            if (!IdPattern.IsMatch(guideId) || !guideIds.Add(guideId))
+                guideId = UniqueId("guide", guideIds);
+            var limit = orientation == "vertical" ? dashboard.Width : dashboard.Height;
+            guides.Add(new DashboardGuide
+            {
+                Id = guideId,
+                Orientation = orientation,
+                Position = Math.Clamp(Finite(guide.Position, 0), 0, limit)
+            });
+            if (guides.Count >= 100) break;
+        }
+        dashboard.Guides = guides;
         dashboard.Background = NormalizeColor(dashboard.Background, "#eef2f6");
         dashboard.BackgroundMode = NormalizeColorMode(dashboard.BackgroundMode);
         dashboard.Params = (dashboard.Params ?? new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase))

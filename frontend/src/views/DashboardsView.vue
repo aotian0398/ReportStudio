@@ -2,8 +2,8 @@
   <div class="rs-page">
     <div class="rs-page-header">
       <div>
-        <h1 class="rs-page-title">{{ $t('看板') }}</h1>
-        <p class="rs-page-subtitle">{{ $t('在一张画布上拖放数字、图表、表格、文本与图片卡片，支持多画布与离线导出。') }}</p>
+        <h1 class="rs-page-title">{{ $t('报告设计器') }}</h1>
+        <p class="rs-page-subtitle">{{ $t('在画布上拖放数字、图表、表格、文本与图片卡片，支持多画布、纸张预设、标尺、辅助线与离线导出。') }}</p>
       </div>
       <div class="rs-page-actions">
         <v-select
@@ -18,7 +18,7 @@
           @update:model-value="onProjectChange"
         />
         <v-btn variant="outlined" prepend-icon="mdi-refresh" :loading="loading" @click="load">{{ $t('刷新') }}</v-btn>
-        <v-btn color="primary" prepend-icon="mdi-plus" @click="openNew">{{ $t('新建看板') }}</v-btn>
+        <v-btn color="primary" prepend-icon="mdi-plus" @click="openNew">{{ $t('新建报告') }}</v-btn>
       </div>
     </div>
 
@@ -28,9 +28,9 @@
 
     <div v-else-if="!filteredDashboards.length" class="dash-empty">
       <v-icon icon="mdi-view-dashboard-outline" size="46" />
-      <div class="dash-empty-title">{{ $t('还没有看板') }}</div>
-      <div class="dash-empty-sub">{{ $t('新建一个画布，把度量值、表格和图片组合成一页驾驶舱。') }}</div>
-      <v-btn color="primary" prepend-icon="mdi-plus" @click="openNew">{{ $t('新建看板') }}</v-btn>
+      <div class="dash-empty-title">{{ $t('还没有报告') }}</div>
+      <div class="dash-empty-sub">{{ $t('新建一个画布，把度量值、表格和图片组合成一页报告。') }}</div>
+      <v-btn color="primary" prepend-icon="mdi-plus" @click="openNew">{{ $t('新建报告') }}</v-btn>
     </div>
 
     <v-row v-else>
@@ -65,10 +65,11 @@
 
     <v-dialog v-model="dialogOpen" max-width="560" persistent>
       <v-card>
-        <v-card-title>{{ $t('新建看板') }}</v-card-title>
+        <v-card-title>{{ $t('新建报告') }}</v-card-title>
         <v-card-text>
-          <v-text-field v-model="form.name" :label="$t('看板名称')" autofocus class="mb-3" />
+          <v-text-field v-model="form.name" :label="$t('报告名称')" autofocus class="mb-3" />
           <v-select v-model="form.project" :items="projectChoices" :label="$t('所属项目')" density="compact" variant="outlined" hide-details class="mb-3" />
+          <v-select v-model="formPreset" :items="paperPresetOptions" :label="$t('纸张预设')" density="compact" variant="outlined" hide-details class="mb-3" />
           <div class="d-flex ga-3">
             <v-text-field v-model.number="form.width" type="number" :label="$t('画布宽度（px）')" class="mb-3" />
             <v-text-field v-model.number="form.height" type="number" :label="$t('画布高度（px）')" class="mb-3" />
@@ -106,6 +107,7 @@ import { foldersFor, inFolder, loadFolders, useFolderFilter } from '../lib/folde
 import { t } from '../i18n'
 import FolderMoveDialog from '../components/FolderMoveDialog.vue'
 import { formatDateTime } from '../lib/format'
+import { CUSTOM_PAPER_KEY, PAPER_PRESETS, findPaperPreset, findPaperPresetKey } from '../lib/paperPresets'
 
 const router = useRouter()
 const loading = ref(true)
@@ -139,6 +141,24 @@ const dialogOpen = ref(false)
 const dialogError = ref('')
 const creating = ref(false)
 const form = ref({ name: '', project: '默认项目', width: 1280, height: 800 })
+
+const paperPresetOptions = computed(() => [
+  { title: t('自定义'), value: CUSTOM_PAPER_KEY },
+  ...PAPER_PRESETS.map((preset) => ({
+    title: `${preset.name} ${t(preset.orientation === 'portrait' ? '纵向' : '横向')}`,
+    value: preset.key,
+  })),
+])
+
+const formPreset = computed({
+  get: () => findPaperPresetKey(form.value.width, form.value.height),
+  set: (key: string) => {
+    const preset = findPaperPreset(key)
+    if (!preset) return
+    form.value.width = preset.width
+    form.value.height = preset.height
+  },
+})
 
 async function load() {
   loading.value = true
@@ -176,7 +196,7 @@ function newId(prefix: string) {
 
 async function create() {
   if (!form.value.name.trim()) {
-    dialogError.value = t('请填写看板名称')
+    dialogError.value = t('请填写报告名称')
     return
   }
   creating.value = true
@@ -218,7 +238,7 @@ function openPreview(id: string) {
 }
 
 async function remove(item: any) {
-  if (!confirm(t('删除看板「{name}」？画布内容会一起删除。', { name: item.name }))) return
+  if (!confirm(t('删除报告「{name}」？画布内容会一起删除。', { name: item.name }))) return
   try {
     await apiFetch(`/api/dashboards/${encodeURIComponent(item.id)}`, { method: 'DELETE' })
     await load()

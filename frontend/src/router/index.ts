@@ -39,12 +39,12 @@ const router = createRouter({
     { path: '/tables', name: 'tables', component: TablesView, meta: { title: '表格', requiresAuth: true } },
     { path: '/templates', name: 'templates', component: TemplatesView, meta: { title: '模板', requiresAuth: true } },
     { path: '/generate', name: 'generate', component: GenerateView, meta: { title: '生成报告', requiresAuth: true } },
-    { path: '/dashboards', name: 'dashboards', component: DashboardsView, meta: { title: '看板', requiresAuth: true } },
+    { path: '/dashboards', name: 'dashboards', component: DashboardsView, meta: { title: '报告设计器', requiresAuth: true } },
     {
       path: '/dashboards/:id',
       name: 'dashboard-designer',
       component: DashboardDesignerView,
-      meta: { title: '看板设计', requiresAuth: true },
+      meta: { title: '报告设计器', requiresAuth: true },
     },
     { path: '/help', name: 'help', component: HelpView, meta: { title: '使用帮助' } },
     {

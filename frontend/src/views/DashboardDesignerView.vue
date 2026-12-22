@@ -13,7 +13,7 @@
 
     <template v-if="dashboard">
       <div class="designer-toolbar" @mouseenter="keepToolbarVisible" @mouseleave="scheduleToolbarHide">
-        <v-btn icon="mdi-arrow-left" variant="text" :title="$t('返回看板列表')" @click="goBack" />
+        <v-btn icon="mdi-arrow-left" variant="text" :title="$t('返回报告列表')" @click="goBack" />
         <div class="designer-title">
           <v-text-field
             v-if="!preview"
@@ -129,40 +129,96 @@
 
         <div ref="workspaceRef" class="designer-workspace" @pointerdown.self="selectCard('')">
           <div
-            class="canvas-frame"
-            :style="{ width: dashboard.width * scale + 'px', height: dashboard.height * scale + 'px' }"
+            class="canvas-stage"
+            :style="{
+              width: rulerOffset + dashboard.width * scale + 'px',
+              height: rulerOffset + dashboard.height * scale + 'px',
+            }"
           >
-            <div ref="canvasRef" class="canvas" :style="canvasStyle" @pointerdown.self="selectCard('')">
+            <template v-if="!preview && showRulers">
+              <div class="ruler-corner" :style="{ width: rulerOffset + 'px', height: rulerOffset + 'px' }" />
               <div
-                v-for="card in currentCanvas?.cards || []"
-                :key="card.id"
-                class="canvas-card"
-                :class="{
-                  selected: card.id === selectedCardId && !preview,
-                  linked: preview && card.linkCanvasId,
-                }"
-                :style="cardBoxStyle(card)"
-                @pointerdown.stop="beginDrag($event, card)"
-                @click.stop="onCardClick(card)"
+                class="ruler ruler-top"
+                :style="{ left: rulerOffset + 'px', width: dashboard.width * scale + 'px', height: rulerOffset + 'px' }"
+                :title="$t('按住拖动到画布创建纵向辅助线')"
+                @pointerdown.stop.prevent="beginRulerGuide($event, 'vertical')"
               >
-                <DashCard
-                  :card="card"
-                  :data="cardData[card.id]"
-                  :preview="preview"
-                  :loading="!!cardLoading[card.id]"
-                  :param-value="paramValue(card)"
-                  @update:param="(value: string) => setParam(card, value)"
-                  @select="(payload) => onCrossSelect(card, payload)"
-                />
+                <svg :width="dashboard.width * scale" :height="rulerOffset" aria-hidden="true">
+                  <g v-for="tick in horizontalTicks" :key="tick.value">
+                    <line :x1="tick.pos" :y1="tick.major ? 8 : 13" :x2="tick.pos" :y2="rulerOffset" />
+                    <text v-if="tick.major" :x="tick.pos + 2" y="9">{{ tick.value }}</text>
+                  </g>
+                </svg>
+              </div>
+              <div
+                class="ruler ruler-left"
+                :style="{ top: rulerOffset + 'px', height: dashboard.height * scale + 'px', width: rulerOffset + 'px' }"
+                :title="$t('按住拖动到画布创建横向辅助线')"
+                @pointerdown.stop.prevent="beginRulerGuide($event, 'horizontal')"
+              >
+                <svg :width="rulerOffset" :height="dashboard.height * scale" aria-hidden="true">
+                  <g v-for="tick in verticalTicks" :key="tick.value">
+                    <line :x1="tick.major ? 8 : 13" :y1="tick.pos" :x2="rulerOffset" :y2="tick.pos" />
+                    <text v-if="tick.major" x="2" :y="tick.pos - 3">{{ tick.value }}</text>
+                  </g>
+                </svg>
+              </div>
+            </template>
 
-                <div v-if="!preview && card.id === selectedCardId" class="handles">
-                  <span
-                    v-for="dir in handles"
-                    :key="dir"
-                    :class="['handle', dir]"
-                    @pointerdown.stop.prevent="beginDrag($event, card, dir)"
+            <div
+              class="canvas-frame"
+              :style="{
+                left: rulerOffset + 'px',
+                top: rulerOffset + 'px',
+                width: dashboard.width * scale + 'px',
+                height: dashboard.height * scale + 'px',
+              }"
+            >
+              <div ref="canvasRef" class="canvas" :style="canvasStyle" @pointerdown.self="selectCard('')">
+                <div
+                  v-for="card in currentCanvas?.cards || []"
+                  :key="card.id"
+                  class="canvas-card"
+                  :class="{
+                    selected: card.id === selectedCardId && !preview,
+                    linked: preview && card.linkCanvasId,
+                  }"
+                  :style="cardBoxStyle(card)"
+                  @pointerdown.stop="beginDrag($event, card)"
+                  @click.stop="onCardClick(card)"
+                >
+                  <DashCard
+                    :card="card"
+                    :data="cardData[card.id]"
+                    :preview="preview"
+                    :loading="!!cardLoading[card.id]"
+                    :param-value="paramValue(card)"
+                    @update:param="(value: string) => setParam(card, value)"
+                    @select="(payload) => onCrossSelect(card, payload)"
                   />
+
+                  <div v-if="!preview && card.id === selectedCardId" class="handles">
+                    <span
+                      v-for="dir in handles"
+                      :key="dir"
+                      :class="['handle', dir]"
+                      @pointerdown.stop.prevent="beginDrag($event, card, dir)"
+                    />
+                  </div>
                 </div>
+              </div>
+
+              <div v-if="!preview && showGuides && (dashboard.guides || []).length" class="guides-layer">
+                <div
+                  v-for="guide in dashboard.guides"
+                  :key="guide.id"
+                  class="guide-line"
+                  :class="[guide.orientation, { active: guide.id === activeGuideId }]"
+                  :style="guideStyle(guide)"
+                  :title="$t('拖动调整位置，双击删除辅助线')"
+                  @pointerdown.stop.prevent="beginGuideDrag($event, guide)"
+                  @dblclick.stop="removeGuide(guide.id)"
+                />
               </div>
             </div>
           </div>
@@ -598,15 +654,42 @@
               <div class="panel-title">{{ $t('画布设置') }}</div>
               <v-text-field v-model="currentCanvas.name" :label="$t('画布名称')" density="compact" variant="outlined" hide-details class="prop-field" @update:model-value="markDirty" />
               <v-checkbox v-model="currentCanvas.isStart" :label="$t('设为起始画布')" density="compact" hide-details @update:model-value="setStartCanvas(currentCanvas)" />
-              <div class="prop-title">{{ $t('看板') }}</div>
+              <div class="prop-title">{{ $t('报告设置') }}</div>
               <v-text-field v-model="dashboard.project" :label="$t('项目')" density="compact" variant="outlined" hide-details class="prop-field" @update:model-value="markDirty" />
+              <v-select v-model="paperPreset" :items="paperPresetOptions" :label="$t('纸张预设')" density="compact" variant="outlined" hide-details class="prop-field" />
               <div class="prop-grid">
                 <v-text-field v-model.number="dashboard.width" type="number" :label="$t('宽度 px')" density="compact" variant="outlined" hide-details @update:model-value="onSizeChange" />
                 <v-text-field v-model.number="dashboard.height" type="number" :label="$t('高度 px')" density="compact" variant="outlined" hide-details @update:model-value="onSizeChange" />
               </div>
+              <div class="panel-hint">{{ $t('纸张尺寸按 96 DPI 换算为像素；选择预设会同时调整画布宽高。') }}</div>
               <v-select v-model="canvasBackgroundMode" :items="colorModeOptions" :label="$t('画布背景模式')" density="compact" variant="outlined" hide-details class="prop-field" />
               <v-text-field v-model="dashboard.background" type="color" :label="$t('画布背景色')" :disabled="canvasBackgroundMode !== 'custom'" density="compact" variant="outlined" hide-details class="prop-field" @update:model-value="markDirty" />
-              <div class="panel-hint">{{ $t('画布大小与背景对整张看板生效；卡片坐标相对画布左上角。') }}</div>
+              <div class="panel-hint">{{ $t('画布大小与背景对整份报告生效；卡片坐标相对画布左上角。') }}</div>
+              <div class="prop-title">{{ $t('标尺与辅助线') }}</div>
+              <div class="prop-grid">
+                <v-checkbox v-model="showRulers" :label="$t('显示标尺')" density="compact" hide-details />
+                <v-checkbox v-model="showGuides" :label="$t('显示辅助线')" density="compact" hide-details />
+              </div>
+              <div class="d-flex ga-2 mb-2">
+                <v-btn size="small" variant="tonal" prepend-icon="mdi-plus" @click="addGuide('vertical')">{{ $t('纵向辅助线') }}</v-btn>
+                <v-btn size="small" variant="tonal" prepend-icon="mdi-plus" @click="addGuide('horizontal')">{{ $t('横向辅助线') }}</v-btn>
+              </div>
+              <div v-if="dashboard.guides?.length" class="guide-list mb-2">
+                <div v-for="guide in dashboard.guides" :key="guide.id" class="guide-row">
+                  <span class="guide-kind">{{ guide.orientation === 'vertical' ? $t('纵向') : $t('横向') }}</span>
+                  <v-text-field
+                    :model-value="guide.position"
+                    type="number"
+                    density="compact"
+                    variant="outlined"
+                    hide-details
+                    class="guide-input"
+                    @update:model-value="(value) => setGuidePosition(guide, value)"
+                  />
+                  <v-btn icon="mdi-delete-outline" size="x-small" variant="text" color="error" :title="$t('删除辅助线')" @click="removeGuide(guide.id)" />
+                </div>
+              </div>
+              <div v-else class="panel-hint">{{ $t('也可以按住标尺拖入画布创建辅助线；拖动辅助线调整位置，双击删除。') }}</div>
               <v-btn
                 v-if="dashboard.canvases.length > 1"
                 size="small"
@@ -646,6 +729,7 @@ import LocaleSwitcher from '../components/LocaleSwitcher.vue'
 import { locale, t } from '../i18n'
 import { useUiStore } from '../stores/ui'
 import { ALL_VALUE, parameterOptionTitle } from '../lib/parameters'
+import { CUSTOM_PAPER_KEY, PAPER_PRESETS, findPaperPreset, findPaperPresetKey } from '../lib/paperPresets'
 import { dependentParameterNames } from '../lib/parameterDeps'
 import {
   COLOR_MODE_OPTIONS,
@@ -720,6 +804,11 @@ const workspaceRef = ref<HTMLElement | null>(null)
 const canvasRef = ref<HTMLElement | null>(null)
 const imageInput = ref<HTMLInputElement | null>(null)
 const scale = ref(1)
+const showRulers = ref(true)
+const showGuides = ref(true)
+const activeGuideId = ref('')
+const RULER_SIZE = 24
+const rulerOffset = computed(() => (!preview.value && showRulers.value ? RULER_SIZE : 0))
 const snack = ref(false)
 const snackText = ref('')
 
@@ -1026,6 +1115,218 @@ const pointColumnOptions = computed(() => {
   return Array.from(new Set(names.filter(Boolean)))
 })
 
+const paperPresetOptions = computed(() => [
+  { title: t('自定义'), value: CUSTOM_PAPER_KEY },
+  ...PAPER_PRESETS.map((preset) => ({
+    title: `${preset.name} ${t(preset.orientation === 'portrait' ? '纵向' : '横向')}`,
+    value: preset.key,
+  })),
+])
+
+const paperPreset = computed({
+  get: () => (dashboard.value ? findPaperPresetKey(dashboard.value.width, dashboard.value.height) : CUSTOM_PAPER_KEY),
+  set: (key: string) => {
+    const preset = findPaperPreset(key)
+    if (!preset || !dashboard.value) return
+    dashboard.value.width = preset.width
+    dashboard.value.height = preset.height
+    onSizeChange()
+  },
+})
+
+function buildRulerTicks(size: number, zoom: number) {
+  const steps = [1, 2, 5, 10, 20, 25, 50, 100, 200, 250, 500, 1000, 2000, 4000]
+  let major = steps[steps.length - 1]
+  for (const step of steps) {
+    if (step * zoom >= 48) {
+      major = step
+      break
+    }
+  }
+  const minor = major / 5
+  const ticks: { value: number; pos: number; major: boolean }[] = []
+  for (let base = 0; base <= size + 0.001; base += major) {
+    ticks.push({ value: base, pos: base * zoom, major: true })
+    for (let index = 1; index < 5; index++) {
+      const value = base + minor * index
+      if (value > size) break
+      ticks.push({ value, pos: value * zoom, major: false })
+    }
+  }
+  return ticks
+}
+
+const horizontalTicks = computed(() =>
+  dashboard.value ? buildRulerTicks(dashboard.value.width, scale.value) : [],
+)
+const verticalTicks = computed(() =>
+  dashboard.value ? buildRulerTicks(dashboard.value.height, scale.value) : [],
+)
+
+function guideLimit(orientation: string) {
+  if (!dashboard.value) return 0
+  return orientation === 'vertical' ? Number(dashboard.value.width) || 0 : Number(dashboard.value.height) || 0
+}
+
+function ensureGuides() {
+  if (!dashboard.value) return []
+  if (!Array.isArray(dashboard.value.guides)) dashboard.value.guides = []
+  return dashboard.value.guides
+}
+
+function guideStyle(guide: any) {
+  return guide.orientation === 'vertical'
+    ? { left: guide.position * scale.value + 'px' }
+    : { top: guide.position * scale.value + 'px' }
+}
+
+function clampGuides() {
+  if (!dashboard.value) return
+  for (const guide of ensureGuides()) {
+    const limit = guideLimit(guide.orientation)
+    guide.position = Math.round(Math.max(0, Math.min(Number(guide.position) || 0, limit)) * 10) / 10
+  }
+}
+
+function guidePositionFromClient(
+  orientation: string,
+  clientX: number,
+  clientY: number,
+  offset = 0,
+) {
+  const rect = canvasRef.value?.getBoundingClientRect()
+  if (!rect || !dashboard.value) return 0
+  const raw = orientation === 'vertical'
+    ? (clientX - rect.left) / scale.value
+    : (clientY - rect.top) / scale.value
+  const value = (Number.isFinite(raw) ? raw : 0) - offset
+  return Math.round(Math.max(0, Math.min(value, guideLimit(orientation))) * 10) / 10
+}
+
+function addGuide(orientation: 'vertical' | 'horizontal') {
+  if (!dashboard.value || preview.value) return
+  const guides = ensureGuides()
+  if (guides.length >= 100) return
+  guides.push({
+    id: newId('guide'),
+    orientation,
+    position: Math.round(guideLimit(orientation) / 2),
+  })
+  markDirty()
+}
+
+function removeGuide(id: string) {
+  if (!dashboard.value) return
+  const guides = ensureGuides()
+  const index = guides.findIndex((guide: any) => guide.id === id)
+  if (index >= 0) {
+    guides.splice(index, 1)
+    markDirty()
+  }
+}
+
+function setGuidePosition(guide: any, value: unknown) {
+  const position = Number(value)
+  if (!Number.isFinite(position)) return
+  guide.position = Math.round(Math.max(0, Math.min(position, guideLimit(guide.orientation))) * 10) / 10
+  markDirty()
+}
+
+type GuideDragState = {
+  orientation: 'vertical' | 'horizontal'
+  guide: any | null
+  startX: number
+  startY: number
+  offset: number
+}
+let guideDrag: GuideDragState | null = null
+
+function beginRulerGuide(event: PointerEvent, orientation: 'vertical' | 'horizontal') {
+  if (preview.value || event.button !== 0 || !dashboard.value) return
+  guideDrag = { orientation, guide: null, startX: event.clientX, startY: event.clientY, offset: 0 }
+  activeGuideId.value = ''
+  window.addEventListener('pointermove', onGuidePointerMove)
+  window.addEventListener('pointerup', onGuidePointerUp, { once: true })
+}
+
+function beginGuideDrag(event: PointerEvent, guide: any) {
+  if (preview.value || event.button !== 0 || !dashboard.value) return
+  const orientation = guide.orientation === 'horizontal' ? 'horizontal' : 'vertical'
+  const pointer = guidePositionFromClient(orientation, event.clientX, event.clientY)
+  guideDrag = {
+    orientation,
+    guide,
+    startX: event.clientX,
+    startY: event.clientY,
+    offset: pointer - Number(guide.position || 0),
+  }
+  activeGuideId.value = guide.id
+  window.addEventListener('pointermove', onGuidePointerMove)
+  window.addEventListener('pointerup', onGuidePointerUp, { once: true })
+}
+
+function onGuidePointerMove(event: PointerEvent) {
+  const state = guideDrag
+  if (!state || !dashboard.value) return
+  if (!state.guide) {
+    if (Math.abs(event.clientX - state.startX) < 4 && Math.abs(event.clientY - state.startY) < 4) return
+    const guides = ensureGuides()
+    state.guide = {
+      id: newId('guide'),
+      orientation: state.orientation,
+      position: guidePositionFromClient(state.orientation, event.clientX, event.clientY),
+    }
+    guides.push(state.guide)
+    activeGuideId.value = state.guide.id
+    markDirty()
+    return
+  }
+  state.guide.position = guidePositionFromClient(
+    state.orientation,
+    event.clientX,
+    event.clientY,
+    state.offset,
+  )
+  markDirty()
+}
+
+function onGuidePointerUp(event: PointerEvent) {
+  const state = guideDrag
+  if (state?.guide) {
+    state.guide.position = guidePositionFromClient(
+      state.orientation,
+      event.clientX,
+      event.clientY,
+      state.offset,
+    )
+    markDirty()
+  }
+  guideDrag = null
+  activeGuideId.value = ''
+  window.removeEventListener('pointermove', onGuidePointerMove)
+}
+
+function snapToGuide(target: number, guides: number[], threshold = 4): number | null {
+  let best: number | null = null
+  let distance = threshold
+  for (const guide of guides) {
+    const diff = Math.abs(guide - target)
+    if (diff <= distance) {
+      distance = diff
+      best = guide
+    }
+  }
+  return best
+}
+
+function guidePositions(orientation: 'vertical' | 'horizontal'): number[] {
+  if (!showGuides.value) return []
+  return (dashboard.value?.guides || [])
+    .filter((guide: any) => guide.orientation === orientation)
+    .map((guide: any) => Number(guide.position))
+    .filter((position: number) => Number.isFinite(position))
+}
+
 const canvasStyle = computed(() => {
   const dash = dashboard.value
   if (!dash) return {}
@@ -1201,6 +1502,7 @@ function setStartCanvas(canvas: any) {
 function onSizeChange() {
   dashboard.value.width = Math.max(320, Math.min(4000, Number(dashboard.value.width) || 1280))
   dashboard.value.height = Math.max(240, Math.min(4000, Number(dashboard.value.height) || 800))
+  clampGuides()
   markDirty()
   nextTick(fitCanvas)
 }
@@ -1223,6 +1525,7 @@ async function load() {
       apiFetch<any>(`/api/dashboards/${encodeURIComponent(route.params.id as string)}`),
       apiFetch<any>('/api/state'),
     ])
+    if (!Array.isArray(def.guides)) def.guides = []
     dashboard.value = def
     state.value = appState
     selectedCanvasId.value = def.canvases?.find((c: any) => c.isStart)?.id || def.canvases?.[0]?.id || ''
@@ -1230,7 +1533,7 @@ async function load() {
     fitCanvas()
     await loadData(undefined, true)
   } catch (e: any) {
-    notify(e?.message || t('加载看板失败'))
+    notify(e?.message || t('加载报告失败'))
   } finally {
     loading.value = false
     await nextTick()
@@ -1375,6 +1678,7 @@ async function save(silent = false) {
       method: 'POST',
       body: JSON.stringify(dashboard.value),
     })
+    if (!Array.isArray(saved.guides)) saved.guides = []
     dashboard.value = saved
     if (!saved.canvases.some((c: any) => c.id === selectedCanvasId.value)) {
       selectedCanvasId.value = saved.canvases[0]?.id || ''
@@ -1640,26 +1944,64 @@ function onDragMove(event: PointerEvent) {
   const dash = dashboard.value
   const snap = (value: number) => Math.round(value / 4) * 4
   const card = state.card
+  const vGuides = guidePositions('vertical')
+  const hGuides = guidePositions('horizontal')
 
   if (!state.dir) {
-    card.x = Math.max(0, Math.min(snap(state.ox + dx), dash.width - card.w))
-    card.y = Math.max(0, Math.min(snap(state.oy + dy), dash.height - card.h))
+    let nx = snap(state.ox + dx)
+    let ny = snap(state.oy + dy)
+    let deltaX: number | null = null
+    let deltaY: number | null = null
+    for (const offset of [0, card.w]) {
+      const guide = snapToGuide(nx + offset, vGuides)
+      if (guide !== null) {
+        const delta = guide - (nx + offset)
+        if (deltaX === null || Math.abs(delta) < Math.abs(deltaX)) deltaX = delta
+      }
+    }
+    for (const offset of [0, card.h]) {
+      const guide = snapToGuide(ny + offset, hGuides)
+      if (guide !== null) {
+        const delta = guide - (ny + offset)
+        if (deltaY === null || Math.abs(delta) < Math.abs(deltaY)) deltaY = delta
+      }
+    }
+    if (deltaX !== null) nx += deltaX
+    if (deltaY !== null) ny += deltaY
+    card.x = Math.max(0, Math.min(nx, dash.width - card.w))
+    card.y = Math.max(0, Math.min(ny, dash.height - card.h))
   } else {
     if (state.dir.includes('e')) {
       card.w = Math.max(80, Math.min(snap(state.ow + dx), dash.width - card.x))
+      const guide = snapToGuide(card.x + card.w, vGuides)
+      if (guide !== null && guide >= card.x + 80) card.w = Math.min(guide - card.x, dash.width - card.x)
     }
     if (state.dir.includes('s')) {
       card.h = Math.max(60, Math.min(snap(state.oh + dy), dash.height - card.y))
+      const guide = snapToGuide(card.y + card.h, hGuides)
+      if (guide !== null && guide >= card.y + 60) card.h = Math.min(guide - card.y, dash.height - card.y)
     }
     if (state.dir.includes('w')) {
       const nextX = Math.max(0, Math.min(snap(state.ox + dx), state.ox + state.ow - 80))
       card.x = nextX
       card.w = state.ow + (state.ox - nextX)
+      const guide = snapToGuide(card.x, vGuides)
+      if (guide !== null && guide <= card.x + card.w - 80) {
+        const newX = Math.max(0, guide)
+        card.w = card.x + card.w - newX
+        card.x = newX
+      }
     }
     if (state.dir.includes('n')) {
       const nextY = Math.max(0, Math.min(snap(state.oy + dy), state.oy + state.oh - 60))
       card.y = nextY
       card.h = state.oh + (state.oy - nextY)
+      const guide = snapToGuide(card.y, hGuides)
+      if (guide !== null && guide <= card.y + card.h - 60) {
+        const newY = Math.max(0, guide)
+        card.h = card.y + card.h - newY
+        card.y = newY
+      }
     }
   }
   dirty.value = true
@@ -1688,8 +2030,9 @@ function fitCanvas() {
   const el = workspaceRef.value
   const dash = dashboard.value
   if (!el || !dash) return
-  const availableW = Math.max(200, el.clientWidth - 72)
-  const availableH = Math.max(160, el.clientHeight - 72)
+  const chrome = rulerOffset.value + 72
+  const availableW = Math.max(200, el.clientWidth - chrome)
+  const availableH = Math.max(160, el.clientHeight - chrome)
   const next = Math.min(availableW / dash.width, availableH / dash.height, 1)
   scale.value = Math.max(0.2, Math.floor(next * 100) / 100)
 }
@@ -1772,6 +2115,10 @@ onBeforeRouteLeave(() => {
   if (dirty.value && !confirm(t('有未保存的修改，确定离开？'))) return false
 })
 
+watch(showRulers, () => {
+  nextTick(fitCanvas)
+})
+
 onMounted(() => {
   load()
   window.addEventListener('keydown', onKeydown)
@@ -1783,6 +2130,7 @@ onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKeydown)
   window.removeEventListener('resize', onResize)
   window.removeEventListener('beforeunload', beforeUnload)
+  window.removeEventListener('pointermove', onGuidePointerMove)
   if (dataTimer) clearTimeout(dataTimer)
   clearToolbarTimer()
 })
@@ -1976,9 +2324,13 @@ onBeforeUnmount(() => {
   background-size: 18px 18px;
 }
 
-.canvas-frame {
+.canvas-stage {
   position: relative;
   flex: 0 0 auto;
+}
+
+.canvas-frame {
+  position: absolute;
 }
 
 .canvas {
@@ -1986,6 +2338,125 @@ onBeforeUnmount(() => {
   overflow: hidden;
   border-radius: 12px;
   box-shadow: 0 0 0 1px var(--rs-border-lighter), 0 12px 32px rgba(var(--rs-ink-900-rgb), 0.12);
+}
+
+.ruler-corner {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 3;
+  background: var(--rs-surface);
+  border-right: 1px solid var(--rs-border-light);
+  border-bottom: 1px solid var(--rs-border-light);
+}
+
+.ruler {
+  position: absolute;
+  z-index: 2;
+  overflow: hidden;
+  background: var(--rs-surface);
+  user-select: none;
+  touch-action: none;
+}
+
+.ruler-top {
+  top: 0;
+  border-bottom: 1px solid var(--rs-border-light);
+  cursor: col-resize;
+}
+
+.ruler-left {
+  left: 0;
+  border-right: 1px solid var(--rs-border-light);
+  cursor: row-resize;
+}
+
+.ruler svg {
+  display: block;
+}
+
+.ruler line {
+  stroke: var(--rs-border);
+  stroke-width: 1;
+  shape-rendering: crispEdges;
+}
+
+.ruler text {
+  font-size: 9px;
+  fill: var(--rs-text-secondary);
+  user-select: none;
+}
+
+.guides-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 10000;
+  pointer-events: none;
+}
+
+.guide-line {
+  position: absolute;
+  pointer-events: auto;
+  touch-action: none;
+}
+
+.guide-line.vertical {
+  top: 0;
+  bottom: 0;
+  width: 9px;
+  margin-left: -4px;
+  cursor: col-resize;
+}
+
+.guide-line.horizontal {
+  left: 0;
+  right: 0;
+  height: 9px;
+  margin-top: -4px;
+  cursor: row-resize;
+}
+
+.guide-line::after {
+  content: '';
+  position: absolute;
+  background: var(--rs-danger);
+}
+
+.guide-line.vertical::after {
+  top: 0;
+  bottom: 0;
+  left: 4px;
+  width: 1px;
+}
+
+.guide-line.horizontal::after {
+  top: 4px;
+  right: 0;
+  left: 0;
+  height: 1px;
+}
+
+.guide-line:hover::after,
+.guide-line.active::after {
+  background: var(--rs-primary-active);
+}
+
+.guide-row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  margin-bottom: 6px;
+}
+
+.guide-kind {
+  flex: 0 0 34px;
+  font-size: 12px;
+  color: var(--rs-text-secondary);
+}
+
+.guide-input {
+  flex: 1 1 auto;
+  margin: 0;
 }
 
 .canvas-card {

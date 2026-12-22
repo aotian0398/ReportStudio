@@ -27,9 +27,9 @@ It is deliberately not an exploratory BI tool. It focuses on metric governance, 
 | --- | --- |
 | ![Data sources](docs/images/datasources.png) | ![Metrics](docs/images/metrics.png) |
 
-| Dashboard designer (number, chart, table and text cards) | Exported offline HTML |
+| Report designer (number, chart, table and text cards) | Exported offline HTML |
 | --- | --- |
-| ![Dashboard designer](docs/images/dashboard-designer.png) | ![Dashboard export](docs/images/dashboard-export.png) |
+| ![Report designer](docs/images/dashboard-designer.png) | ![Report export](docs/images/dashboard-export.png) |
 
 **A generated Word report (first page)**
 
@@ -46,7 +46,7 @@ The report above was generated from the bundled sample template (DOCX → PDF �
 | Metrics | Sum, count, distinct count, average, min / max, concat, first / last; filters, grouping into series, derived expressions (27+ functions), SQL metrics |
 | Tables | Detail and grouped summary tables, multi-source joins, tables built on other tables, SQL mode, expression columns, totals rows, previous-period / year-on-year comparison columns, column widths and order, conditional colouring |
 | Report delivery | Word tags, table loops and native charts; HTML; PPTX; conditional prefixes and suffixes, conditional font colour, snapshot comparison |
-| Dashboards | Multiple canvases, 6 card types, 13 chart types, parameter input cards, cross-chart filtering (multi-select, across canvases), offline HTML / PDF / PNG export |
+| Report designer | Multiple canvases, 6 card types, 13 chart types, parameter input cards, cross-chart filtering (multi-select, across canvases), paper presets, rulers and guides, offline HTML / PDF / PNG export |
 | Automation | Schedules (daily / weekly / monthly: generate a report and deliver it by email or WeCom), metric threshold alerts (including period comparisons) |
 | Enterprise | Multi-tenancy, projects and folders, project-level parameters, row-level security, platform users and API keys, rate limiting, job and snapshot history |
 | Interface | Vue 3 + Vuetify, light / dark / system themes, accent colours, optional "liquid glass" skin |
@@ -60,7 +60,7 @@ Project (optionally organised in folders)
   ├─ Metric       An aggregation over a data source: sum / count / avg / …, with filters, grouping or expressions
   ├─ Table        A detail or grouped result set; templates and dashboards share the same definition
   ├─ Template     Word / PPTX / HTML; tags reference metrics, tables, parameters and snapshots
-  ├─ Dashboard    Cards on one or more canvases; exported as HTML / PDF / PNG
+  ├─ Report       Cards on one or more canvases; exported as HTML / PDF / PNG
   ├─ Schedule     Generate and deliver a report on a daily / weekly / monthly rhythm
   └─ Alert        Watch one scalar metric and notify when it crosses a threshold
 ```
@@ -232,9 +232,11 @@ Adding a database type means implementing `IDatabaseProvider` and `ISqlDialect` 
 
 Every successful render stores the metrics and tables it used as a snapshot, filed by reporting period (day, week, month, quarter, year or a custom range). Later reports can refer to earlier periods with `{{prev:…}}` and `{{yoy:…}}` tags even after the source files have been replaced, and table definitions can append `_上期` and `_同比` comparison columns. When no matching snapshot exists, the tag renders empty and the job reports a warning instead of inventing a number.
 
-## Dashboards
+## Report designer
 
-A dashboard is a free canvas of number, chart, table, text, image and parameter-input cards, with several canvases linked by card clicks. Chart types: bar, horizontal bar, line, area, pie, donut, scatter, bubble, waterfall, funnel, gauge, treemap and heatmap. Charts are drawn as static SVG without a browser-side chart library, so the offline HTML, PDF and PNG exports match what is on screen. Clicking a bar, a pie slice or a heatmap cell filters the other cards on the canvas.
+The report designer is a free canvas of number, chart, table, text, image and parameter-input cards, with several canvases linked by card clicks. Chart types: bar, horizontal bar, line, area, pie, donut, scatter, bubble, waterfall, funnel, gauge, treemap and heatmap. Charts are drawn as static SVG without a browser-side chart library, so the offline HTML, PDF and PNG exports match what is on screen. Clicking a bar, a pie slice or a heatmap cell filters the other cards on the canvas.
+
+Canvas paper presets include A4 / A3 / A5 / B4 / B5 / Letter / Legal in portrait and landscape (converted to pixels at 96 DPI, e.g. A4 portrait 794×1123), and custom width / height is still available. While editing, rulers appear above and to the left of the canvas; drag from a ruler onto the canvas to create guides, or add, edit and delete them in the right panel. Cards snap to guides when dragged or resized. Guide lines are stored in the report's `guides` field and are hidden in preview and exports.
 
 Bar, horizontal bar, line and area charts support multiple series: either pick several grouped-series metrics, or pick several numeric value columns from a table sharing one category column. Multi-series charts use the card colour plus the palette cycle, draw a wrapping legend controlled by the Legend toggle, align categories by union (missing values filled with 0), and keep the single-series layout unchanged when only one metric or column is selected.
 
@@ -246,7 +248,7 @@ X-axis category labels on bar, line, area, waterfall and heatmap cards are contr
 
 ## Languages and internationalization
 
-The web UI supports Simplified Chinese and English. A language switcher is available on the login / register pages, in the top header after signing in, in the theme settings drawer and in the dashboard designer toolbar. The selection applies immediately and is persisted in `localStorage` under `rs-ui-locale`; Vuetify's built-in labels and date/number formatting follow the same locale.
+The web UI supports Simplified Chinese and English. A language switcher is available on the login / register pages, in the top header after signing in, in the theme settings drawer and in the report designer toolbar. The selection applies immediately and is persisted in `localStorage` under `rs-ui-locale`; Vuetify's built-in labels and date/number formatting follow the same locale.
 
 To add another language, create `frontend/src/i18n/locales/<code>.ts` (for example `ja-JP.ts`) with the same shape as `en-US.ts`:
 

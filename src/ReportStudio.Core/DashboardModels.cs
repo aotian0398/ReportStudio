@@ -23,6 +23,9 @@ public sealed class DashboardDefinition : IDefinition
 
     public string Background { get; set; } = "#eef2f6";
 
+    /// <summary>Designer-only draggable alignment guides, in canvas pixels.</summary>
+    public List<DashboardGuide> Guides { get; set; } = new();
+
     /// <summary>theme | primary | custom; null keeps the legacy value-based inference.</summary>
     public string? BackgroundMode { get; set; }
 
@@ -36,6 +39,14 @@ public sealed class DashboardDefinition : IDefinition
     [JsonIgnore]
     public DashboardCanvas? StartCanvas =>
         Canvases?.FirstOrDefault(c => c.IsStart) ?? Canvases?.FirstOrDefault();
+}
+
+public sealed class DashboardGuide
+{
+    public string Id { get; set; } = "";
+    /// <summary>vertical (x position) | horizontal (y position).</summary>
+    public string Orientation { get; set; } = "vertical";
+    public double Position { get; set; }
 }
 
 public sealed class DashboardCanvas

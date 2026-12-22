@@ -3,7 +3,7 @@
     <div class="rs-page-header">
       <div>
         <h1 class="rs-page-title">{{ $t('项目管理') }}</h1>
-        <p class="rs-page-subtitle"> {{ $t('按项目组织数据源、度量值、表格、模板与看板。删除项目时，里面的内容会移到「默认项目」。') }} </p>
+        <p class="rs-page-subtitle"> {{ $t('按项目组织数据源、度量值、表格、模板与报告设计器。删除项目时，里面的内容会移到「默认项目」。') }} </p>
       </div>
       <div class="rs-page-actions">
         <v-btn variant="outlined" prepend-icon="mdi-refresh" :loading="loading" @click="load">{{ $t('刷新') }}</v-btn>
@@ -40,7 +40,7 @@
               <v-chip size="x-small" variant="tonal">{{ $t('度量值') }} {{ project.metrics }}</v-chip>
               <v-chip size="x-small" variant="tonal">{{ $t('表格') }} {{ project.tables }}</v-chip>
               <v-chip size="x-small" variant="tonal">{{ $t('模板') }} {{ project.templates }}</v-chip>
-              <v-chip size="x-small" variant="tonal">{{ $t('看板') }} {{ project.dashboards }}</v-chip>
+              <v-chip size="x-small" variant="tonal">{{ $t('报告设计器') }} {{ project.dashboards }}</v-chip>
             <v-chip size="x-small" variant="tonal">{{ $t('参数') }} {{ project.parameters }}</v-chip>
             <v-chip size="x-small" variant="tonal">{{ $t('定时') }} {{ project.schedules }}</v-chip>
             <v-chip size="x-small" variant="tonal">{{ $t('告警') }} {{ project.alerts }}</v-chip>
@@ -72,7 +72,7 @@
           <v-text-field v-model="form.name" :label="$t('项目名称')" class="mb-3" :disabled="form.isDefault" />
           <v-textarea v-model="form.description" :label="$t('说明（可选）')" rows="3" />
           <v-alert v-if="formError" type="error" variant="tonal" class="mt-3">{{ formError }}</v-alert>
-          <v-alert v-if="editingId && !form.isDefault" type="info" variant="tonal" density="compact" class="mt-3"> {{ $t('改名后，这个项目下的数据源 / 度量值 / 表格 / 模板 / 看板会一起迁移到新名字。') }} </v-alert>
+          <v-alert v-if="editingId && !form.isDefault" type="info" variant="tonal" density="compact" class="mt-3"> {{ $t('改名后，这个项目下的数据源 / 度量值 / 表格 / 模板 / 报告设计器会一起迁移到新名字。') }} </v-alert>
         </v-card-text>
         <v-card-actions>
           <v-spacer />
@@ -85,7 +85,7 @@
       <v-card>
         <v-card-title>{{ $t('项目参数 ·') }} {{ paramProject?.name }}</v-card-title>
         <v-card-text>
-          <div class="text-caption rs-muted mb-3"> {{ $t('数据源 / 度量值 / 表格的 SQL 用') }} <code v-pre>{{p:参数名}}</code> {{ $t('引用这里的参数；类型决定 SQL 里的写法与看板输入控件。') }} </div>
+          <div class="text-caption rs-muted mb-3"> {{ $t('数据源 / 度量值 / 表格的 SQL 用') }} <code v-pre>{{p:参数名}}</code> {{ $t('引用这里的参数；类型决定 SQL 里的写法与报告设计器输入控件。') }} </div>
           <v-table v-if="params.length" density="compact">
             <thead>
               <tr><th>{{ $t('参数名') }}</th><th>{{ $t('类型') }}</th><th>{{ $t('默认值') }}</th><th>{{ $t('选项') }}</th><th>{{ $t('说明') }}</th><th /></tr>
