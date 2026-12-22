@@ -139,6 +139,7 @@
               <td class="text-medium-emphasis">
                 {{ m.groupBy || $t('暂无') }}
                 <span v-if="m.format" class="d-block text-caption">{{ m.format }}</span>
+                <span v-if="m.unit" class="d-block text-caption">{{ $t('单位：{unit}', { unit: m.unit }) }}</span>
               </td>
               <td>
                 <div class="rs-row-actions">
@@ -192,6 +193,7 @@
             />
             <v-select v-model="form.project" :items="projectChoices" :label="$t('所属项目')" density="compact" variant="outlined" hide-details class="mb-2" />
             <v-text-field v-model="form.format" :label="$t('输出格式（可选）')" placeholder="#,##0.00 / 0.00%" class="mb-2" />
+            <v-text-field v-model="form.unit" :label="$t('单位（可选）')" placeholder="台 / 项" maxlength="30" class="mb-2" />
           </div>
 
           <template v-if="mode === 'base'">
@@ -705,6 +707,7 @@ const form = ref<any>({
   field: '',
   groupBy: '',
   format: '',
+  unit: '',
   description: '',
   expression: '',
   sql: '',
@@ -829,6 +832,7 @@ function openNew() {
     field: '',
     groupBy: '',
     format: '',
+    unit: '',
     description: '',
     expression: '',
     sql: '',
@@ -861,6 +865,7 @@ function openEdit(m: any) {
     field: m.field || '',
     groupBy: m.groupBy || '',
     format: m.format || '',
+    unit: m.unit || '',
     description: m.description || '',
     expression: m.expression || '',
     sql: m.sql || '',
@@ -932,7 +937,7 @@ function buildPayload(): any {
     project: (form.value.project || '默认项目').trim(),
     description: form.value.description?.trim() || '',
     format: form.value.format?.trim() || null,
-    unit: null,
+    unit: form.value.unit?.trim() || null,
     filters: (form.value.filters || [])
       .filter((f: any) => f && f.field)
       .map((f: any) => ({ field: f.field, operator: f.operator || '=', value: f.value || '' })),

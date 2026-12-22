@@ -165,7 +165,7 @@ Open <http://localhost:5188>; runtime data is stored in the named volume `report
 ## Using it
 
 1. **Data source.** Upload an `.xlsx` file (or connect a database, write SQL over other data sources, or type a small table by hand), choose the sheet and header row, and preview the data.
-2. **Metric.** Choose a data source and an aggregation, with optional filters. For ratios, use a derived metric such as `[m_pass] / [m_total]`.
+2. **Metric.** Choose a data source and an aggregation, with optional filters. For ratios, use a derived metric such as `[m_pass] / [m_total]`. Each metric can also set an optional unit (e.g. `台`), shown beside its current value and on number cards; format controls the number only. The sample metrics are seeded with units such as `台` for 送检总数.
 3. **Table** (optional). Build a filtered detail list or a grouped summary that several templates can reuse.
 4. **Template.** Prepare a Word, HTML or PowerPoint file with tags, upload it, and run **扫描** (Scan) to check that every tag resolves.
 5. **Generate.** Pick a template, choose the output formats (DOCX / PDF / PPTX / HTML), fill in the parameters and submit. Reports render in the background; previews and downloads use signed links that expire.

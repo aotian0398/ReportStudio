@@ -110,6 +110,7 @@
               <li><code>count</code> {{ $t('计数、去重计数；') }}<code>sum</code> {{ $t('求和；') }}<code>avg</code> {{ $t('平均。') }}</li>
               <li><code>min</code> / <code>max</code> {{ $t('最值；') }}<code>concat</code> {{ $t('串接；') }}<code>first</code> / <code>last</code> {{ $t('首末条。') }}</li>
               <li>{{ $t('每个度量值可以带筛选条件，例如只统计「检测结论 = 合格」的行。') }}</li>
+              <li>{{ $t('度量值可填「单位（可选）」（如 台、项），显示在列表当前值和看板数字卡片右侧；输出格式控制数字格式，单位单独保存。样例数据的「送检总数」等单位来自内置 SampleSeeder。') }}</li>
             </ul>
 
             <h3>{{ $t('分组与序列') }}</h3>

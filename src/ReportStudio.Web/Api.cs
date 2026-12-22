@@ -688,6 +688,7 @@ public static class ApiEndpoints
             }
 
             input.Project = ProjectDefaults.Normalize(input.Project);
+            input.Unit = string.IsNullOrWhiteSpace(input.Unit) ? null : input.Unit.Trim();
             store.Save(input);
             return Results.Ok(input);
         });
