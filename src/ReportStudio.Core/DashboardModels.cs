@@ -17,9 +17,12 @@ public sealed class DashboardDefinition : IDefinition
 
     public string? Description { get; set; }
 
-    /// <summary>Canvas size in CSS pixels.</summary>
+    /// <summary>Canvas size in CSS pixels. Unit only controls editor/ruler display (px | mm).</summary>
     public double Width { get; set; } = 1280;
     public double Height { get; set; } = 800;
+
+    /// <summary>Display/editing unit for canvas rulers and geometry fields: px | mm.</summary>
+    public string Unit { get; set; } = "px";
 
     public string Background { get; set; } = "#eef2f6";
 
@@ -64,6 +67,8 @@ public sealed class DashboardCard
     public string Id { get; set; } = "";
     public string Type { get; set; } = "metric";
     public string Title { get; set; } = "";
+    /// <summary>Card title alignment: left | center | right.</summary>
+    public string TitleAlign { get; set; } = "left";
 
     public double X { get; set; }
     public double Y { get; set; }
@@ -113,6 +118,10 @@ public sealed class DashboardCard
 
     // chart card
     public bool ShowLegend { get; set; } = true;
+    /// <summary>auto | top | right | bottom | left. Auto keeps the legacy behaviour.</summary>
+    public string LegendPosition { get; set; } = "auto";
+    /// <summary>Distance in CSS px between the legend and the card border.</summary>
+    public double LegendOffset { get; set; } = 6;
     public bool ShowValues { get; set; }
     /// <summary>X-axis category labels to skip after each shown label; 0 (default) shows every label.</summary>
     public int XAxisSkip { get; set; }
@@ -129,6 +138,11 @@ public sealed class DashboardCard
 
     /// <summary>How many leading columns stay visible when the table card scrolls sideways.</summary>
     public int FreezeColumns { get; set; }
+
+    /// <summary>Table card column names hidden by the “show columns” checkboxes.</summary>
+    public List<string> HiddenColumns { get; set; } = new();
+    /// <summary>Table cell / header alignment: left | center | right.</summary>
+    public string CellAlign { get; set; } = "left";
 
     /// <summary>Second dimension column (heatmap rows / series).</summary>
     public string? SeriesColumn { get; set; }

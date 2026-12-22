@@ -28,8 +28,8 @@
         </g>
         <g v-if="showLegend">
           <g v-for="item in legendItems" :key="'lg-' + item.key">
-            <rect :x="item.x" :y="item.y + 3" width="9" height="9" rx="2" :fill="item.color" />
-            <text :x="item.x + 14" :y="item.y + 11" class="axis">{{ item.label }}</text>
+            <rect :x="item.x" :y="item.y" width="9" height="9" rx="2" :fill="item.color" />
+            <text :x="item.x + 13" :y="item.y + 9" class="axis">{{ item.label }}</text>
           </g>
         </g>
       </template>
@@ -444,6 +444,8 @@ const props = defineProps<{
   sizeAxis?: string
   color?: string
   showLegend?: boolean
+  legendPosition?: string
+  legendOffset?: number
   showValues?: boolean
   xAxisSkip?: number
 }>()
@@ -528,37 +530,94 @@ const hasData = computed(() =>
 )
 const ready = computed(() => w.value >= 40 && h.value >= 30)
 
+const legendOffset = computed(() => {
+  const value = Number(props.legendOffset ?? 6)
+  return Number.isFinite(value) ? Math.min(80, Math.max(0, value)) : 6
+})
+const requestedLegendPosition = computed(() => {
+  const value = String(props.legendPosition || 'auto').toLowerCase()
+  return ['top', 'right', 'bottom', 'left'].includes(value) ? value : 'auto'
+})
+function effectiveLegendPosition(auto: 'top' | 'right' | 'bottom' | 'left') {
+  return requestedLegendPosition.value === 'auto' ? auto : requestedLegendPosition.value
+}
+
+type LegendItem = { key: string; x: number; y: number; color: string; label: string }
 const showMultiLegend = computed(() => isMultiSeries.value && showLegend.value)
 const seriesLegendLayout = computed(() => {
-  const items: { key: string; x: number; y: number; color: string; label: string }[] = []
-  if (!showMultiLegend.value || w.value < 20) return { items, height: 0 }
-  let x = 6
-  let y = 6
+  const empty = { items: [] as LegendItem[], height: 0, width: 0, position: 'top' }
+  if (!showMultiLegend.value || w.value < 20) return empty
+  const position = effectiveLegendPosition('top')
+  const offset = legendOffset.value
   const rowHeight = 16
-  const maxW = Math.max(40, w.value - 12)
-  for (let i = 0; i < seriesSets.value.length; i += 1) {
-    const item = seriesSets.value[i]
+  const gap = 8
+  const entries = seriesSets.value.map((item, index) => {
     const label = truncate(item.displayName, 12)
-    const itemW = 16 + Math.min(item.displayName.length, 12) * 6.5
-    if (x > 6 && x + itemW > maxW + 6) {
-      x = 6
-      y += rowHeight
+    return {
+      index,
+      key: 'sl' + index,
+      color: item.color,
+      label,
+      itemWidth: 16 + Math.min(item.displayName.length, 12) * 6.5,
     }
-    items.push({ key: 'sl' + i, x, y, color: item.color, label })
-    x += itemW + 8
+  })
+  if (position === 'left' || position === 'right') {
+    const width = Math.max(20, ...entries.map((item) => item.itemWidth))
+    const x = position === 'left' ? offset : Math.max(offset, w.value - offset - width)
+    const items = entries.map((item, index) => ({
+      key: item.key,
+      x,
+      y: offset + index * rowHeight,
+      color: item.color,
+      label: item.label,
+    }))
+    return { items, height: entries.length * rowHeight, width, position }
   }
-  const rows = items.length ? Math.floor((y - 6) / rowHeight) + 1 : 0
-  return { items, height: rows ? rows * rowHeight + 2 : 0 }
+  const maxWidth = Math.max(40, w.value - offset * 2)
+  let cursorX = offset
+  let row = 0
+  const placed: { key: string; x: number; row: number; color: string; label: string }[] = []
+  for (const item of entries) {
+    if (cursorX > offset && cursorX + item.itemWidth - gap > offset + maxWidth) {
+      row += 1
+      cursorX = offset
+    }
+    placed.push({ key: item.key, x: cursorX, row, color: item.color, label: item.label })
+    cursorX += item.itemWidth + gap
+  }
+  const rows = entries.length ? row + 1 : 0
+  const height = rows * rowHeight
+  const baseY = position === 'bottom' ? h.value - offset - height : offset
+  const items = placed.map((item) => ({
+    key: item.key,
+    x: item.x,
+    y: baseY + item.row * rowHeight,
+    color: item.color,
+    label: item.label,
+  }))
+  return { items, height, width: maxWidth, position }
 })
 const seriesLegendItems = computed(() => seriesLegendLayout.value.items)
-const legendHeight = computed(() => seriesLegendLayout.value.height)
 
-const plot = computed(() => ({
-  left: 46,
-  top: 8 + legendHeight.value,
-  w: Math.max(1, w.value - 58),
-  h: Math.max(1, h.value - 38 - legendHeight.value),
-}))
+const plot = computed(() => {
+  let left = 46
+  let right = 12
+  let top = 8
+  let bottom = 38
+  const legend = seriesLegendLayout.value
+  if (showMultiLegend.value && legend.items.length) {
+    if (legend.position === 'top') top = legendOffset.value + legend.height + 6
+    else if (legend.position === 'bottom') bottom = 38 + legend.height + legendOffset.value
+    else if (legend.position === 'left') left = 46 + legend.width + legendOffset.value + 6
+    else if (legend.position === 'right') right = 12 + legend.width + legendOffset.value + 6
+  }
+  return {
+    left,
+    top,
+    w: Math.max(1, w.value - left - right),
+    h: Math.max(1, h.value - top - bottom),
+  }
+})
 
 const maxValue = computed(() => {
   const list = isMultiSeries.value ? chartSeries.value.flatMap((item) => item.values) : values.value
@@ -608,12 +667,25 @@ const points = computed(() => {
   }))
 })
 
-const barhPlot = computed(() => ({
-  left: 72,
-  top: 8 + legendHeight.value,
-  w: Math.max(1, w.value - 72 - 44),
-  h: Math.max(1, h.value - 16 - legendHeight.value),
-}))
+const barhPlot = computed(() => {
+  let left = 72
+  let right = 44
+  let top = 8
+  let bottom = 8
+  const legend = seriesLegendLayout.value
+  if (showMultiLegend.value && legend.items.length) {
+    if (legend.position === 'top') top = legendOffset.value + legend.height + 6
+    else if (legend.position === 'bottom') bottom = 8 + legend.height + legendOffset.value
+    else if (legend.position === 'left') left = 72 + legend.width + legendOffset.value + 6
+    else if (legend.position === 'right') right = 44 + legend.width + legendOffset.value + 6
+  }
+  return {
+    left,
+    top,
+    w: Math.max(1, w.value - left - right),
+    h: Math.max(1, h.value - top - bottom),
+  }
+})
 
 const barhGrid = computed(() => [0, 1, 2, 3, 4].map((i) => ({ x: barhPlot.value.left + (barhPlot.value.w * i) / 4 })))
 
@@ -861,7 +933,7 @@ const valueLabels = computed(() => {
   })
 })
 
-const slices = computed(() => {
+const pieItems = computed(() => {
   const items: { key: string; label: string; value: number; valueLabel: string; sourceIndex: number }[] = []
   values.value.forEach((value, i) => {
     if (value > 0) {
@@ -874,7 +946,6 @@ const slices = computed(() => {
       })
     }
   })
-  if (!items.length) return []
   if (items.length > 8) {
     const head = items.slice(0, 7)
     const rest = items.slice(7)
@@ -885,19 +956,86 @@ const slices = computed(() => {
       valueLabel: '',
       sourceIndex: -1,
     })
-    items.splice(0, items.length, ...head)
+    return head
   }
+  return items
+})
 
+const pieGeometry = computed(() => {
+  const items = pieItems.value
   const total = items.reduce((sum, item) => sum + item.value, 0)
-  const legendRight = w.value >= 340
-  const legendWidth = legendRight ? Math.min(150, w.value * 0.38) : 0
-  const chartWidth = legendRight ? w.value - legendWidth : w.value
-  const chartHeight = legendRight ? h.value : h.value - Math.min(56, h.value * 0.24)
-  const cx = chartWidth / 2
-  const cy = chartHeight / 2
+  const position = effectiveLegendPosition(w.value >= 340 ? 'right' : 'bottom')
+  const offset = legendOffset.value
+  const legendItems: LegendItem[] = []
+  let legendWidth = 0
+  let legendHeight = 0
+  if (showLegend.value && items.length) {
+    const labels = items.map((item, index) => ({
+      ...item,
+      color: palette.value[index % palette.value.length],
+      pct: total > 0 ? ((item.value / total) * 100).toFixed(1) + '%' : '0%',
+    }))
+    if (position === 'left' || position === 'right') {
+      const rowHeight = Math.min(20, Math.max(14, (h.value - offset * 2) / Math.max(labels.length, 1)))
+      const itemWidths = labels.map((item) => 16 + (truncate(item.label, 10).length + item.pct.length + 1) * 6.5)
+      legendWidth = Math.min(Math.max(70, Math.max(...itemWidths)), Math.max(60, w.value * 0.42))
+      const x = position === 'left' ? offset : Math.max(offset, w.value - offset - legendWidth)
+      labels.forEach((item, index) => {
+        legendItems.push({
+          key: item.key,
+          x,
+          y: offset + index * rowHeight,
+          color: item.color,
+          label: `${truncate(item.label, 10)} ${item.pct}`,
+        })
+      })
+      legendHeight = labels.length * rowHeight
+    } else {
+      const rowHeight = 16
+      const maxWidth = Math.max(40, w.value - offset * 2)
+      let cursorX = offset
+      let row = 0
+      const placed: { key: string; x: number; row: number; color: string; label: string }[] = []
+      for (const item of labels) {
+        const label = `${truncate(item.label, 8)} ${item.pct}`
+        const itemWidth = 16 + label.length * 6.5
+        if (cursorX > offset && cursorX + itemWidth > offset + maxWidth) {
+          row += 1
+          cursorX = offset
+        }
+        placed.push({ key: item.key, x: cursorX, row, color: item.color, label })
+        cursorX += itemWidth + 8
+      }
+      legendHeight = (placed.length ? row + 1 : 0) * rowHeight
+      const baseY = position === 'bottom' ? h.value - offset - legendHeight : offset
+      for (const item of placed) {
+        legendItems.push({
+          key: item.key,
+          x: item.x,
+          y: baseY + item.row * rowHeight,
+          color: item.color,
+          label: item.label,
+        })
+      }
+    }
+  }
+  const marginLeft = position === 'left' && legendItems.length ? offset + legendWidth + 8 : 6
+  const marginRight = position === 'right' && legendItems.length ? offset + legendWidth + 8 : 6
+  const marginTop = position === 'top' && legendItems.length ? offset + legendHeight + 8 : 6
+  const marginBottom = position === 'bottom' && legendItems.length ? offset + legendHeight + 8 : 6
+  const chartWidth = Math.max(1, w.value - marginLeft - marginRight)
+  const chartHeight = Math.max(1, h.value - marginTop - marginBottom)
+  const cx = marginLeft + chartWidth / 2
+  const cy = marginTop + chartHeight / 2
   const radius = Math.max(10, Math.min(chartWidth, chartHeight) / 2 - 6)
   const inner = chartType.value === 'donut' ? radius * 0.56 : 0
+  return { total, legendItems, cx, cy, radius, inner }
+})
 
+const slices = computed(() => {
+  const items = pieItems.value
+  if (!items.length) return []
+  const { total, cx, cy, radius, inner } = pieGeometry.value
   let angle = -Math.PI / 2
   return items.map((item, index) => {
     const sweep = (item.value / total) * Math.PI * 2
@@ -923,41 +1061,13 @@ const slices = computed(() => {
       pct: total > 0 ? ((item.value / total) * 100).toFixed(1) + '%' : '0%',
       rawLabel: item.label,
       rawPct: total > 0 ? ((item.value / total) * 100).toFixed(1) + '%' : '0%',
-      legendRight,
-      legendWidth,
-      chartWidth,
-      chartHeight,
       index: item.sourceIndex,
       count: items.length,
     }
   })
 })
 
-const legendItems = computed(() => {
-  const list = slices.value
-  if (!list.length) return []
-  const legendRight = w.value >= 340
-  const chartWidth = legendRight ? w.value - Math.min(150, w.value * 0.38) : w.value
-  const chartHeight = legendRight ? h.value : h.value - Math.min(56, h.value * 0.24)
-  const rowHeight = legendRight
-    ? Math.min(20, (h.value - 8) / Math.max(list.length, 1))
-    : 16
-  const result: { key: string; x: number; y: number; color: string; label: string }[] = []
-  for (let i = 0; i < list.length; i++) {
-    if (!legendRight && i >= 3) break
-    const slice = list[i]
-    const x = legendRight ? chartWidth + 4 : 4 + (i % 3) * (w.value / 3)
-    const y = legendRight ? 6 + i * rowHeight : chartHeight + 4 + Math.floor(i / 3) * rowHeight
-    result.push({
-      key: slice.key,
-      x,
-      y,
-      color: slice.color,
-      label: `${truncate(slice.rawLabel, legendRight ? 10 : 8)} ${slice.rawPct}`,
-    })
-  }
-  return result
-})
+const legendItems = computed(() => pieGeometry.value.legendItems)
 
 function point(cx: number, cy: number, radius: number, angle: number) {
   return { x: cx + radius * Math.cos(angle), y: cy + radius * Math.sin(angle) }

@@ -2,7 +2,7 @@
   <div class="dash-card" :class="{ 'dash-card--fixed-content': fixedContent }" :style="[frameStyle, contentStyle]">
     <div class="card-inner" :style="innerStyle">
       <v-progress-linear v-if="loading && hasData" class="card-refresh-bar" indeterminate color="primary" height="2" />
-      <div v-if="card.title" class="card-title">{{ card.title }}</div>
+      <div v-if="card.title" class="card-title" :style="titleStyle">{{ card.title }}</div>
       <div class="card-body">
         <div v-if="loading && !hasData" class="card-empty">{{ $t('加载中…') }}</div>
         <div v-else-if="error" class="card-error">{{ error }}</div>
@@ -31,6 +31,8 @@
             :size-axis="metric?.sizeAxis"
             :color="chartColor"
             :show-legend="card.showLegend !== false"
+            :legend-position="card.legendPosition || 'auto'"
+            :legend-offset="card.legendOffset ?? 6"
             :show-values="!!card.showValues"
             :x-axis-skip="card.xAxisSkip || 0"
             @select="$emit('select', $event)"
@@ -38,19 +40,27 @@
         </template>
 
         <template v-else-if="card.type === 'table'">
-          <div v-if="table && table.columns?.length" class="table-wrap">
+          <div v-if="table && visibleTableColumns.length" class="table-wrap">
             <table :style="{ fontSize: (card.fontSize || 12) + 'px' }">
-              <colgroup v-if="(table.widths || []).some((w: number | null) => !!w)">
-                <col v-for="(width, i) in table.widths" :key="'cw' + i" :style="width ? { width: width + 'px' } : undefined" />
+              <colgroup v-if="visibleTableColumns.some((column) => (columnWidth(column.index) || 0) > 0)">
+                <col
+                  v-for="column in visibleTableColumns"
+                  :key="'cw' + column.index"
+                  :style="columnWidth(column.index) ? { width: columnWidth(column.index) + 'px' } : undefined"
+                />
               </colgroup>
               <thead>
                 <tr>
-                  <th v-for="(column, i) in table.columns" :key="i" :style="frozenStyle(i, true)">{{ column }}</th>
+                  <th v-for="(column, vi) in visibleTableColumns" :key="column.index" :style="[frozenStyle(vi, true), cellAlignStyle]">{{ column.name }}</th>
                 </tr>
               </thead>
               <tbody>
                 <tr v-for="(row, ri) in table.rows || []" :key="ri">
-                  <td v-for="(cell, ci) in row" :key="ci" :style="[cellStyle(ri, ci), frozenStyle(ci, false)]">{{ cell }}</td>
+                  <td
+                    v-for="(column, vi) in visibleTableColumns"
+                    :key="column.index"
+                    :style="[cellStyle(ri, column.index), frozenStyle(vi, false), cellAlignStyle]"
+                  >{{ row[column.index] }}</td>
                 </tr>
               </tbody>
             </table>
@@ -196,6 +206,32 @@ const hasData = computed(() => {
 })
 const table = computed(() => props.data?.table)
 
+const titleStyle = computed(() => ({
+  textAlign: props.card.titleAlign === 'center' || props.card.titleAlign === 'right'
+    ? props.card.titleAlign
+    : 'left',
+}))
+
+const cellAlignStyle = computed(() => ({
+  textAlign: props.card.cellAlign === 'center' || props.card.cellAlign === 'right'
+    ? props.card.cellAlign
+    : 'left',
+}))
+
+const visibleTableColumns = computed<{ name: string; index: number }[]>(() => {
+  const data = table.value
+  if (!data || !Array.isArray(data.columns)) return []
+  const hidden = new Set((props.card.hiddenColumns || []).map((name: any) => String(name).toLowerCase()))
+  return data.columns
+    .map((name: any, index: number) => ({ name: String(name), index }))
+    .filter((column: { name: string }) => !hidden.has(column.name.toLowerCase()))
+})
+
+function columnWidth(index: number): number | null {
+  const width = (table.value?.widths || [])[index]
+  return width && Number(width) > 0 ? Number(width) : null
+}
+
 const backgroundMode = computed(() => cardBackgroundMode(props.card))
 const textColorMode = computed(() => cardTextColorMode(props.card))
 const fixedContent = computed(() => usesLegacyFixedContent(props.card))
@@ -203,7 +239,7 @@ const chartColor = computed(() => String(props.card.chartColor || '').trim() || 
 
 /// Frozen columns: the first N stick to the left while the rest scrolls.
 function frozenOffset(column: number) {
-  const widths = table.value?.widths || []
+  const widths = visibleTableColumns.value.map((item) => columnWidth(item.index) || 120)
   let offset = 0
   for (let i = 0; i < column; i += 1) offset += widths[i] || 120
   return offset

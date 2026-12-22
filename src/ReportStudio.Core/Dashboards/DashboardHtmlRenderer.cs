@@ -117,7 +117,12 @@ public static class DashboardHtmlRenderer
 
         sb.Append("<div class=\"card-inner\" style=\"padding:").Append(Px(padding)).Append("\">");
         if (!string.IsNullOrWhiteSpace(card.Title))
-            sb.Append("<div class=\"card-title\">").Append(E(card.Title)).Append("</div>");
+        {
+            var titleAlign = NormalizeAlign(card.TitleAlign);
+            sb.Append("<div class=\"card-title\"");
+            if (titleAlign != "left") sb.Append(" style=\"text-align:").Append(titleAlign).Append("\"");
+            sb.Append('>').Append(E(card.Title)).Append("</div>");
+        }
 
         var bodyHeight = card.H - padding * 2 - (string.IsNullOrWhiteSpace(card.Title) ? 0 : 30);
         var bodyWidth = card.W - padding * 2;
@@ -219,23 +224,50 @@ public static class DashboardHtmlRenderer
     private static string TableBody(DashboardCard card, DashboardTableData? data)
     {
         if (data is null || data.Columns.Count == 0) return "<div class=\"card-empty\">暂无数据</div>";
+        var hidden = new HashSet<string>(
+            (card.HiddenColumns ?? new List<string>())
+                .Select(name => (name ?? "").Trim())
+                .Where(name => name.Length > 0),
+            StringComparer.OrdinalIgnoreCase);
+        var visible = new List<int>();
+        for (var c = 0; c < data.Columns.Count; c++)
+        {
+            if (!hidden.Contains(data.Columns[c])) visible.Add(c);
+        }
+        if (visible.Count == 0) return "<div class=\"card-empty\">暂无数据</div>";
+        var align = NormalizeAlign(card.CellAlign);
+        var alignStyle = align == "left" ? null : "text-align:" + align;
         var sb = new StringBuilder();
         sb.Append("<div class=\"table-wrap\"><table style=\"font-size:").Append(Px(Math.Clamp(card.FontSize, 9, 24))).Append("\">");
 
         // Column widths (per table definition) let a wide table stay readable.
-        if (data.Widths.Count > 0 && data.Widths.Any(width => width is > 0))
+        if (visible.Any(c => data.Widths.ElementAtOrDefault(c) is > 0))
         {
             sb.Append("<colgroup>");
-            foreach (var width in data.Widths)
+            foreach (var c in visible)
+            {
+                var width = data.Widths.ElementAtOrDefault(c);
                 sb.Append("<col").Append(width is > 0 ? $" style=\"width:{width.Value}px\"" : "").Append(" />");
+            }
             sb.Append("</colgroup>");
         }
 
         sb.Append("<thead><tr>");
-        for (var c = 0; c < data.Columns.Count; c++)
+        for (var vi = 0; vi < visible.Count; vi++)
         {
-            var sticky = c < data.FreezeColumns ? FrozenCellStyle(data, c, "th") : "";
-            sb.Append("<th").Append(sticky).Append('>').Append(E(data.Columns[c])).Append("</th>");
+            var c = visible[vi];
+            var styles = new List<string>();
+            if (alignStyle is not null) styles.Add(alignStyle);
+            if (vi < data.FreezeColumns)
+            {
+                styles.Add("position:sticky");
+                styles.Add("left:" + N(FrozenOffset(visible, data, vi)) + "px");
+                styles.Add("z-index:3");
+                styles.Add("background:#f8fafc");
+            }
+            sb.Append("<th");
+            if (styles.Count > 0) sb.Append(" style=\"").Append(string.Join(';', styles)).Append('"');
+            sb.Append('>').Append(E(data.Columns[c])).Append("</th>");
         }
         sb.Append("</tr></thead><tbody>");
         for (var r = 0; r < data.Rows.Count; r++)
@@ -243,21 +275,24 @@ public static class DashboardHtmlRenderer
             var row = data.Rows[r];
             var colors = r < data.Colors.Count ? data.Colors[r] : null;
             sb.Append("<tr>");
-            for (var c = 0; c < row.Count; c++)
+            for (var vi = 0; vi < visible.Count; vi++)
             {
+                var c = visible[vi];
+                var value = c < row.Count ? row[c] : "";
                 var color = colors is not null && c < colors.Count ? colors[c] : null;
-                sb.Append("<td");
                 var styles = new List<string>();
+                if (alignStyle is not null) styles.Add(alignStyle);
                 if (!string.IsNullOrWhiteSpace(color)) styles.Add("color:#" + E(color));
-                if (c < data.FreezeColumns)
+                if (vi < data.FreezeColumns)
                 {
                     styles.Add("position:sticky");
-                    styles.Add("left:" + N(FrozenOffset(data, c)) + "px");
+                    styles.Add("left:" + N(FrozenOffset(visible, data, vi)) + "px");
                     styles.Add("z-index:2");
                     styles.Add("background:#fff");
                 }
+                sb.Append("<td");
                 if (styles.Count > 0) sb.Append(" style=\"").Append(string.Join(';', styles)).Append('"');
-                sb.Append('>').Append(E(row[c])).Append("</td>");
+                sb.Append('>').Append(E(value)).Append("</td>");
             }
             sb.Append("</tr>");
         }
@@ -301,7 +336,7 @@ public static class DashboardHtmlRenderer
     }
 
     private sealed record SeriesLegendEntry(double X, double Y, string Color, string Label);
-    private sealed record SeriesLegendBox(List<SeriesLegendEntry> Entries, double Height);
+    private sealed record SeriesLegendBox(List<SeriesLegendEntry> Entries, double Height, double Width, string Position, double Offset);
 
     private static bool HasMultipleSeries(DashboardMetricData data) =>
         data.Series is { Count: > 1 };
@@ -311,31 +346,79 @@ public static class DashboardHtmlRenderer
         index == 0 ? ChartColor(card) : Palette[index % Palette.Length];
 
     private static SeriesLegendBox BuildSeriesLegend(DashboardCard card,
-        IReadOnlyList<DashboardSeriesData> series, double width)
+        IReadOnlyList<DashboardSeriesData> series, double width, double height)
     {
+        var position = NormalizeLegendPosition(card.LegendPosition, "top");
+        var offset = Math.Clamp(card.LegendOffset, 0, 80);
         var entries = new List<SeriesLegendEntry>();
         if (!card.ShowLegend || width < 20 || series.Count == 0)
-            return new SeriesLegendBox(entries, 0);
+            return new SeriesLegendBox(entries, 0, 0, position, offset);
 
-        double x = 6;
-        double y = 6;
         const double rowHeight = 16;
-        var maxWidth = Math.Max(40, width - 12);
+        const double gap = 8;
+        if (position is "left" or "right")
+        {
+            var maxWidth = 20d;
+            for (var i = 0; i < series.Count; i++)
+            {
+                var name = string.IsNullOrWhiteSpace(series[i].Name) ? $"系列{i + 1}" : series[i].Name.Trim();
+                var itemWidth = 16 + Math.Min(name.Length, 12) * 6.5;
+                maxWidth = Math.Max(maxWidth, itemWidth);
+            }
+            var x = position == "left" ? offset : Math.Max(offset, width - offset - maxWidth);
+            for (var i = 0; i < series.Count; i++)
+            {
+                var name = string.IsNullOrWhiteSpace(series[i].Name) ? $"系列{i + 1}" : series[i].Name.Trim();
+                entries.Add(new SeriesLegendEntry(x, offset + i * rowHeight, SeriesColor(card, i), Trim(name, 12)));
+            }
+            return new SeriesLegendBox(entries, entries.Count * rowHeight, maxWidth, position, offset);
+        }
+
+        var maxLineWidth = Math.Max(40, width - offset * 2);
+        var cursorX = offset;
+        var row = 0;
+        var placed = new List<(double X, int Row, string Color, string Label)>();
         for (var i = 0; i < series.Count; i++)
         {
             var name = string.IsNullOrWhiteSpace(series[i].Name) ? $"系列{i + 1}" : series[i].Name.Trim();
-            var label = Trim(name, 12);
             var itemWidth = 16 + Math.Min(name.Length, 12) * 6.5;
-            if (x > 6 && x + itemWidth > maxWidth + 6)
+            if (cursorX > offset && cursorX + itemWidth - gap > offset + maxLineWidth)
             {
-                x = 6;
-                y += rowHeight;
+                row++;
+                cursorX = offset;
             }
-            entries.Add(new SeriesLegendEntry(x, y, SeriesColor(card, i), label));
-            x += itemWidth + 8;
+            placed.Add((cursorX, row, SeriesColor(card, i), Trim(name, 12)));
+            cursorX += itemWidth + gap;
         }
-        var rows = entries.Count == 0 ? 0 : (int)Math.Floor((y - 6) / rowHeight) + 1;
-        return new SeriesLegendBox(entries, rows == 0 ? 0 : rows * rowHeight + 2);
+        var legendHeight = (row + 1) * rowHeight;
+        var baseY = position == "bottom" ? height - offset - legendHeight : offset;
+        foreach (var item in placed)
+            entries.Add(new SeriesLegendEntry(item.X, baseY + item.Row * rowHeight, item.Color, item.Label));
+        return new SeriesLegendBox(entries, legendHeight, maxLineWidth, position, offset);
+    }
+
+    private static (double Left, double Top, double Width, double Height) LegendPlotArea(
+        double width, double height, double left, double right, double top, double bottom, SeriesLegendBox legend)
+    {
+        if (legend.Entries.Count > 0)
+        {
+            switch (legend.Position)
+            {
+                case "top":
+                    top += legend.Height + legend.Offset + 2;
+                    break;
+                case "bottom":
+                    bottom += legend.Height + legend.Offset + 4;
+                    break;
+                case "left":
+                    left += legend.Width + legend.Offset + 4;
+                    break;
+                case "right":
+                    right += legend.Width + legend.Offset + 4;
+                    break;
+            }
+        }
+        return (left, top, Math.Max(1, width - left - right), Math.Max(1, height - top - bottom));
     }
 
     private static void AppendSeriesLegend(StringBuilder sb, SeriesLegendBox legend)
@@ -366,10 +449,8 @@ public static class DashboardHtmlRenderer
     private static string MultiBarSvg(DashboardCard card, DashboardMetricData data, double width, double height)
     {
         var series = data.Series;
-        var (left, topBase, plotW, plotHBase) = PlotArea(width, height);
-        var legend = BuildSeriesLegend(card, series, width);
-        var top = topBase + legend.Height;
-        var plotH = plotHBase - legend.Height;
+        var legend = BuildSeriesLegend(card, series, width, height);
+        var (left, top, plotW, plotH) = LegendPlotArea(width, height, 48, 12, 10, 30, legend);
         if (plotW <= 10 || plotH <= 10) return "";
 
         var n = Math.Max(data.Categories.Count, series.Max(item => item.Values.Count));
@@ -419,14 +500,8 @@ public static class DashboardHtmlRenderer
     private static string MultiBarHSvg(DashboardCard card, DashboardMetricData data, double width, double height)
     {
         var series = data.Series;
-        const double left = 78;
-        const double right = 44;
-        const double topBase = 8;
-        const double bottom = 8;
-        var legend = BuildSeriesLegend(card, series, width);
-        var top = topBase + legend.Height;
-        var plotW = width - left - right;
-        var plotH = height - top - bottom;
+        var legend = BuildSeriesLegend(card, series, width, height);
+        var (left, top, plotW, plotH) = LegendPlotArea(width, height, 78, 44, 8, 8, legend);
         if (plotW <= 10 || plotH <= 10) return "";
 
         var n = Math.Max(data.Categories.Count, series.Max(item => item.Values.Count));
@@ -485,10 +560,8 @@ public static class DashboardHtmlRenderer
     private static string MultiLineSvg(DashboardCard card, DashboardMetricData data, double width, double height, bool area)
     {
         var series = data.Series;
-        var (left, topBase, plotW, plotHBase) = PlotArea(width, height);
-        var legend = BuildSeriesLegend(card, series, width);
-        var top = topBase + legend.Height;
-        var plotH = plotHBase - legend.Height;
+        var legend = BuildSeriesLegend(card, series, width, height);
+        var (left, top, plotW, plotH) = LegendPlotArea(width, height, 48, 12, 10, 30, legend);
         if (plotW <= 10 || plotH <= 10) return "";
 
         var n = Math.Max(data.Categories.Count, series.Max(item => item.Values.Count));
@@ -790,13 +863,64 @@ public static class DashboardHtmlRenderer
         }
 
         var total = items.Sum(i => i.Value);
-        var legendRight = width >= 340;
-        var legendWidth = legendRight ? Math.Min(150, width * 0.38) : 0;
-        var chartWidth = legendRight ? width - legendWidth : width;
-        var chartHeight = legendRight ? height : height - Math.Min(56, height * 0.24);
-
-        var cx = chartWidth / 2;
-        var cy = chartHeight / 2;
+        var position = NormalizeLegendPosition(card.LegendPosition, width >= 340 ? "right" : "bottom");
+        var offset = Math.Clamp(card.LegendOffset, 0, 80);
+        var legendEntries = new List<SeriesLegendEntry>();
+        double legendWidth = 0;
+        double legendHeight = 0;
+        if (card.ShowLegend && items.Count > 0)
+        {
+            if (position is "left" or "right")
+            {
+                var rowHeight = Math.Min(20, Math.Max(14, (height - offset * 2) / Math.Max(items.Count, 1)));
+                var maxItemWidth = 70d;
+                for (var i = 0; i < items.Count; i++)
+                {
+                    var label = Trim(items[i].Label, 10) + " " + Pct(items[i].Value, total);
+                    maxItemWidth = Math.Max(maxItemWidth, 16 + label.Length * 6.5);
+                }
+                legendWidth = Math.Min(maxItemWidth, Math.Max(60, width * 0.42));
+                var x = position == "left" ? offset : Math.Max(offset, width - offset - legendWidth);
+                for (var i = 0; i < items.Count; i++)
+                {
+                    var label = Trim(items[i].Label, 10) + " " + Pct(items[i].Value, total);
+                    legendEntries.Add(new SeriesLegendEntry(x, offset + i * rowHeight, Palette[i % Palette.Length], label));
+                }
+                legendHeight = items.Count * rowHeight;
+            }
+            else
+            {
+                const double rowHeight = 16;
+                var maxLineWidth = Math.Max(40, width - offset * 2);
+                var cursorX = offset;
+                var row = 0;
+                var placed = new List<(double X, int Row, string Color, string Label)>();
+                for (var i = 0; i < items.Count; i++)
+                {
+                    var label = Trim(items[i].Label, 8) + " " + Pct(items[i].Value, total);
+                    var itemWidth = 16 + label.Length * 6.5;
+                    if (cursorX > offset && cursorX + itemWidth > offset + maxLineWidth)
+                    {
+                        row++;
+                        cursorX = offset;
+                    }
+                    placed.Add((cursorX, row, Palette[i % Palette.Length], label));
+                    cursorX += itemWidth + 8;
+                }
+                legendHeight = (row + 1) * rowHeight;
+                var baseY = position == "bottom" ? height - offset - legendHeight : offset;
+                foreach (var item in placed)
+                    legendEntries.Add(new SeriesLegendEntry(item.X, baseY + item.Row * rowHeight, item.Color, item.Label));
+            }
+        }
+        var chartLeft = position == "left" && legendEntries.Count > 0 ? offset + legendWidth + 8 : 6;
+        var chartRight = position == "right" && legendEntries.Count > 0 ? offset + legendWidth + 8 : 6;
+        var chartTop = position == "top" && legendEntries.Count > 0 ? offset + legendHeight + 8 : 6;
+        var chartBottom = position == "bottom" && legendEntries.Count > 0 ? offset + legendHeight + 8 : 6;
+        var chartWidth = Math.Max(1, width - chartLeft - chartRight);
+        var chartHeight = Math.Max(1, height - chartTop - chartBottom);
+        var cx = chartLeft + chartWidth / 2;
+        var cy = chartTop + chartHeight / 2;
         var radius = Math.Max(10, Math.Min(chartWidth, chartHeight) / 2 - 6);
         var inner = radius * innerRatio;
 
@@ -838,23 +962,12 @@ public static class DashboardHtmlRenderer
             angle += slice;
         }
 
-        if (card.ShowLegend)
+        foreach (var entry in legendEntries)
         {
-            var ly = legendRight ? 6.0 : chartHeight + 4;
-            var lx = legendRight ? chartWidth + 4 : 0;
-            var rowHeight = legendRight ? Math.Min(20, (height - 8) / Math.Max(items.Count, 1)) : 16;
-            for (var i = 0; i < items.Count; i++)
-            {
-                if (!legendRight && i >= 3) break;
-                var x = legendRight ? lx : 4 + (i % 3) * (width / 3);
-                var y = legendRight ? ly + i * rowHeight : ly + (i / 3) * rowHeight;
-                sb.Append("<rect x=\"").Append(N(x)).Append("\" y=\"").Append(N(y + 3))
-                    .Append("\" width=\"9\" height=\"9\" rx=\"2\" fill=\"").Append(Palette[i % Palette.Length]).Append("\"></rect>");
-                sb.Append("<text x=\"").Append(N(x + 14)).Append("\" y=\"").Append(N(y + 11))
-                    .Append("\" class=\"chart-legend\">")
-                    .Append(E(Trim(items[i].Label, legendRight ? 10 : 8))).Append(' ').Append(Pct(items[i].Value, total))
-                    .Append("</text>");
-            }
+            sb.Append("<rect x=\"").Append(N(entry.X)).Append("\" y=\"").Append(N(entry.Y))
+                .Append("\" width=\"9\" height=\"9\" rx=\"2\" fill=\"").Append(entry.Color).Append("\"></rect>");
+            sb.Append("<text x=\"").Append(N(entry.X + 13)).Append("\" y=\"").Append(N(entry.Y + 9))
+                .Append("\" class=\"chart-legend\">").Append(E(entry.Label)).Append("</text>");
         }
 
         sb.Append("</svg>");
@@ -1267,20 +1380,28 @@ public static class DashboardHtmlRenderer
     private static string N(double value) =>
         Math.Round(value, 2).ToString("0.##", CultureInfo.InvariantCulture);
 
-    /// <summary>Left offset of a frozen column: the sum of the widths before it (default 120 px).</summary>
-    private static double FrozenOffset(DashboardTableData data, int column)
+    /// <summary>Left offset of a visible frozen column: sum of widths of earlier visible columns.</summary>
+    private static double FrozenOffset(IReadOnlyList<int> visibleColumns, DashboardTableData data, int visibleIndex)
     {
         var offset = 0d;
-        for (var i = 0; i < column; i++)
-            offset += data.Widths.ElementAtOrDefault(i) is > 0 ? data.Widths[i]!.Value : 120;
+        for (var i = 0; i < visibleIndex; i++)
+        {
+            var original = visibleColumns[i];
+            offset += data.Widths.ElementAtOrDefault(original) is > 0 ? data.Widths[original]!.Value : 120;
+        }
         return offset;
     }
 
-    private static string FrozenCellStyle(DashboardTableData data, int column, string kind)
+    private static string NormalizeAlign(string? value)
     {
-        var offset = FrozenOffset(data, column);
-        var background = "#f8fafc";
-        return $" style=\"position:sticky;left:{N(offset)}px;z-index:{3};background:{background}\"";
+        var align = (value ?? "").Trim().ToLowerInvariant();
+        return align is "center" or "right" ? align : "left";
+    }
+
+    private static string NormalizeLegendPosition(string? value, string fallback)
+    {
+        var position = (value ?? "").Trim().ToLowerInvariant();
+        return position is "top" or "right" or "bottom" or "left" ? position : fallback;
     }
 
     private static string E(string? text) => WebUtility.HtmlEncode(text ?? "");

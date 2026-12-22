@@ -69,10 +69,25 @@
         <v-card-text>
           <v-text-field v-model="form.name" :label="$t('报告名称')" autofocus class="mb-3" />
           <v-select v-model="form.project" :items="projectChoices" :label="$t('所属项目')" density="compact" variant="outlined" hide-details class="mb-3" />
-          <v-select v-model="formPreset" :items="paperPresetOptions" :label="$t('纸张预设')" density="compact" variant="outlined" hide-details class="mb-3" />
           <div class="d-flex ga-3">
-            <v-text-field v-model.number="form.width" type="number" :label="$t('画布宽度（px）')" class="mb-3" />
-            <v-text-field v-model.number="form.height" type="number" :label="$t('画布高度（px）')" class="mb-3" />
+            <v-select v-model="formPreset" :items="paperPresetOptions" :label="$t('纸张预设')" density="compact" variant="outlined" hide-details class="mb-3" />
+            <v-select v-model="form.unit" :items="unitOptions" :label="$t('画布单位')" density="compact" variant="outlined" hide-details class="mb-3" style="max-width: 130px" />
+          </div>
+          <div class="d-flex ga-3">
+            <v-text-field
+              :model-value="displayLength(form.width, formUnit)"
+              type="number"
+              :label="$t('画布宽度') + ' (' + formUnit + ')'"
+              class="mb-3"
+              @update:model-value="(value) => setFormLength('width', value)"
+            />
+            <v-text-field
+              :model-value="displayLength(form.height, formUnit)"
+              type="number"
+              :label="$t('画布高度') + ' (' + formUnit + ')'"
+              class="mb-3"
+              @update:model-value="(value) => setFormLength('height', value)"
+            />
           </div>
           <div class="text-caption rs-muted">{{ $t('创建后可以继续添加画布，并给卡片设置画布跳转。') }}</div>
           <v-alert v-if="dialogError" type="error" variant="tonal" density="compact" class="mt-3">
@@ -107,7 +122,15 @@ import { foldersFor, inFolder, loadFolders, useFolderFilter } from '../lib/folde
 import { t } from '../i18n'
 import FolderMoveDialog from '../components/FolderMoveDialog.vue'
 import { formatDateTime } from '../lib/format'
-import { CUSTOM_PAPER_KEY, PAPER_PRESETS, findPaperPreset, findPaperPresetKey } from '../lib/paperPresets'
+import {
+  CUSTOM_PAPER_KEY,
+  PAPER_PRESETS,
+  displayLength,
+  findPaperPreset,
+  findPaperPresetKey,
+  parseLength,
+  type LengthUnit,
+} from '../lib/paperPresets'
 
 const router = useRouter()
 const loading = ref(true)
@@ -140,12 +163,23 @@ const filteredDashboards = computed(() => {
 const dialogOpen = ref(false)
 const dialogError = ref('')
 const creating = ref(false)
-const form = ref({ name: '', project: '默认项目', width: 1280, height: 800 })
+const form = ref({ name: '', project: '默认项目', width: 1280, height: 800, unit: 'px' as LengthUnit })
+const formUnit = computed<LengthUnit>(() => (form.value.unit === 'mm' ? 'mm' : 'px'))
+const unitOptions = computed(() => [
+  { title: 'px', value: 'px' },
+  { title: 'mm', value: 'mm' },
+])
+
+function setFormLength(field: 'width' | 'height', value: unknown) {
+  const px = parseLength(value, formUnit.value)
+  if (!Number.isFinite(px)) return
+  form.value[field] = Math.round(px * 100) / 100
+}
 
 const paperPresetOptions = computed(() => [
   { title: t('自定义'), value: CUSTOM_PAPER_KEY },
   ...PAPER_PRESETS.map((preset) => ({
-    title: `${preset.name} ${t(preset.orientation === 'portrait' ? '纵向' : '横向')}`,
+    title: `${preset.name} ${t(preset.orientation === 'portrait' ? '纵向' : '横向')} · ${preset.mmWidth} × ${preset.mmHeight} mm`,
     value: preset.key,
   })),
 ])
@@ -185,6 +219,7 @@ function openNew() {
     project: projectFilter.value !== '全部项目' ? projectFilter.value : '默认项目',
     width: 1280,
     height: 800,
+    unit: 'px',
   }
   dialogOpen.value = true
 }
@@ -208,6 +243,7 @@ async function create() {
       project: form.value.project.trim() || '默认项目',
       width: Number(form.value.width) || 1280,
       height: Number(form.value.height) || 800,
+      unit: formUnit.value,
       background: '#eef2f6',
       backgroundMode: 'theme',
       canvases: [

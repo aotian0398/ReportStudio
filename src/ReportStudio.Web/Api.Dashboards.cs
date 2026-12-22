@@ -375,6 +375,7 @@ public static class DashboardApi
         dashboard.Description = string.IsNullOrWhiteSpace(dashboard.Description) ? null : dashboard.Description.Trim();
         dashboard.Width = Math.Clamp(Finite(dashboard.Width, 1280), 320, 4000);
         dashboard.Height = Math.Clamp(Finite(dashboard.Height, 800), 240, 4000);
+        dashboard.Unit = string.Equals((dashboard.Unit ?? "").Trim(), "mm", StringComparison.OrdinalIgnoreCase) ? "mm" : "px";
         var guideIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var guides = new List<DashboardGuide>();
         foreach (var guide in dashboard.Guides ?? new List<DashboardGuide>())
@@ -426,6 +427,7 @@ public static class DashboardApi
                     ? card.Type!.ToLowerInvariant()
                     : "text";
                 card.Title = (card.Title ?? "").Trim();
+                card.TitleAlign = NormalizeAlign(card.TitleAlign);
                 card.X = Finite(card.X, 0);
                 card.Y = Finite(card.Y, 0);
                 card.W = Math.Clamp(Finite(card.W, 300), 60, dashboard.Width);
@@ -447,7 +449,16 @@ public static class DashboardApi
                     ? card.ChartType!.ToLowerInvariant()
                     : "bar";
                 card.XAxisSkip = Math.Clamp(card.XAxisSkip, 0, 999);
-                card.Align = (card.Align ?? "").ToLowerInvariant() is "center" or "right" ? card.Align!.ToLowerInvariant() : "left";
+                card.Align = NormalizeAlign(card.Align);
+                card.LegendPosition = NormalizeLegendPosition(card.LegendPosition);
+                card.LegendOffset = Math.Clamp(Finite(card.LegendOffset, 6), 0, 80);
+                card.HiddenColumns = (card.HiddenColumns ?? new List<string>())
+                    .Select(name => (name ?? "").Trim())
+                    .Where(name => name.Length > 0)
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .Take(200)
+                    .ToList();
+                card.CellAlign = NormalizeAlign(card.CellAlign);
                 card.Fit = (card.Fit ?? "").ToLowerInvariant() == "contain" ? "contain" : "cover";
                 card.Format = string.IsNullOrWhiteSpace(card.Format) ? null : card.Format.Trim();
                 card.Prefix = string.IsNullOrWhiteSpace(card.Prefix) ? null : card.Prefix;
@@ -530,6 +541,18 @@ public static class DashboardApi
         string id;
         do { id = NewId(prefix); } while (!used.Add(id));
         return id;
+    }
+
+    private static string NormalizeAlign(string? value)
+    {
+        var align = (value ?? "").Trim().ToLowerInvariant();
+        return align is "center" or "right" ? align : "left";
+    }
+
+    private static string NormalizeLegendPosition(string? value)
+    {
+        var position = (value ?? "").Trim().ToLowerInvariant();
+        return position is "top" or "right" or "bottom" or "left" ? position : "auto";
     }
 
     private static string? NormalizeColorMode(string? value)

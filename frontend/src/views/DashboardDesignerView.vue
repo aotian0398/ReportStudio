@@ -241,12 +241,58 @@
                 class="prop-field"
                 @update:model-value="touchCard"
               />
+              <v-select
+                v-model="selectedCard.titleAlign"
+                :items="alignOptions"
+                :label="$t('标题对齐')"
+                density="compact"
+                variant="outlined"
+                hide-details
+                class="prop-field"
+                @update:model-value="markDirty"
+              />
 
               <div class="prop-grid">
-                <v-text-field v-model.number="selectedCard.x" type="number" label="X" density="compact" variant="outlined" hide-details @change="clampCard(selectedCard)" />
-                <v-text-field v-model.number="selectedCard.y" type="number" label="Y" density="compact" variant="outlined" hide-details @change="clampCard(selectedCard)" />
-                <v-text-field v-model.number="selectedCard.w" type="number" :label="$t('宽')" density="compact" variant="outlined" hide-details @change="clampCard(selectedCard)" />
-                <v-text-field v-model.number="selectedCard.h" type="number" :label="$t('高')" density="compact" variant="outlined" hide-details @change="clampCard(selectedCard)" />
+                <v-text-field
+                  :model-value="displayLength(selectedCard.x, canvasUnit)"
+                  type="number"
+                  :label="'X (' + canvasUnit + ')'"
+                  density="compact"
+                  variant="outlined"
+                  hide-details
+                  @update:model-value="(value) => setCardLength(selectedCard, 'x', value)"
+                  @change="clampCard(selectedCard)"
+                />
+                <v-text-field
+                  :model-value="displayLength(selectedCard.y, canvasUnit)"
+                  type="number"
+                  :label="'Y (' + canvasUnit + ')'"
+                  density="compact"
+                  variant="outlined"
+                  hide-details
+                  @update:model-value="(value) => setCardLength(selectedCard, 'y', value)"
+                  @change="clampCard(selectedCard)"
+                />
+                <v-text-field
+                  :model-value="displayLength(selectedCard.w, canvasUnit)"
+                  type="number"
+                  :label="$t('宽') + ' (' + canvasUnit + ')'"
+                  density="compact"
+                  variant="outlined"
+                  hide-details
+                  @update:model-value="(value) => setCardLength(selectedCard, 'w', value)"
+                  @change="clampCard(selectedCard)"
+                />
+                <v-text-field
+                  :model-value="displayLength(selectedCard.h, canvasUnit)"
+                  type="number"
+                  :label="$t('高') + ' (' + canvasUnit + ')'"
+                  density="compact"
+                  variant="outlined"
+                  hide-details
+                  @update:model-value="(value) => setCardLength(selectedCard, 'h', value)"
+                  @change="clampCard(selectedCard)"
+                />
               </div>
 
               <v-select
@@ -482,6 +528,30 @@
                   <v-checkbox v-if="!isPointChart" v-model="selectedCard.showLegend" :label="$t('图例')" density="compact" hide-details @update:model-value="markDirty" />
                   <v-checkbox v-model="selectedCard.showValues" :label="$t('显示数值')" density="compact" hide-details @update:model-value="markDirty" />
                 </div>
+                <template v-if="!isPointChart && selectedCard.showLegend !== false">
+                  <v-select
+                    v-model="selectedCard.legendPosition"
+                    :items="legendPositionOptions"
+                    :label="$t('图例位置')"
+                    density="compact"
+                    variant="outlined"
+                    hide-details
+                    class="prop-field"
+                    @update:model-value="markDirty"
+                  />
+                  <v-text-field
+                    :model-value="selectedCard.legendOffset ?? 6"
+                    type="number"
+                    min="0"
+                    max="80"
+                    :label="$t('图例距边框（px）')"
+                    density="compact"
+                    variant="outlined"
+                    hide-details
+                    class="prop-field"
+                    @update:model-value="setLegendOffset"
+                  />
+                </template>
                 <v-text-field
                   v-if="hasCategoryXAxis"
                   :model-value="selectedCard.xAxisSkip ?? 0"
@@ -526,6 +596,29 @@
                   @update:model-value="markDirty"
                 />
                 <div class="panel-hint">{{ $t('宽表向右滚动时，前 N 列保持可见；列宽在表格定义里设置。') }}</div>
+                <v-select
+                  v-model="selectedCard.cellAlign"
+                  :items="alignOptions"
+                  :label="$t('单元格对齐')"
+                  density="compact"
+                  variant="outlined"
+                  hide-details
+                  class="prop-field"
+                  @update:model-value="markDirty"
+                />
+                <div class="prop-title">{{ $t('显示列') }}</div>
+                <div v-if="tableCardColumns.length" class="column-checks mb-2">
+                  <v-checkbox
+                    v-for="column in tableCardColumns"
+                    :key="column"
+                    :model-value="isTableColumnVisible(column)"
+                    :label="column"
+                    density="compact"
+                    hide-details
+                    @update:model-value="(checked) => setTableColumnVisible(column, !!checked)"
+                  />
+                </div>
+                <div v-else class="panel-hint">{{ $t('选择表格并加载数据后可勾选要显示的列。') }}</div>
               </template>
 
               <template v-else-if="selectedCard.type === 'text'">
@@ -656,12 +749,31 @@
               <v-checkbox v-model="currentCanvas.isStart" :label="$t('设为起始画布')" density="compact" hide-details @update:model-value="setStartCanvas(currentCanvas)" />
               <div class="prop-title">{{ $t('报告设置') }}</div>
               <v-text-field v-model="dashboard.project" :label="$t('项目')" density="compact" variant="outlined" hide-details class="prop-field" @update:model-value="markDirty" />
+              <v-select v-model="canvasUnit" :items="unitOptions" :label="$t('画布单位')" density="compact" variant="outlined" hide-details class="prop-field" />
               <v-select v-model="paperPreset" :items="paperPresetOptions" :label="$t('纸张预设')" density="compact" variant="outlined" hide-details class="prop-field" />
               <div class="prop-grid">
-                <v-text-field v-model.number="dashboard.width" type="number" :label="$t('宽度 px')" density="compact" variant="outlined" hide-details @update:model-value="onSizeChange" />
-                <v-text-field v-model.number="dashboard.height" type="number" :label="$t('高度 px')" density="compact" variant="outlined" hide-details @update:model-value="onSizeChange" />
+                <v-text-field
+                  :model-value="displayLength(dashboard.width, canvasUnit)"
+                  type="number"
+                  :label="$t('宽度') + ' (' + canvasUnit + ')'"
+                  density="compact"
+                  variant="outlined"
+                  hide-details
+                  @update:model-value="(value) => setCanvasLength('width', value)"
+                  @change="onSizeChange"
+                />
+                <v-text-field
+                  :model-value="displayLength(dashboard.height, canvasUnit)"
+                  type="number"
+                  :label="$t('高度') + ' (' + canvasUnit + ')'"
+                  density="compact"
+                  variant="outlined"
+                  hide-details
+                  @update:model-value="(value) => setCanvasLength('height', value)"
+                  @change="onSizeChange"
+                />
               </div>
-              <div class="panel-hint">{{ $t('纸张尺寸按 96 DPI 换算为像素；选择预设会同时调整画布宽高。') }}</div>
+              <div class="panel-hint">{{ $t('纸张尺寸按 96 DPI 换算为毫米；尺寸与坐标字段按当前画布单位显示，选择预设会同时调整画布宽高。') }}</div>
               <v-select v-model="canvasBackgroundMode" :items="colorModeOptions" :label="$t('画布背景模式')" density="compact" variant="outlined" hide-details class="prop-field" />
               <v-text-field v-model="dashboard.background" type="color" :label="$t('画布背景色')" :disabled="canvasBackgroundMode !== 'custom'" density="compact" variant="outlined" hide-details class="prop-field" @update:model-value="markDirty" />
               <div class="panel-hint">{{ $t('画布大小与背景对整份报告生效；卡片坐标相对画布左上角。') }}</div>
@@ -678,7 +790,7 @@
                 <div v-for="guide in dashboard.guides" :key="guide.id" class="guide-row">
                   <span class="guide-kind">{{ guide.orientation === 'vertical' ? $t('纵向') : $t('横向') }}</span>
                   <v-text-field
-                    :model-value="guide.position"
+                    :model-value="displayLength(guide.position, canvasUnit)"
                     type="number"
                     density="compact"
                     variant="outlined"
@@ -729,7 +841,16 @@ import LocaleSwitcher from '../components/LocaleSwitcher.vue'
 import { locale, t } from '../i18n'
 import { useUiStore } from '../stores/ui'
 import { ALL_VALUE, parameterOptionTitle } from '../lib/parameters'
-import { CUSTOM_PAPER_KEY, PAPER_PRESETS, findPaperPreset, findPaperPresetKey } from '../lib/paperPresets'
+import {
+  CUSTOM_PAPER_KEY,
+  PAPER_PRESETS,
+  PX_PER_MM,
+  displayLength,
+  findPaperPreset,
+  findPaperPresetKey,
+  parseLength,
+  type LengthUnit,
+} from '../lib/paperPresets'
 import { dependentParameterNames } from '../lib/parameterDeps'
 import {
   COLOR_MODE_OPTIONS,
@@ -903,6 +1024,58 @@ const alignOptions = computed(() => [
   { title: t('居中'), value: 'center' },
   { title: t('右对齐'), value: 'right' },
 ])
+const legendPositionOptions = computed(() => [
+  { title: t('自动'), value: 'auto' },
+  { title: t('顶部'), value: 'top' },
+  { title: t('右侧'), value: 'right' },
+  { title: t('底部'), value: 'bottom' },
+  { title: t('左侧'), value: 'left' },
+])
+
+function setLegendOffset(value: unknown) {
+  const card = selectedCard.value
+  if (!card) return
+  const number = Number(value)
+  if (!Number.isFinite(number)) return
+  card.legendOffset = Math.max(0, Math.min(80, Math.round(number)))
+  markDirty()
+}
+
+/// Table-card columns available for the “show columns” checkboxes: prefer the live data
+/// columns (includes grouped / compare columns), falling back to the table definition.
+const tableCardColumns = computed<string[]>(() => {
+  const card = selectedCard.value
+  if (!card || card.type !== 'table') return []
+  const live = cardData.value[card.id]?.table?.columns
+  if (Array.isArray(live) && live.length) return live.map((name: any) => String(name))
+  const definition = (state.value?.tables || []).find((item: any) => item?.id === card.tableId)
+  if (!definition) return []
+  const names = (definition.columns || [])
+    .map((column: any) => (typeof column === 'string' ? column : column?.name))
+    .filter(Boolean)
+    .map(String)
+  const group = String(definition.groupBy || '').trim()
+  if (group) names.unshift(group.slice(group.lastIndexOf('.') + 1))
+  return Array.from(new Set(names))
+})
+
+function isTableColumnVisible(column: string) {
+  const hidden = selectedCard.value?.hiddenColumns || []
+  return !hidden.some((name: any) => String(name).toLowerCase() === column.toLowerCase())
+}
+
+function setTableColumnVisible(column: string, visible: boolean) {
+  const card = selectedCard.value
+  if (!card) return
+  const hidden = (card.hiddenColumns || []).map((name: any) => String(name)).filter(Boolean)
+  const exists = hidden.some((name: string) => name.toLowerCase() === column.toLowerCase())
+  if (visible && exists) {
+    card.hiddenColumns = hidden.filter((name: string) => name.toLowerCase() !== column.toLowerCase())
+  } else if (!visible && !exists) {
+    card.hiddenColumns = [...hidden, column]
+  }
+  markDirty()
+}
 const fitOptions = computed(() => [
   { title: t('裁剪填满'), value: 'cover' },
   { title: t('完整显示'), value: 'contain' },
@@ -1115,13 +1288,42 @@ const pointColumnOptions = computed(() => {
   return Array.from(new Set(names.filter(Boolean)))
 })
 
+const unitOptions = computed(() => [
+  { title: 'px', value: 'px' },
+  { title: 'mm', value: 'mm' },
+])
+
+const canvasUnit = computed<LengthUnit>({
+  get: () => (dashboard.value?.unit === 'mm' ? 'mm' : 'px'),
+  set: (unit: LengthUnit) => {
+    if (!dashboard.value) return
+    dashboard.value.unit = unit === 'mm' ? 'mm' : 'px'
+    markDirty()
+  },
+})
+
 const paperPresetOptions = computed(() => [
   { title: t('自定义'), value: CUSTOM_PAPER_KEY },
   ...PAPER_PRESETS.map((preset) => ({
-    title: `${preset.name} ${t(preset.orientation === 'portrait' ? '纵向' : '横向')}`,
+    title: `${preset.name} ${t(preset.orientation === 'portrait' ? '纵向' : '横向')} · ${preset.mmWidth} × ${preset.mmHeight} mm`,
     value: preset.key,
   })),
 ])
+
+function setCanvasLength(field: 'width' | 'height', value: unknown) {
+  if (!dashboard.value) return
+  const px = parseLength(value, canvasUnit.value)
+  if (!Number.isFinite(px)) return
+  dashboard.value[field] = Math.round(px * 100) / 100
+  markDirty()
+}
+
+function setCardLength(card: any, field: 'x' | 'y' | 'w' | 'h', value: unknown) {
+  const px = parseLength(value, canvasUnit.value)
+  if (!Number.isFinite(px)) return
+  card[field] = Math.round(px * 100) / 100
+  markDirty()
+}
 
 const paperPreset = computed({
   get: () => (dashboard.value ? findPaperPresetKey(dashboard.value.width, dashboard.value.height) : CUSTOM_PAPER_KEY),
@@ -1134,33 +1336,37 @@ const paperPreset = computed({
   },
 })
 
-function buildRulerTicks(size: number, zoom: number) {
-  const steps = [1, 2, 5, 10, 20, 25, 50, 100, 200, 250, 500, 1000, 2000, 4000]
+function buildRulerTicks(size: number, zoom: number, unit: LengthUnit) {
+  const unitToPx = unit === 'mm' ? PX_PER_MM : 1
+  const sizeInUnit = size / unitToPx
+  const steps = unit === 'mm'
+    ? [1, 2, 5, 10, 20, 25, 50, 100, 200, 250, 500]
+    : [1, 2, 5, 10, 20, 25, 50, 100, 200, 250, 500, 1000, 2000, 4000]
   let major = steps[steps.length - 1]
   for (const step of steps) {
-    if (step * zoom >= 48) {
+    if (step * unitToPx * zoom >= 48) {
       major = step
       break
     }
   }
   const minor = major / 5
   const ticks: { value: number; pos: number; major: boolean }[] = []
-  for (let base = 0; base <= size + 0.001; base += major) {
-    ticks.push({ value: base, pos: base * zoom, major: true })
+  for (let base = 0; base <= sizeInUnit + 0.001; base += major) {
+    ticks.push({ value: base, pos: base * unitToPx * zoom, major: true })
     for (let index = 1; index < 5; index++) {
       const value = base + minor * index
-      if (value > size) break
-      ticks.push({ value, pos: value * zoom, major: false })
+      if (value > sizeInUnit) break
+      ticks.push({ value, pos: value * unitToPx * zoom, major: false })
     }
   }
   return ticks
 }
 
 const horizontalTicks = computed(() =>
-  dashboard.value ? buildRulerTicks(dashboard.value.width, scale.value) : [],
+  dashboard.value ? buildRulerTicks(dashboard.value.width, scale.value, canvasUnit.value) : [],
 )
 const verticalTicks = computed(() =>
-  dashboard.value ? buildRulerTicks(dashboard.value.height, scale.value) : [],
+  dashboard.value ? buildRulerTicks(dashboard.value.height, scale.value, canvasUnit.value) : [],
 )
 
 function guideLimit(orientation: string) {
@@ -1226,7 +1432,7 @@ function removeGuide(id: string) {
 }
 
 function setGuidePosition(guide: any, value: unknown) {
-  const position = Number(value)
+  const position = parseLength(value, canvasUnit.value)
   if (!Number.isFinite(position)) return
   guide.position = Math.round(Math.max(0, Math.min(position, guideLimit(guide.orientation))) * 10) / 10
   markDirty()
@@ -1840,6 +2046,11 @@ function addCard(type: string) {
     x: spot.x,
     y: spot.y,
     z: Math.max(0, ...currentCanvas.value.cards.map((c: any) => c.z || 0)) + 1,
+    titleAlign: 'left',
+    cellAlign: 'left',
+    hiddenColumns: [],
+    legendPosition: 'auto',
+    legendOffset: 6,
     background: '#ffffff',
     backgroundMode: 'theme',
     borderColor: '#e5e7eb',
@@ -2457,6 +2668,18 @@ onBeforeUnmount(() => {
 .guide-input {
   flex: 1 1 auto;
   margin: 0;
+}
+
+.column-checks {
+  max-height: 190px;
+  padding: 4px 8px;
+  overflow-y: auto;
+  border: 1px solid var(--rs-border-light);
+  border-radius: 8px;
+}
+
+.column-checks :deep(.v-label) {
+  font-size: 13px;
 }
 
 .canvas-card {
