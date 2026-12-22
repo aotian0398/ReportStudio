@@ -1714,5 +1714,8 @@
   "图像卡片：上传 PNG / JPG / GIF / WEBP（≤ 12 MB），可设置裁剪填满或完整显示。": "Image card: upload PNG / JPG / GIF / WEBP (≤ 12 MB), with cover or contain fitting.",
   "参数输入卡片：选择项目参数并设置显示标签、控件类型、下拉选项（逗号分隔）和默认值。": "Parameter input card: choose a project parameter and set its display label, control type, dropdown options (comma-separated) and default value.",
   "，这里输入的值会传给它们；数字不加引号、其它按字符串处理。枚举下拉默认包含「全部」，未填默认值时按「全部」处理。": " here; digit values are inserted without quotes and others as strings. Enum dropdowns include “All” by default; when no default is set, “All” is used.",
-  "右侧设置面板右上角的「?」按钮会打开统一的填写说明，包含画布设置和各类卡片的字段说明；设置面板内不再显示零散提示。": "The “?” button at the top-right of the right settings panel opens unified field help covering canvas settings and every card type; inline hints are no longer shown inside the panel."
+  "右侧设置面板右上角的「?」按钮会打开统一的填写说明，包含画布设置和各类卡片的字段说明；设置面板内不再显示零散提示。": "The “?” button at the top-right of the right settings panel opens unified field help covering canvas settings and every card type; inline hints are no longer shown inside the panel.",
+  "边框模式": "Border mode",
+  "边框颜色": "Border color",
+  "外观对整张卡片生效：背景模式 / 背景色、边框模式（跟随主题 / 主题色 / 自定义） / 边框颜色、文字颜色模式 / 文字颜色、字体、圆角、阴影、透明背景、内边距。复制、置顶、置底、删除操作也在这里。": "Appearance applies to the whole card: background mode / color, border mode (follow theme / primary color / custom) / border color, text color mode / color, font, corner radius, shadow, transparent background and padding. Duplicate, bring to front, send to back and delete actions are here too."
 }

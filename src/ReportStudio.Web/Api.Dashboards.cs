@@ -440,6 +440,7 @@ public static class DashboardApi
                 card.Padding = Math.Clamp(Finite(card.Padding, 16), 0, 64);
                 card.Background = NormalizeColor(card.Background, "#ffffff");
                 card.BackgroundMode = NormalizeColorMode(card.BackgroundMode);
+                card.BorderMode = NormalizeColorMode(card.BorderMode);
                 card.TextColorMode = NormalizeColorMode(card.TextColorMode);
                 card.FontFamily = NormalizeFontFamily(card.FontFamily);
                 card.BorderColor = string.IsNullOrWhiteSpace(card.BorderColor) ? null : NormalizeColor(card.BorderColor, "#e5e7eb");

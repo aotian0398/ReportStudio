@@ -21,6 +21,7 @@ export const DEFAULT_CARD_BACKGROUND = '#ffffff'
 export const DEFAULT_CANVAS_BACKGROUND = '#eef2f6'
 export const DEFAULT_TEXT_COLOR = '#111827'
 export const DEFAULT_CARD_BORDER = '#e5e7eb'
+export const DARK_CARD_BORDER = '#353a44'
 export const DARK_CARD_BACKGROUND = '#1f2228'
 export const DARK_CANVAS_BACKGROUND = '#16181d'
 export const DARK_TEXT_COLOR = '#e5eaf3'
@@ -62,6 +63,18 @@ export function cardBackgroundMode(card: any): ColorMode {
 
 export function cardTextColorMode(card: any): ColorMode {
   return parseMode(card?.textColorMode) ?? (isLegacyTextColor(card?.color) ? 'theme' : 'custom')
+}
+
+export function cardBorderMode(card: any): ColorMode {
+  return parseMode(card?.borderMode) ?? (isLegacyBorder(card?.borderColor) ? 'theme' : 'custom')
+}
+
+export function cardBorderColorCss(card: any) {
+  const mode = cardBorderMode(card)
+  if (mode === 'theme') return 'var(--rs-dash-card-border)'
+  if (mode === 'primary') return 'var(--rs-primary)'
+  const color = textOf(card?.borderColor)
+  return color ? String(card.borderColor).trim() : 'var(--rs-dash-card-border)'
 }
 
 export function dashboardBackgroundMode(dashboard: any): ColorMode {

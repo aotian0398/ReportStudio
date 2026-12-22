@@ -136,9 +136,9 @@ import { ALL_VALUE, dateParamHasTime, dateParamInputValue, enumSelection, normal
 import { t } from '../../i18n'
 import {
   cardBackgroundMode,
+  cardBorderColorCss,
   cardTextColorMode,
   fontFamilyCss,
-  isLegacyBorder,
   usesLegacyFixedContent,
 } from '../../lib/dashboardStyle'
 
@@ -295,9 +295,8 @@ const frameStyle = computed(() => {
       : mode === 'primary'
         ? 'var(--rs-dash-card-primary-bg)'
         : (rawBg || 'var(--rs-dash-card-bg)')
-  const border = card.borderColor
-    ? `1px solid ${mode !== 'custom' && isLegacyBorder(card.borderColor) ? 'var(--rs-dash-card-border)' : card.borderColor}`
-    : 'none'
+  const hasBorder = !!card.borderMode || !!String(card.borderColor || '').trim()
+  const border = hasBorder ? `1px solid ${cardBorderColorCss(card)}` : 'none'
   return {
     background,
     border,

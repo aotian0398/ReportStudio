@@ -254,6 +254,20 @@ public class DashboardFormattingTests
     }
 
     [Fact]
+    public void Card_border_mode_supports_theme_primary_and_custom()
+    {
+        string Craft(string mode, string? color = null) => Render(new DashboardCard
+        {
+            Id = "card_border", Type = "text", Text = "内容", Padding = 0, W = 300, H = 160,
+            BorderMode = mode, BorderColor = color
+        }, new DashboardCardData());
+
+        Assert.Contains("border:1px solid #e5e7eb;", Craft("theme"));
+        Assert.Contains("border:1px solid #009688;", Craft("primary"));
+        Assert.Contains("border:1px solid #123456;", Craft("custom", "#123456"));
+    }
+
+    [Fact]
     public void Pie_legend_supports_left_position_and_border_offset()
     {
         var card = new DashboardCard

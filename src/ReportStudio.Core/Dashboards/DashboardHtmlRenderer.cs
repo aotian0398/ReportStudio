@@ -98,8 +98,19 @@ public static class DashboardHtmlRenderer
         style.Append("z-index:").Append(card.Z.ToString(CultureInfo.InvariantCulture)).Append(';');
         if (card.Transparent) style.Append("background:transparent;");
         else style.Append("background:").Append(CardBackground(card)).Append(';');
-        if (!string.IsNullOrWhiteSpace(card.BorderColor))
-            style.Append("border:1px solid ").Append(Color(card.BorderColor, "#e5e7eb")).Append(';');
+        var borderMode = (card.BorderMode ?? "").Trim().ToLowerInvariant();
+        var hasBorder = borderMode is "theme" or "primary" or "custom" ||
+                        (borderMode.Length == 0 && !string.IsNullOrWhiteSpace(card.BorderColor));
+        if (hasBorder)
+        {
+            var borderColor = borderMode switch
+            {
+                "theme" => "#e5e7eb",
+                "primary" => "#009688",
+                _ => Color(card.BorderColor, "#e5e7eb")
+            };
+            style.Append("border:1px solid ").Append(borderColor).Append(';');
+        }
         style.Append("border-radius:").Append(Px(Math.Clamp(card.CornerRadius, 0, 48))).Append(';');
         if (card.Shadow) style.Append("box-shadow:0 6px 18px rgba(15,23,42,.08);");
         var font = CardFontFamily(card);

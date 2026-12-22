@@ -261,7 +261,7 @@
                     <li>{{ $t('拖动卡片移动位置，拖动四角缩放；也可以在这里精确填写 X / Y / 宽 / 高。') }}</li>
                     <li>{{ $t('标题与标题对齐作用于卡片顶部标题；数字卡片的「对齐」作用于数值和单位。') }}</li>
                     <li>{{ $t('「点击跳转到画布」设置后，预览和导出中点击该卡片会切换到目标画布。') }}</li>
-                    <li>{{ $t('外观对整张卡片生效：背景模式 / 背景色、边框、文字颜色模式 / 文字颜色、字体、圆角、阴影、透明背景、内边距。复制、置顶、置底、删除操作也在这里。') }}</li>
+                    <li>{{ $t('外观对整张卡片生效：背景模式 / 背景色、边框模式（跟随主题 / 主题色 / 自定义） / 边框颜色、文字颜色模式 / 文字颜色、字体、圆角、阴影、透明背景、内边距。复制、置顶、置底、删除操作也在这里。') }}</li>
                   </ul>
 
                   <div class="props-help-section">{{ $t('数字卡片') }}</div>
@@ -801,10 +801,17 @@
                 hide-details
                 class="prop-field"
               />
-              <div class="prop-grid">
-                <v-text-field v-model="selectedCard.background" type="color" :label="$t('背景色')" :disabled="selectedCard.transparent || selectedBackgroundMode !== 'custom'" density="compact" variant="outlined" hide-details @update:model-value="markDirty" />
-                <v-text-field v-model="selectedCard.borderColor" type="color" :label="$t('边框')" density="compact" variant="outlined" hide-details @update:model-value="markDirty" />
-              </div>
+              <v-text-field v-model="selectedCard.background" type="color" :label="$t('背景色')" :disabled="selectedCard.transparent || selectedBackgroundMode !== 'custom'" density="compact" variant="outlined" hide-details class="prop-field" @update:model-value="markDirty" />
+              <v-select
+                v-model="selectedBorderMode"
+                :items="colorModeOptions"
+                :label="$t('边框模式')"
+                density="compact"
+                variant="outlined"
+                hide-details
+                class="prop-field"
+              />
+              <v-text-field v-model="selectedCard.borderColor" type="color" :label="$t('边框颜色')" :disabled="selectedBorderMode !== 'custom'" density="compact" variant="outlined" hide-details class="prop-field" @update:model-value="markDirty" />
               <v-select
                 v-model="selectedTextColorMode"
                 :items="colorModeOptions"
@@ -946,14 +953,18 @@ import {
   FONT_FAMILY_OPTIONS,
   DARK_CANVAS_BACKGROUND,
   DARK_CARD_BACKGROUND,
+  DARK_CARD_BORDER,
   DARK_TEXT_COLOR,
   DEFAULT_CANVAS_BACKGROUND,
   DEFAULT_TEXT_COLOR,
   DEFAULT_CARD_BACKGROUND,
+  DEFAULT_CARD_BORDER,
   cardBackgroundMode,
+  cardBorderMode,
   cardTextColorMode,
   canvasBackgroundCss,
   dashboardBackgroundMode,
+  isLegacyBorder,
   isLegacyCanvasBackground,
   isLegacyCardBackground,
   isLegacyTextColor,
@@ -2143,6 +2154,19 @@ const selectedBackgroundMode = computed<ColorMode>({
   },
 })
 
+const selectedBorderMode = computed<ColorMode>({
+  get: () => (selectedCard.value ? cardBorderMode(selectedCard.value) : 'theme'),
+  set: (mode) => {
+    const card = selectedCard.value
+    if (!card) return
+    card.borderMode = mode
+    if (mode === 'custom' && isLegacyBorder(card.borderColor)) {
+      card.borderColor = ui.isDark ? DARK_CARD_BORDER : DEFAULT_CARD_BORDER
+    }
+    markDirty()
+  },
+})
+
 const selectedTextColorMode = computed<ColorMode>({
   get: () => (selectedCard.value ? cardTextColorMode(selectedCard.value) : 'theme'),
   set: (mode) => {
@@ -2205,6 +2229,7 @@ function addCard(type: string) {
     background: '#ffffff',
     backgroundMode: 'theme',
     borderColor: '#e5e7eb',
+    borderMode: 'theme',
     cornerRadius: 10,
     shadow: true,
     color: '#111827',

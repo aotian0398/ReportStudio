@@ -172,6 +172,8 @@ public sealed class DashboardCard
     public string? FontFamily { get; set; } = "";
     public bool Transparent { get; set; }
     public string? BorderColor { get; set; } = "#e5e7eb";
+    /// <summary>theme | primary | custom; null infers from legacy BorderColor.</summary>
+    public string? BorderMode { get; set; }
     public double CornerRadius { get; set; } = 10;
     public double Padding { get; set; } = 16;
     public bool Shadow { get; set; } = true;
