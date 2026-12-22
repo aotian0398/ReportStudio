@@ -116,6 +116,9 @@ public class DashboardFormattingTests
         Assert.Equal(12, partial.Top);
         Assert.Equal(12, partial.Bottom);
         Assert.Equal("l20,t5,r8,b15", LegendOffsetParser.Normalize("b15 R8 l20-T5"));
+        Assert.Equal(90, LegendOffsetParser.Resolve("l90", 6).Left);
+        Assert.Equal(2000, LegendOffsetParser.Resolve("l9999", 6).Left);
+        Assert.Equal("l2000", LegendOffsetParser.Normalize("l9999"));
         Assert.Null(LegendOffsetParser.Normalize("not-a-value"));
 
         var card = new DashboardCard

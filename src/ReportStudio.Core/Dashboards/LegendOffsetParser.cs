@@ -13,7 +13,7 @@ public readonly record struct LegendOffsets(double Top, double Right, double Bot
 /// </summary>
 public static class LegendOffsetParser
 {
-    public const double MaxOffset = 80;
+    public const double MaxOffset = 2000;
     public const double DefaultOffset = 6;
 
     private static readonly Regex Token = new(

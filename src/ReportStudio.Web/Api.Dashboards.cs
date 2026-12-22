@@ -451,7 +451,7 @@ public static class DashboardApi
                 card.XAxisSkip = Math.Clamp(card.XAxisSkip, 0, 999);
                 card.Align = NormalizeAlign(card.Align);
                 card.LegendPosition = NormalizeLegendPosition(card.LegendPosition);
-                card.LegendOffset = Math.Clamp(Finite(card.LegendOffset, 6), 0, 80);
+                card.LegendOffset = Math.Clamp(Finite(card.LegendOffset, 6), 0, ReportStudio.Dashboards.LegendOffsetParser.MaxOffset);
                 card.LegendOffsetSpec = ReportStudio.Dashboards.LegendOffsetParser.Normalize(card.LegendOffsetSpec);
                 card.HiddenColumns = (card.HiddenColumns ?? new List<string>())
                     .Select(name => (name ?? "").Trim())

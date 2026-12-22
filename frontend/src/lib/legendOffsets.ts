@@ -8,7 +8,7 @@ export interface LegendOffsets {
   left: number
 }
 
-export const LEGEND_OFFSET_MAX = 80
+export const LEGEND_OFFSET_MAX = 2000
 export const LEGEND_OFFSET_DEFAULT = 6
 
 const TOKEN = /([ltrbLTRB])\s*(\d+(?:\.\d+)?)/g

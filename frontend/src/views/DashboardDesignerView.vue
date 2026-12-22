@@ -851,7 +851,7 @@ import {
   parseLength,
   type LengthUnit,
 } from '../lib/paperPresets'
-import { resolveLegendOffsets } from '../lib/legendOffsets'
+import { LEGEND_OFFSET_MAX, resolveLegendOffsets } from '../lib/legendOffsets'
 import { dependentParameterNames } from '../lib/parameterDeps'
 import {
   COLOR_MODE_OPTIONS,
@@ -1035,7 +1035,7 @@ const legendPositionOptions = computed(() => [
 
 const legendOffsetPlaceholder = computed(() => {
   const raw = Number(selectedCard.value?.legendOffset ?? 6)
-  const base = Math.round(Math.max(0, Math.min(80, Number.isFinite(raw) ? raw : 6)))
+  const base = Math.round(Math.max(0, Math.min(LEGEND_OFFSET_MAX, Number.isFinite(raw) ? raw : 6)))
   return `l${base},t${base},r${base},b${base}`
 })
 
