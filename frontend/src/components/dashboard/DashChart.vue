@@ -338,8 +338,21 @@
 
         <template v-else>
           <template v-if="!isMultiSeries">
-            <polygon v-if="chartType === 'area'" :points="areaPoints" :fill="color" fill-opacity="0.18" />
+            <template v-if="chartType === 'area'">
+              <path v-if="smoothLineFit" :d="smoothAreaPath" :fill="color" fill-opacity="0.18" />
+              <polygon v-else :points="areaPoints" :fill="color" fill-opacity="0.18" />
+            </template>
+            <path
+              v-if="smoothLineFit"
+              :d="smoothLinePath"
+              fill="none"
+              :stroke="color"
+              stroke-width="2.4"
+              stroke-linejoin="round"
+              stroke-linecap="round"
+            />
             <polyline
+              v-else
               :points="linePoints"
               fill="none"
               :stroke="color"
@@ -362,13 +375,21 @@
           </template>
           <template v-else>
             <template v-for="s in multiLineSeries" :key="'mls' + s.i">
-              <polygon
-                v-if="chartType === 'area'"
-                :points="s.areaPoints"
-                :fill="s.color"
-                fill-opacity="0.12"
+              <template v-if="chartType === 'area'">
+                <path v-if="smoothLineFit" :d="s.smoothAreaPath" :fill="s.color" fill-opacity="0.12" />
+                <polygon v-else :points="s.areaPoints" :fill="s.color" fill-opacity="0.12" />
+              </template>
+              <path
+                v-if="smoothLineFit"
+                :d="s.smoothLinePath"
+                fill="none"
+                :stroke="s.color"
+                stroke-width="2.4"
+                stroke-linejoin="round"
+                stroke-linecap="round"
               />
               <polyline
+                v-else
                 :points="s.polyline"
                 fill="none"
                 :stroke="s.color"
@@ -444,6 +465,8 @@ const props = defineProps<{
   yAxis?: string
   sizeAxis?: string
   color?: string
+  seriesColors?: string[]
+  smoothLine?: boolean
   showLegend?: boolean
   legendPosition?: string
   legendOffset?: number
@@ -464,9 +487,16 @@ function pick(index: number, event?: MouseEvent) {
   })
 }
 
+const basePalette = ['#0d9488', '#3b82f6', '#f59e0b', '#ef4444', '#8b5cf6', '#10b981', '#ec4899', '#64748b']
 const palette = computed(() => [
-  props.color || '#0d9488', '#3b82f6', '#f59e0b', '#ef4444', '#8b5cf6', '#10b981', '#ec4899', '#64748b',
+  props.color || basePalette[0], ...basePalette.slice(1),
 ])
+
+function seriesColorAt(index: number): string {
+  const custom = String(props.seriesColors?.[index] || '').trim()
+  if (custom) return custom
+  return index === 0 ? (props.color || basePalette[0]) : basePalette[index % basePalette.length]
+}
 
 const host = ref<HTMLElement | null>(null)
 const w = ref(320)
@@ -513,7 +543,7 @@ const seriesSets = computed(() =>
     ...item,
     index,
     displayName: item.name || t('系列{n}', { n: index + 1 }),
-    color: palette.value[index % palette.value.length],
+    color: seriesColorAt(index),
   })),
 )
 const isMultiSeries = computed(() => supportsMultiSeries.value && chartSeries.value.length > 1)
@@ -835,10 +865,22 @@ const multiLineSeries = computed(() => {
     }
     const polyline = points.map((point) => `${point.x},${point.y}`).join(' ')
     const baseline = plot.value.top + plot.value.h
+    const smooth = smoothPath(points)
+    const smoothAreaPath = points.length
+      ? `${smooth} L${points[points.length - 1].x},${baseline} L${points[0].x},${baseline} Z`
+      : ''
     const areaPoints = points.length
       ? `${points[0].x},${baseline} ${polyline} ${points[points.length - 1].x},${baseline}`
       : ''
-    return { i: si, color: item.color, points, polyline, areaPoints }
+    return {
+      i: si,
+      color: item.color,
+      points,
+      polyline,
+      areaPoints,
+      smoothLinePath: smooth,
+      smoothAreaPath,
+    }
   })
 })
 
@@ -894,12 +936,39 @@ const pointItems = computed(() => {
   })
 })
 
+const smoothLineFit = computed(() =>
+  !!props.smoothLine && (chartType.value === 'line' || chartType.value === 'area'),
+)
 const linePoints = computed(() => points.value.map((p) => `${p.x},${p.y}`).join(' '))
 const areaPoints = computed(() => {
   if (!points.value.length) return ''
   const base = plot.value.top + plot.value.h
   return `${points.value[0].x},${base} ${linePoints.value} ${points.value[points.value.length - 1].x},${base}`
 })
+const smoothLinePath = computed(() => (smoothLineFit.value ? smoothPath(points.value) : ''))
+const smoothAreaPath = computed(() => {
+  if (!smoothLineFit.value || chartType.value !== 'area' || !points.value.length) return ''
+  const base = plot.value.top + plot.value.h
+  return `${smoothPath(points.value)} L${points.value[points.value.length - 1].x},${base} L${points.value[0].x},${base} Z`
+})
+
+function smoothPath(points: { x: number; y: number }[]): string {
+  if (!points.length) return ''
+  if (points.length === 1) return `M${points[0].x},${points[0].y}`
+  let d = `M${points[0].x},${points[0].y}`
+  for (let i = 0; i < points.length - 1; i += 1) {
+    const p0 = points[i - 1] || points[i]
+    const p1 = points[i]
+    const p2 = points[i + 1]
+    const p3 = points[i + 2] || p2
+    const c1x = p1.x + (p2.x - p0.x) / 6
+    const c1y = p1.y + (p2.y - p0.y) / 6
+    const c2x = p2.x - (p3.x - p1.x) / 6
+    const c2y = p2.y - (p3.y - p1.y) / 6
+    d += ` C${c1x},${c1y} ${c2x},${c2y} ${p2.x},${p2.y}`
+  }
+  return d
+}
 
 const xLabels = computed(() => {
   const n = categories.value.length || values.value.length

@@ -274,7 +274,14 @@ public static class DashboardHtmlRenderer
         {
             var row = data.Rows[r];
             var colors = r < data.Colors.Count ? data.Colors[r] : null;
-            sb.Append("<tr>");
+            var isSummary = r == data.SummaryRowIndex;
+            sb.Append("<tr");
+            if (isSummary)
+            {
+                sb.Append(" class=\"summary-row\"");
+                if (data.SummaryRowBold) sb.Append(" style=\"font-weight:600\"");
+            }
+            sb.Append('>');
             for (var vi = 0; vi < visible.Count; vi++)
             {
                 var c = visible[vi];
@@ -342,8 +349,14 @@ public static class DashboardHtmlRenderer
         data.Series is { Count: > 1 };
 
     /// <summary>First series uses the card's main colour; subsequent series follow the palette.</summary>
-    private static string SeriesColor(DashboardCard card, int index) =>
-        index == 0 ? ChartColor(card) : Palette[index % Palette.Length];
+    private static string SeriesColor(DashboardCard card, int index)
+    {
+        var fallback = index == 0 ? ChartColor(card) : Palette[index % Palette.Length];
+        if (index >= 0 && index < (card.SeriesColors?.Count ?? 0) &&
+            !string.IsNullOrWhiteSpace(card.SeriesColors![index]))
+            return Color(card.SeriesColors[index], fallback);
+        return fallback;
+    }
 
     private static SeriesLegendBox BuildSeriesLegend(DashboardCard card,
         IReadOnlyList<DashboardSeriesData> series, double width, double height)
@@ -447,6 +460,30 @@ public static class DashboardHtmlRenderer
 
     private static string SeriesDisplayName(DashboardSeriesData series, int index) =>
         string.IsNullOrWhiteSpace(series.Name) ? $"系列{index + 1}" : series.Name.Trim();
+
+    /// <summary>Smooth Catmull-Rom style cubic Bezier path through the supplied points.</summary>
+    private static string SmoothPath(IReadOnlyList<(double X, double Y)> points)
+    {
+        if (points.Count == 0) return "";
+        if (points.Count == 1) return $"M{N(points[0].X)},{N(points[0].Y)}";
+        var sb = new StringBuilder();
+        sb.Append('M').Append(N(points[0].X)).Append(',').Append(N(points[0].Y));
+        for (var i = 0; i < points.Count - 1; i++)
+        {
+            var p0 = i > 0 ? points[i - 1] : points[i];
+            var p1 = points[i];
+            var p2 = points[i + 1];
+            var p3 = i + 2 < points.Count ? points[i + 2] : p2;
+            var c1x = p1.X + (p2.X - p0.X) / 6;
+            var c1y = p1.Y + (p2.Y - p0.Y) / 6;
+            var c2x = p2.X - (p3.X - p1.X) / 6;
+            var c2y = p2.Y - (p3.Y - p1.Y) / 6;
+            sb.Append(" C").Append(N(c1x)).Append(',').Append(N(c1y))
+                .Append(' ').Append(N(c2x)).Append(',').Append(N(c2y))
+                .Append(' ').Append(N(p2.X)).Append(',').Append(N(p2.Y));
+        }
+        return sb.ToString();
+    }
 
     private static string MultiBarSvg(DashboardCard card, DashboardMetricData data, double width, double height)
     {
@@ -588,16 +625,31 @@ public static class DashboardHtmlRenderer
                 points.Add((x, y));
             }
             var poly = string.Join(" ", points.Select(point => N(point.X) + "," + N(point.Y)));
+            var smooth = SmoothPath(points);
             if (area)
             {
                 var baseline = top + plotH;
-                sb.Append("<polygon points=\"").Append(N(points[0].X)).Append(',').Append(N(baseline))
-                    .Append(' ').Append(poly)
-                    .Append(' ').Append(N(points[^1].X)).Append(',').Append(N(baseline))
-                    .Append("\" fill=\"").Append(color).Append("\" fill-opacity=\".12\"></polygon>");
+                if (card.SmoothLine)
+                {
+                    sb.Append("<path d=\"").Append(smooth)
+                        .Append(" L").Append(N(points[^1].X)).Append(',').Append(N(baseline))
+                        .Append(" L").Append(N(points[0].X)).Append(',').Append(N(baseline))
+                        .Append(" Z\" fill=\"").Append(color).Append("\" fill-opacity=\".12\"></path>");
+                }
+                else
+                {
+                    sb.Append("<polygon points=\"").Append(N(points[0].X)).Append(',').Append(N(baseline))
+                        .Append(' ').Append(poly)
+                        .Append(' ').Append(N(points[^1].X)).Append(',').Append(N(baseline))
+                        .Append("\" fill=\"").Append(color).Append("\" fill-opacity=\".12\"></polygon>");
+                }
             }
-            sb.Append("<polyline points=\"").Append(poly).Append("\" fill=\"none\" stroke=\"")
-                .Append(color).Append("\" stroke-width=\"2.4\" stroke-linejoin=\"round\" stroke-linecap=\"round\"></polyline>");
+            if (card.SmoothLine)
+                sb.Append("<path d=\"").Append(smooth).Append("\" fill=\"none\" stroke=\"")
+                    .Append(color).Append("\" stroke-width=\"2.4\" stroke-linejoin=\"round\" stroke-linecap=\"round\"></path>");
+            else
+                sb.Append("<polyline points=\"").Append(poly).Append("\" fill=\"none\" stroke=\"")
+                    .Append(color).Append("\" stroke-width=\"2.4\" stroke-linejoin=\"round\" stroke-linecap=\"round\"></polyline>");
             for (var i = 0; i < points.Count; i++)
             {
                 var category = data.Categories.ElementAtOrDefault(i) ?? "";
@@ -816,16 +868,31 @@ public static class DashboardHtmlRenderer
         AppendGrid(sb, left, top, plotW, plotH, max);
 
         var poly = string.Join(" ", points.Select(p => N(p.X) + "," + N(p.Y)));
+        var smooth = SmoothPath(points);
         if (area)
         {
             var baseline = top + plotH;
-            sb.Append("<polygon points=\"").Append(N(points[0].X)).Append(',').Append(N(baseline))
-                .Append(' ').Append(poly)
-                .Append(' ').Append(N(points[^1].X)).Append(',').Append(N(baseline))
-                .Append("\" fill=\"").Append(color).Append("\" fill-opacity=\".18\"></polygon>");
+            if (card.SmoothLine)
+            {
+                sb.Append("<path d=\"").Append(smooth)
+                    .Append(" L").Append(N(points[^1].X)).Append(',').Append(N(baseline))
+                    .Append(" L").Append(N(points[0].X)).Append(',').Append(N(baseline))
+                    .Append(" Z\" fill=\"").Append(color).Append("\" fill-opacity=\".18\"></path>");
+            }
+            else
+            {
+                sb.Append("<polygon points=\"").Append(N(points[0].X)).Append(',').Append(N(baseline))
+                    .Append(' ').Append(poly)
+                    .Append(' ').Append(N(points[^1].X)).Append(',').Append(N(baseline))
+                    .Append("\" fill=\"").Append(color).Append("\" fill-opacity=\".18\"></polygon>");
+            }
         }
-        sb.Append("<polyline points=\"").Append(poly).Append("\" fill=\"none\" stroke=\"")
-            .Append(color).Append("\" stroke-width=\"2.4\" stroke-linejoin=\"round\" stroke-linecap=\"round\"></polyline>");
+        if (card.SmoothLine)
+            sb.Append("<path d=\"").Append(smooth).Append("\" fill=\"none\" stroke=\"")
+                .Append(color).Append("\" stroke-width=\"2.4\" stroke-linejoin=\"round\" stroke-linecap=\"round\"></path>");
+        else
+            sb.Append("<polyline points=\"").Append(poly).Append("\" fill=\"none\" stroke=\"")
+                .Append(color).Append("\" stroke-width=\"2.4\" stroke-linejoin=\"round\" stroke-linecap=\"round\"></polyline>");
 
         for (var i = 0; i < points.Count; i++)
         {
@@ -1622,6 +1689,7 @@ public static class DashboardHtmlRenderer
             white-space: nowrap;
         }
         .table-wrap tbody tr:nth-child(even) { background: #fbfcfe; }
+        .table-wrap tbody tr.summary-row { background: #f1f5f9; }
         .table-note { flex: 0 0 auto; font-size: 11px; color: #94a3b8; padding-top: 4px; }
         .chart { width: 100%; height: 100%; display: block; overflow: visible; }
         .chart-axis, .chart-legend {

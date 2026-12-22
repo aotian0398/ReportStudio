@@ -859,15 +859,16 @@ public static class ApiEndpoints
             {
                 using var db = new DuckDbSession();
                 var data = engine.Build(request.Table, db, request.Params);
+                var (previewRows, previewSummaryIndex) = TableEngine.TakeRowsPreservingSummary(data, 50);
                 return Results.Ok(new
                 {
                     columns = data.Columns,
-                    rows = data.Rows.Take(50).Select(r => r.Select(XlsxService.ToJsonValue).ToArray()).ToList(),
-                    displayRows = data.Rows.Take(50)
+                    rows = previewRows.Select(r => r.Select(XlsxService.ToJsonValue).ToArray()).ToList(),
+                    displayRows = previewRows
                         .Select(r => r.Select((cell, i) => TableFormatting.FormatCell(data, i, cell)).ToArray())
                         .ToList(),
                     totalRows = data.Rows.Count,
-                    summaryRowIndex = data.SummaryRowIndex,
+                    summaryRowIndex = previewSummaryIndex,
                     summaryRowBold = data.SummaryRowBold,
                     warnings = data.Warnings
                 });

@@ -125,9 +125,13 @@ public sealed class DashboardCard
     /// <summary>Optional per-edge legend margins, e.g. "l20,t10" or "l20-t10"; unspecified edges use LegendOffset.</summary>
     public string? LegendOffsetSpec { get; set; }
     public bool ShowValues { get; set; }
+    /// <summary>When true, line / area charts draw a smooth curve through the data points.</summary>
+    public bool SmoothLine { get; set; }
     /// <summary>X-axis category labels to skip after each shown label; 0 (default) shows every label.</summary>
     public int XAxisSkip { get; set; }
     public string? ChartColor { get; set; }
+    /// <summary>Per-series custom colours (aligned with evaluated series order); empty entries use the palette.</summary>
+    public List<string> SeriesColors { get; set; } = new();
 
     // bar / line / pie cards can also read a category + value column from a table
     public string? CategoryColumn { get; set; }

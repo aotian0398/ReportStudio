@@ -1,5 +1,7 @@
 using ReportStudio.Dashboards;
+using ReportStudio.Data;
 using ReportStudio.Models;
+using ReportStudio.Tables;
 using Xunit;
 
 namespace ReportStudio.Tests;
@@ -151,6 +153,104 @@ public class DashboardFormattingTests
         };
         var html = Render(card, data);
         Assert.Contains("<rect x=\"20\" y=\"330\" width=\"9\" height=\"9\" rx=\"2\"", html);
+    }
+
+    [Fact]
+    public void Table_truncation_keeps_summary_row_pinned_with_sorting()
+    {
+        using var env = new TestEnv();
+        var definition = new TableDefinition
+        {
+            Id = "tbl_summary_sort",
+            Name = "排序合计",
+            SourceId = TestEnv.SourceId,
+            OrderBy = "数量",
+            Descending = true,
+            Columns =
+            {
+                new TableColumn { Name = "名称", Kind = "field", Field = "名称" },
+                new TableColumn { Name = "数量", Kind = "field", Field = "数量" }
+            },
+            SummaryRow = new TableSummaryRow
+            {
+                Label = "合计",
+                LabelColumn = "名称",
+                Position = "bottom"
+            }
+        };
+        var engine = new TableEngine(env.Store, new XlsxService(env.Files));
+        using var db = new DuckDbSession();
+
+        var bottom = engine.Build(definition, db, null);
+        Assert.Equal(bottom.Rows.Count - 1, bottom.SummaryRowIndex);
+        Assert.Equal("合计", Convert.ToString(bottom.Rows[^1][0]));
+
+        // A row cap only limits data rows: the totals row stays pinned at the bottom.
+        var (bottomRows, bottomSummary) = TableEngine.TakeRowsPreservingSummary(bottom, 1);
+        Assert.Equal(2, bottomRows.Count);
+        Assert.Equal(1, bottomSummary);
+        Assert.Equal("合计", Convert.ToString(bottomRows[1][0]));
+        Assert.Equal(6d, Convert.ToDouble(bottomRows[1][1]));
+
+        definition.SummaryRow.Position = "top";
+        var top = engine.Build(definition, db, null);
+        Assert.Equal(0, top.SummaryRowIndex);
+        var (topRows, topSummary) = TableEngine.TakeRowsPreservingSummary(top, 1);
+        Assert.Equal(2, topRows.Count);
+        Assert.Equal(0, topSummary);
+        Assert.Equal("合计", Convert.ToString(topRows[0][0]));
+
+        var html = Render(new DashboardCard
+        {
+            Id = "card_sum", Type = "table", Padding = 0, W = 600, H = 400
+        }, new DashboardCardData
+        {
+            Table = new DashboardTableData
+            {
+                Columns = { "名称", "数量" },
+                Rows = { new List<string> { "A", "1" }, new List<string> { "合计", "6" } },
+                SummaryRowIndex = 1,
+                SummaryRowBold = true
+            }
+        });
+        Assert.Contains("<tr class=\"summary-row\" style=\"font-weight:600\">", html);
+    }
+
+    [Fact]
+    public void Multi_series_colors_and_smooth_line_are_rendered()
+    {
+        var card = new DashboardCard
+        {
+            Id = "card_smooth",
+            Type = "chart",
+            ChartType = "line",
+            SmoothLine = true,
+            SeriesColors = { "#112233", "#445566" },
+            ShowLegend = false,
+            Padding = 0,
+            W = 600,
+            H = 400
+        };
+        var data = new DashboardCardData
+        {
+            Metric = new DashboardMetricData
+            {
+                IsSeries = true,
+                Categories = { "甲", "乙" },
+                Values = { 1, 3 },
+                ValueLabels = { "1", "3" },
+                Series =
+                {
+                    new DashboardSeriesData { Name = "系列一", Values = { 1, 2 }, ValueLabels = { "1", "2" } },
+                    new DashboardSeriesData { Name = "系列二", Values = { 2, 3 }, ValueLabels = { "2", "3" } }
+                }
+            }
+        };
+        var html = Render(card, data);
+        Assert.Contains("stroke=\"#112233\"", html);
+        Assert.Contains("stroke=\"#445566\"", html);
+        Assert.Contains("<path d=\"M", html);
+        Assert.DoesNotContain("<polyline", html);
     }
 
     [Fact]

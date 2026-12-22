@@ -523,6 +523,15 @@
                   </template>
                 </template>
 
+                <v-checkbox
+                  v-if="isLineLikeChart"
+                  v-model="selectedCard.smoothLine"
+                  :label="$t('拟合成曲线（平滑折线）')"
+                  density="compact"
+                  hide-details
+                  class="prop-field"
+                  @update:model-value="markDirty"
+                />
                 <v-text-field v-model="selectedCard.format" :label="$t('数值格式（可留空）')" density="compact" variant="outlined" hide-details class="prop-field" @update:model-value="touchCardData" />
                 <div class="prop-grid">
                   <v-checkbox v-if="!isPointChart" v-model="selectedCard.showLegend" :label="$t('图例')" density="compact" hide-details @update:model-value="markDirty" />
@@ -568,6 +577,22 @@
                 />
                 <v-checkbox v-model="chartFollowsTheme" :label="$t('主色跟随主题色')" density="compact" hide-details class="prop-field" />
                 <v-text-field v-model="selectedCard.chartColor" type="color" :label="$t('自定义主色')" :disabled="chartFollowsTheme" density="compact" variant="outlined" hide-details class="prop-field" @update:model-value="markDirty" />
+                <template v-if="supportsMultiSeries && seriesColorRows.length">
+                  <div class="prop-title">{{ $t('后续系列颜色') }}</div>
+                  <div v-for="row in seriesColorRows" :key="row.index" class="series-color-row">
+                    <span class="series-color-label">{{ row.name }}</span>
+                    <v-text-field
+                      :model-value="seriesColorValue(row.index)"
+                      type="color"
+                      density="compact"
+                      variant="outlined"
+                      hide-details
+                      class="series-color-input"
+                      @update:model-value="(value) => setSeriesColor(row.index, value)"
+                    />
+                  </div>
+                  <div class="panel-hint">{{ $t('第一个系列使用上方主色；这里可分别设置后续系列的颜色。') }}</div>
+                </template>
               </template>
 
               <template v-else-if="selectedCard.type === 'table'">
@@ -1151,6 +1176,11 @@ const hasCategoryXAxis = computed(() => {
   return card?.type === 'chart' && ['bar', 'line', 'area', 'waterfall', 'heatmap'].includes(String(card.chartType || '').toLowerCase())
 })
 
+const isLineLikeChart = computed(() => {
+  const card = selectedCard.value
+  return card?.type === 'chart' && ['line', 'area'].includes(String(card.chartType || '').toLowerCase())
+})
+
 function setXAxisSkip(value: unknown) {
   const card = selectedCard.value
   if (!card) return
@@ -1281,6 +1311,52 @@ function setValueColumn(value: unknown) {
   card.valueColumn = column || null
   card.valueColumns = column ? [column] : []
   touchCardData()
+}
+
+const baseSeriesPalette = [
+  '#0d9488', '#3b82f6', '#f59e0b', '#ef4444', '#8b5cf6', '#10b981', '#ec4899', '#64748b',
+]
+
+const chartSeriesNames = computed<string[]>(() => {
+  const card = selectedCard.value
+  if (!card || card.type !== 'chart' || !supportsMultiSeries.value) return []
+  const live = cardData.value[card.id]?.metric?.series
+  if (Array.isArray(live) && live.length > 1) {
+    return live.map((item: any, index: number) => String(item?.name || t('系列{n}', { n: index + 1 })))
+  }
+  if (chartSource.value === 'table') return selectedValueColumns.value.slice()
+  if (chartSource.value === 'metric') {
+    return selectedMetricIds.value.map((id) => {
+      const metric = (state.value?.metrics || []).find((item: any) => item?.id === id || item?.name === id)
+      return String(metric?.name || id)
+    })
+  }
+  return []
+})
+
+const seriesColorRows = computed(() =>
+  chartSeriesNames.value
+    .map((name, index) => ({ name, index }))
+    .filter((row) => row.index > 0),
+)
+
+function seriesColorValue(index: number): string {
+  const card = selectedCard.value
+  if (!card) return baseSeriesPalette[index % baseSeriesPalette.length]
+  const custom = String(card.seriesColors?.[index] || '').trim()
+  if (custom) return custom
+  return index === 0
+    ? (String(card.chartColor || '').trim() || ui.primary)
+    : baseSeriesPalette[index % baseSeriesPalette.length]
+}
+
+function setSeriesColor(index: number, value: unknown) {
+  const card = selectedCard.value
+  if (!card) return
+  const colors = Array.isArray(card.seriesColors) ? [...card.seriesColors] : []
+  colors[index] = String(value ?? '').trim()
+  card.seriesColors = colors
+  markDirty()
 }
 
 const pointColumnOptions = computed(() => {
@@ -2071,6 +2147,8 @@ function addCard(type: string) {
     textColorMode: 'theme',
     fontFamily: '',
     chartColor: '',
+    seriesColors: [],
+    smoothLine: false,
     align: 'left',
     fontSize: 15,
     fit: 'cover',
@@ -2691,6 +2769,28 @@ onBeforeUnmount(() => {
 
 .column-checks :deep(.v-label) {
   font-size: 13px;
+}
+
+.series-color-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 6px;
+}
+
+.series-color-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 12px;
+  color: var(--rs-text-secondary);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.series-color-input {
+  flex: 0 0 72px;
+  margin: 0;
 }
 
 .canvas-card {

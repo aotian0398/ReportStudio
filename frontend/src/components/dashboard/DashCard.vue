@@ -30,6 +30,8 @@
             :y-axis="metric?.yAxis"
             :size-axis="metric?.sizeAxis"
             :color="chartColor"
+            :series-colors="card.seriesColors || []"
+            :smooth-line="!!card.smoothLine"
             :show-legend="card.showLegend !== false"
             :legend-position="card.legendPosition || 'auto'"
             :legend-offset="card.legendOffset ?? 6"
@@ -56,7 +58,12 @@
                 </tr>
               </thead>
               <tbody>
-                <tr v-for="(row, ri) in table.rows || []" :key="ri">
+                <tr
+                  v-for="(row, ri) in table.rows || []"
+                  :key="ri"
+                  :class="{ 'summary-row': ri === table.summaryRowIndex }"
+                  :style="ri === table.summaryRowIndex && table.summaryRowBold ? { fontWeight: 600 } : undefined"
+                >
                   <td
                     v-for="(column, vi) in visibleTableColumns"
                     :key="column.index"
@@ -492,6 +499,11 @@ const imageUrl = computed(() => {
 
 .table-wrap tbody tr:nth-child(even) {
   background: var(--rs-row-alt);
+}
+
+.table-wrap tbody tr.summary-row {
+  background: var(--rs-ink-50);
+  font-weight: 600;
 }
 
 .table-note {

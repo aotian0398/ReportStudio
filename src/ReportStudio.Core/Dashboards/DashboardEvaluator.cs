@@ -110,6 +110,11 @@ public sealed class DashboardTableData
     /// <summary>How many leading columns are frozen (0 = none).</summary>
     public int FreezeColumns { get; set; }
 
+    /// <summary>Displayed-row index of the totals row (pinned first/last), or -1 when none.</summary>
+    public int SummaryRowIndex { get; set; } = -1;
+
+    public bool SummaryRowBold { get; set; }
+
     /// <summary>Per-cell font colour (hex, no '#'), parallel to <see cref="Rows"/>; null = default.</summary>
     public List<List<string?>> Colors { get; set; } = new();
 
@@ -1000,7 +1005,8 @@ public sealed class DashboardEvaluator
         var table = _tables.Build(definition, db, parameters);
         ApplyCrossFilter(table, crossFilter);
         var maxRows = Math.Clamp(card.MaxRows ?? 20, 1, 200);
-        var rows = table.Rows.Take(maxRows).ToList();
+        var (rows, summaryRowIndex) = TableEngine.TakeRowsPreservingSummary(table, maxRows);
+        var dataRowCount = table.Rows.Count - (table.SummaryRowIndex >= 0 ? 1 : 0);
 
         return new DashboardTableData
         {
@@ -1011,8 +1017,10 @@ public sealed class DashboardEvaluator
                     string.Equals((item.Name ?? "").Trim(), column.Name, StringComparison.OrdinalIgnoreCase))?.Width).ToList(),
             FreezeColumns = Math.Clamp(card.FreezeColumns, 0, 5),
             Colors = TableCellColors(definition, table, rows),
+            SummaryRowIndex = summaryRowIndex,
+            SummaryRowBold = table.SummaryRowBold,
             TotalRows = table.Rows.Count,
-            Truncated = table.Rows.Count > maxRows,
+            Truncated = dataRowCount > maxRows,
             Warnings = table.Warnings.ToList()
         };
     }

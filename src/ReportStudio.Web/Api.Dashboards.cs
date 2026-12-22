@@ -445,6 +445,12 @@ public static class DashboardApi
                 card.BorderColor = string.IsNullOrWhiteSpace(card.BorderColor) ? null : NormalizeColor(card.BorderColor, "#e5e7eb");
                 card.Color = NormalizeColor(card.Color, "#111827");
                 card.ChartColor = string.IsNullOrWhiteSpace(card.ChartColor) ? null : NormalizeColor(card.ChartColor, "#0d9488");
+                card.SeriesColors = (card.SeriesColors ?? new List<string>())
+                    .Take(12)
+                    .Select(color => string.IsNullOrWhiteSpace(color) ? "" : NormalizeColor(color, ""))
+                    .ToList();
+                while (card.SeriesColors.Count > 0 && card.SeriesColors[^1].Length == 0)
+                    card.SeriesColors.RemoveAt(card.SeriesColors.Count - 1);
                 card.ChartType = ChartTypes.Contains((card.ChartType ?? "").ToLowerInvariant())
                     ? card.ChartType!.ToLowerInvariant()
                     : "bar";

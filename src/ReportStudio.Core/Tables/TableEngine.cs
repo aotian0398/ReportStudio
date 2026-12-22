@@ -79,6 +79,43 @@ public sealed class TableEngine
     }
 
     /// <summary>
+    /// Returns the rows shown in a capped preview / dashboard table card while keeping the
+    /// configured totals row pinned to its top / bottom position. The totals row never counts
+    /// against <paramref name="maxRows"/> and is never sorted or dropped by a row cap.
+    /// </summary>
+    public static (List<object?[]> Rows, int SummaryRowIndex) TakeRowsPreservingSummary(TableData table, int maxRows)
+    {
+        var limit = Math.Max(0, maxRows);
+        var rows = new List<object?[]>();
+        var summary = table.SummaryRowIndex;
+        var hasSummary = summary >= 0 && summary < table.Rows.Count;
+        if (hasSummary && summary == 0) rows.Add(table.Rows[summary]);
+
+        var taken = 0;
+        for (var i = 0; i < table.Rows.Count && taken < limit; i++)
+        {
+            if (i == summary) continue;
+            rows.Add(table.Rows[i]);
+            taken++;
+        }
+
+        var displaySummary = -1;
+        if (hasSummary)
+        {
+            if (summary == 0)
+            {
+                displaySummary = 0;
+            }
+            else
+            {
+                displaySummary = rows.Count;
+                rows.Add(table.Rows[summary]);
+            }
+        }
+        return (rows, displaySummary);
+    }
+
+    /// <summary>
     /// Adds the configured totals row. It is inserted after ordering and limiting — so it never
     /// competes with a data row for a slot — and its cells are aggregated in DuckDB over the
     /// finished result (which is exactly what grouped tables need for a grand total).
