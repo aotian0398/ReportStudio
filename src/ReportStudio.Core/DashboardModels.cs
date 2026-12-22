@@ -120,8 +120,10 @@ public sealed class DashboardCard
     public bool ShowLegend { get; set; } = true;
     /// <summary>auto | top | right | bottom | left. Auto keeps the legacy behaviour.</summary>
     public string LegendPosition { get; set; } = "auto";
-    /// <summary>Distance in CSS px between the legend and the card border.</summary>
+    /// <summary>Default distance in CSS px between the legend and the card border.</summary>
     public double LegendOffset { get; set; } = 6;
+    /// <summary>Optional per-edge legend margins, e.g. "l20,t10" or "l20-t10"; unspecified edges use LegendOffset.</summary>
+    public string? LegendOffsetSpec { get; set; }
     public bool ShowValues { get; set; }
     /// <summary>X-axis category labels to skip after each shown label; 0 (default) shows every label.</summary>
     public int XAxisSkip { get; set; }

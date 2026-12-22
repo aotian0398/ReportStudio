@@ -540,17 +540,17 @@
                     @update:model-value="markDirty"
                   />
                   <v-text-field
-                    :model-value="selectedCard.legendOffset ?? 6"
-                    type="number"
-                    min="0"
-                    max="80"
-                    :label="$t('图例距边框（px）')"
+                    v-model="selectedCard.legendOffsetSpec"
+                    :label="$t('图例距边框（l/t/r/b + 数值）')"
+                    :placeholder="legendOffsetPlaceholder"
                     density="compact"
                     variant="outlined"
                     hide-details
                     class="prop-field"
-                    @update:model-value="setLegendOffset"
+                    @update:model-value="markDirty"
                   />
+                  <div class="panel-hint">{{ legendOffsetsSummary }}</div>
+                  <div class="panel-hint">{{ $t('可写多个边：l20,r10,t8,b12，或用 - 连接（l20-t10）；未写的边沿用默认距离。') }}</div>
                 </template>
                 <v-text-field
                   v-if="hasCategoryXAxis"
@@ -851,6 +851,7 @@ import {
   parseLength,
   type LengthUnit,
 } from '../lib/paperPresets'
+import { resolveLegendOffsets } from '../lib/legendOffsets'
 import { dependentParameterNames } from '../lib/parameterDeps'
 import {
   COLOR_MODE_OPTIONS,
@@ -1032,14 +1033,23 @@ const legendPositionOptions = computed(() => [
   { title: t('左侧'), value: 'left' },
 ])
 
-function setLegendOffset(value: unknown) {
+const legendOffsetPlaceholder = computed(() => {
+  const raw = Number(selectedCard.value?.legendOffset ?? 6)
+  const base = Math.round(Math.max(0, Math.min(80, Number.isFinite(raw) ? raw : 6)))
+  return `l${base},t${base},r${base},b${base}`
+})
+
+const legendOffsetsSummary = computed(() => {
   const card = selectedCard.value
-  if (!card) return
-  const number = Number(value)
-  if (!Number.isFinite(number)) return
-  card.legendOffset = Math.max(0, Math.min(80, Math.round(number)))
-  markDirty()
-}
+  if (!card) return ''
+  const offsets = resolveLegendOffsets(card.legendOffsetSpec, card.legendOffset ?? 6)
+  return t('当前边距：左 {l} · 上 {t} · 右 {r} · 下 {b} px', {
+    l: offsets.left,
+    t: offsets.top,
+    r: offsets.right,
+    b: offsets.bottom,
+  })
+})
 
 /// Table-card columns available for the “show columns” checkboxes: prefer the live data
 /// columns (includes grouped / compare columns), falling back to the table definition.
@@ -2051,6 +2061,7 @@ function addCard(type: string) {
     hiddenColumns: [],
     legendPosition: 'auto',
     legendOffset: 6,
+    legendOffsetSpec: '',
     background: '#ffffff',
     backgroundMode: 'theme',
     borderColor: '#e5e7eb',

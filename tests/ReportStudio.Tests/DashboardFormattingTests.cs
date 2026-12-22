@@ -101,6 +101,56 @@ public class DashboardFormattingTests
     }
 
     [Fact]
+    public void Legend_offset_shorthand_parses_and_normalizes_per_edge_values()
+    {
+        var offsets = LegendOffsetParser.Resolve("l20-t10,r5,b15", 6);
+        Assert.Equal(20, offsets.Left);
+        Assert.Equal(10, offsets.Top);
+        Assert.Equal(5, offsets.Right);
+        Assert.Equal(15, offsets.Bottom);
+
+        // Unspecified edges keep the fallback; case and separators are flexible.
+        var partial = LegendOffsetParser.Resolve("L20-R8", 12);
+        Assert.Equal(20, partial.Left);
+        Assert.Equal(8, partial.Right);
+        Assert.Equal(12, partial.Top);
+        Assert.Equal(12, partial.Bottom);
+        Assert.Equal("l20,t5,r8,b15", LegendOffsetParser.Normalize("b15 R8 l20-T5"));
+        Assert.Null(LegendOffsetParser.Normalize("not-a-value"));
+
+        var card = new DashboardCard
+        {
+            Id = "card_legend",
+            Type = "chart",
+            ChartType = "bar",
+            Title = "趋势",
+            ShowLegend = true,
+            LegendPosition = "bottom",
+            LegendOffsetSpec = "l20-t10-r30-b24",
+            Padding = 0,
+            W = 600,
+            H = 400
+        };
+        var data = new DashboardCardData
+        {
+            Metric = new DashboardMetricData
+            {
+                IsSeries = true,
+                Categories = { "甲", "乙" },
+                Values = { 1, 2 },
+                ValueLabels = { "1", "2" },
+                Series =
+                {
+                    new DashboardSeriesData { Name = "系列一", Values = { 1, 2 }, ValueLabels = { "1", "2" } },
+                    new DashboardSeriesData { Name = "系列二", Values = { 2, 1 }, ValueLabels = { "2", "1" } }
+                }
+            }
+        };
+        var html = Render(card, data);
+        Assert.Contains("<rect x=\"20\" y=\"330\" width=\"9\" height=\"9\" rx=\"2\"", html);
+    }
+
+    [Fact]
     public void Pie_legend_supports_left_position_and_border_offset()
     {
         var card = new DashboardCard

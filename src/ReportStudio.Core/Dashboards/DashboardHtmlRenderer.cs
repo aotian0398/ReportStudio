@@ -336,7 +336,7 @@ public static class DashboardHtmlRenderer
     }
 
     private sealed record SeriesLegendEntry(double X, double Y, string Color, string Label);
-    private sealed record SeriesLegendBox(List<SeriesLegendEntry> Entries, double Height, double Width, string Position, double Offset);
+    private sealed record SeriesLegendBox(List<SeriesLegendEntry> Entries, double Height, double Width, string Position, LegendOffsets Offsets);
 
     private static bool HasMultipleSeries(DashboardMetricData data) =>
         data.Series is { Count: > 1 };
@@ -349,12 +349,11 @@ public static class DashboardHtmlRenderer
         IReadOnlyList<DashboardSeriesData> series, double width, double height)
     {
         var position = NormalizeLegendPosition(card.LegendPosition, "top");
-        var offset = Math.Clamp(card.LegendOffset, 0, 80);
+        var offsets = LegendOffsetParser.Resolve(card.LegendOffsetSpec, card.LegendOffset);
         var entries = new List<SeriesLegendEntry>();
         if (!card.ShowLegend || width < 20 || series.Count == 0)
-            return new SeriesLegendBox(entries, 0, 0, position, offset);
+            return new SeriesLegendBox(entries, 0, 0, position, offsets);
 
-        const double rowHeight = 16;
         const double gap = 8;
         if (position is "left" or "right")
         {
@@ -365,36 +364,39 @@ public static class DashboardHtmlRenderer
                 var itemWidth = 16 + Math.Min(name.Length, 12) * 6.5;
                 maxWidth = Math.Max(maxWidth, itemWidth);
             }
-            var x = position == "left" ? offset : Math.Max(offset, width - offset - maxWidth);
+            var x = position == "left" ? offsets.Left : Math.Max(offsets.Left, width - offsets.Right - maxWidth);
+            var availableHeight = Math.Max(20, height - offsets.Top - offsets.Bottom);
+            var sideRowHeight = Math.Min(16, Math.Max(8, availableHeight / Math.Max(series.Count, 1)));
             for (var i = 0; i < series.Count; i++)
             {
                 var name = string.IsNullOrWhiteSpace(series[i].Name) ? $"系列{i + 1}" : series[i].Name.Trim();
-                entries.Add(new SeriesLegendEntry(x, offset + i * rowHeight, SeriesColor(card, i), Trim(name, 12)));
+                entries.Add(new SeriesLegendEntry(x, offsets.Top + i * sideRowHeight, SeriesColor(card, i), Trim(name, 12)));
             }
-            return new SeriesLegendBox(entries, entries.Count * rowHeight, maxWidth, position, offset);
+            return new SeriesLegendBox(entries, entries.Count * sideRowHeight, maxWidth, position, offsets);
         }
 
-        var maxLineWidth = Math.Max(40, width - offset * 2);
-        var cursorX = offset;
+        const double rowHeight = 16;
+        var maxLineWidth = Math.Max(40, width - offsets.Left - offsets.Right);
+        var cursorX = offsets.Left;
         var row = 0;
         var placed = new List<(double X, int Row, string Color, string Label)>();
         for (var i = 0; i < series.Count; i++)
         {
             var name = string.IsNullOrWhiteSpace(series[i].Name) ? $"系列{i + 1}" : series[i].Name.Trim();
             var itemWidth = 16 + Math.Min(name.Length, 12) * 6.5;
-            if (cursorX > offset && cursorX + itemWidth - gap > offset + maxLineWidth)
+            if (cursorX > offsets.Left && cursorX + itemWidth - gap > offsets.Left + maxLineWidth)
             {
                 row++;
-                cursorX = offset;
+                cursorX = offsets.Left;
             }
             placed.Add((cursorX, row, SeriesColor(card, i), Trim(name, 12)));
             cursorX += itemWidth + gap;
         }
         var legendHeight = (row + 1) * rowHeight;
-        var baseY = position == "bottom" ? height - offset - legendHeight : offset;
+        var baseY = position == "bottom" ? height - offsets.Bottom - legendHeight : offsets.Top;
         foreach (var item in placed)
             entries.Add(new SeriesLegendEntry(item.X, baseY + item.Row * rowHeight, item.Color, item.Label));
-        return new SeriesLegendBox(entries, legendHeight, maxLineWidth, position, offset);
+        return new SeriesLegendBox(entries, legendHeight, maxLineWidth, position, offsets);
     }
 
     private static (double Left, double Top, double Width, double Height) LegendPlotArea(
@@ -405,16 +407,16 @@ public static class DashboardHtmlRenderer
             switch (legend.Position)
             {
                 case "top":
-                    top += legend.Height + legend.Offset + 2;
+                    top += legend.Height + legend.Offsets.Top + 2;
                     break;
                 case "bottom":
-                    bottom += legend.Height + legend.Offset + 4;
+                    bottom += legend.Height + legend.Offsets.Bottom + 4;
                     break;
                 case "left":
-                    left += legend.Width + legend.Offset + 4;
+                    left += legend.Width + legend.Offsets.Left + 4;
                     break;
                 case "right":
-                    right += legend.Width + legend.Offset + 4;
+                    right += legend.Width + legend.Offsets.Right + 4;
                     break;
             }
         }
@@ -864,7 +866,7 @@ public static class DashboardHtmlRenderer
 
         var total = items.Sum(i => i.Value);
         var position = NormalizeLegendPosition(card.LegendPosition, width >= 340 ? "right" : "bottom");
-        var offset = Math.Clamp(card.LegendOffset, 0, 80);
+        var offsets = LegendOffsetParser.Resolve(card.LegendOffsetSpec, card.LegendOffset);
         var legendEntries = new List<SeriesLegendEntry>();
         double legendWidth = 0;
         double legendHeight = 0;
@@ -872,7 +874,8 @@ public static class DashboardHtmlRenderer
         {
             if (position is "left" or "right")
             {
-                var rowHeight = Math.Min(20, Math.Max(14, (height - offset * 2) / Math.Max(items.Count, 1)));
+                var availableHeight = Math.Max(20, height - offsets.Top - offsets.Bottom);
+                var rowHeight = Math.Min(20, Math.Max(14, availableHeight / Math.Max(items.Count, 1)));
                 var maxItemWidth = 70d;
                 for (var i = 0; i < items.Count; i++)
                 {
@@ -880,43 +883,43 @@ public static class DashboardHtmlRenderer
                     maxItemWidth = Math.Max(maxItemWidth, 16 + label.Length * 6.5);
                 }
                 legendWidth = Math.Min(maxItemWidth, Math.Max(60, width * 0.42));
-                var x = position == "left" ? offset : Math.Max(offset, width - offset - legendWidth);
+                var x = position == "left" ? offsets.Left : Math.Max(offsets.Left, width - offsets.Right - legendWidth);
                 for (var i = 0; i < items.Count; i++)
                 {
                     var label = Trim(items[i].Label, 10) + " " + Pct(items[i].Value, total);
-                    legendEntries.Add(new SeriesLegendEntry(x, offset + i * rowHeight, Palette[i % Palette.Length], label));
+                    legendEntries.Add(new SeriesLegendEntry(x, offsets.Top + i * rowHeight, Palette[i % Palette.Length], label));
                 }
                 legendHeight = items.Count * rowHeight;
             }
             else
             {
                 const double rowHeight = 16;
-                var maxLineWidth = Math.Max(40, width - offset * 2);
-                var cursorX = offset;
+                var maxLineWidth = Math.Max(40, width - offsets.Left - offsets.Right);
+                var cursorX = offsets.Left;
                 var row = 0;
                 var placed = new List<(double X, int Row, string Color, string Label)>();
                 for (var i = 0; i < items.Count; i++)
                 {
                     var label = Trim(items[i].Label, 8) + " " + Pct(items[i].Value, total);
                     var itemWidth = 16 + label.Length * 6.5;
-                    if (cursorX > offset && cursorX + itemWidth > offset + maxLineWidth)
+                    if (cursorX > offsets.Left && cursorX + itemWidth > offsets.Left + maxLineWidth)
                     {
                         row++;
-                        cursorX = offset;
+                        cursorX = offsets.Left;
                     }
                     placed.Add((cursorX, row, Palette[i % Palette.Length], label));
                     cursorX += itemWidth + 8;
                 }
                 legendHeight = (row + 1) * rowHeight;
-                var baseY = position == "bottom" ? height - offset - legendHeight : offset;
+                var baseY = position == "bottom" ? height - offsets.Bottom - legendHeight : offsets.Top;
                 foreach (var item in placed)
                     legendEntries.Add(new SeriesLegendEntry(item.X, baseY + item.Row * rowHeight, item.Color, item.Label));
             }
         }
-        var chartLeft = position == "left" && legendEntries.Count > 0 ? offset + legendWidth + 8 : 6;
-        var chartRight = position == "right" && legendEntries.Count > 0 ? offset + legendWidth + 8 : 6;
-        var chartTop = position == "top" && legendEntries.Count > 0 ? offset + legendHeight + 8 : 6;
-        var chartBottom = position == "bottom" && legendEntries.Count > 0 ? offset + legendHeight + 8 : 6;
+        var chartLeft = position == "left" && legendEntries.Count > 0 ? offsets.Left + legendWidth + 8 : 6;
+        var chartRight = position == "right" && legendEntries.Count > 0 ? offsets.Right + legendWidth + 8 : 6;
+        var chartTop = position == "top" && legendEntries.Count > 0 ? offsets.Top + legendHeight + 8 : 6;
+        var chartBottom = position == "bottom" && legendEntries.Count > 0 ? offsets.Bottom + legendHeight + 8 : 6;
         var chartWidth = Math.Max(1, width - chartLeft - chartRight);
         var chartHeight = Math.Max(1, height - chartTop - chartBottom);
         var cx = chartLeft + chartWidth / 2;

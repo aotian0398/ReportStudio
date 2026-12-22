@@ -33,6 +33,7 @@
             :show-legend="card.showLegend !== false"
             :legend-position="card.legendPosition || 'auto'"
             :legend-offset="card.legendOffset ?? 6"
+            :legend-offset-spec="card.legendOffsetSpec || ''"
             :show-values="!!card.showValues"
             :x-axis-skip="card.xAxisSkip || 0"
             @select="$emit('select', $event)"

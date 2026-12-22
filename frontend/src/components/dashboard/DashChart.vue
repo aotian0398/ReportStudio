@@ -429,6 +429,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { locale, t } from '../../i18n'
+import { resolveLegendOffsets } from '../../lib/legendOffsets'
 
 const props = defineProps<{
   chartType?: string
@@ -446,6 +447,7 @@ const props = defineProps<{
   showLegend?: boolean
   legendPosition?: string
   legendOffset?: number
+  legendOffsetSpec?: string
   showValues?: boolean
   xAxisSkip?: number
 }>()
@@ -530,10 +532,7 @@ const hasData = computed(() =>
 )
 const ready = computed(() => w.value >= 40 && h.value >= 30)
 
-const legendOffset = computed(() => {
-  const value = Number(props.legendOffset ?? 6)
-  return Number.isFinite(value) ? Math.min(80, Math.max(0, value)) : 6
-})
+const legendOffsets = computed(() => resolveLegendOffsets(props.legendOffsetSpec, props.legendOffset ?? 6))
 const requestedLegendPosition = computed(() => {
   const value = String(props.legendPosition || 'auto').toLowerCase()
   return ['top', 'right', 'bottom', 'left'].includes(value) ? value : 'auto'
@@ -548,7 +547,7 @@ const seriesLegendLayout = computed(() => {
   const empty = { items: [] as LegendItem[], height: 0, width: 0, position: 'top' }
   if (!showMultiLegend.value || w.value < 20) return empty
   const position = effectiveLegendPosition('top')
-  const offset = legendOffset.value
+  const offsets = legendOffsets.value
   const rowHeight = 16
   const gap = 8
   const entries = seriesSets.value.map((item, index) => {
@@ -563,31 +562,33 @@ const seriesLegendLayout = computed(() => {
   })
   if (position === 'left' || position === 'right') {
     const width = Math.max(20, ...entries.map((item) => item.itemWidth))
-    const x = position === 'left' ? offset : Math.max(offset, w.value - offset - width)
+    const x = position === 'left' ? offsets.left : Math.max(offsets.left, w.value - offsets.right - width)
+    const availableHeight = Math.max(20, h.value - offsets.top - offsets.bottom)
+    const sideRowHeight = Math.min(16, Math.max(8, availableHeight / Math.max(entries.length, 1)))
     const items = entries.map((item, index) => ({
       key: item.key,
       x,
-      y: offset + index * rowHeight,
+      y: offsets.top + index * sideRowHeight,
       color: item.color,
       label: item.label,
     }))
-    return { items, height: entries.length * rowHeight, width, position }
+    return { items, height: entries.length * sideRowHeight, width, position }
   }
-  const maxWidth = Math.max(40, w.value - offset * 2)
-  let cursorX = offset
+  const maxWidth = Math.max(40, w.value - offsets.left - offsets.right)
+  let cursorX = offsets.left
   let row = 0
   const placed: { key: string; x: number; row: number; color: string; label: string }[] = []
   for (const item of entries) {
-    if (cursorX > offset && cursorX + item.itemWidth - gap > offset + maxWidth) {
+    if (cursorX > offsets.left && cursorX + item.itemWidth - gap > offsets.left + maxWidth) {
       row += 1
-      cursorX = offset
+      cursorX = offsets.left
     }
     placed.push({ key: item.key, x: cursorX, row, color: item.color, label: item.label })
     cursorX += item.itemWidth + gap
   }
   const rows = entries.length ? row + 1 : 0
   const height = rows * rowHeight
-  const baseY = position === 'bottom' ? h.value - offset - height : offset
+  const baseY = position === 'bottom' ? h.value - offsets.bottom - height : offsets.top
   const items = placed.map((item) => ({
     key: item.key,
     x: item.x,
@@ -606,10 +607,11 @@ const plot = computed(() => {
   let bottom = 38
   const legend = seriesLegendLayout.value
   if (showMultiLegend.value && legend.items.length) {
-    if (legend.position === 'top') top = legendOffset.value + legend.height + 6
-    else if (legend.position === 'bottom') bottom = 38 + legend.height + legendOffset.value
-    else if (legend.position === 'left') left = 46 + legend.width + legendOffset.value + 6
-    else if (legend.position === 'right') right = 12 + legend.width + legendOffset.value + 6
+    const offsets = legendOffsets.value
+    if (legend.position === 'top') top = offsets.top + legend.height + 6
+    else if (legend.position === 'bottom') bottom = 38 + legend.height + offsets.bottom
+    else if (legend.position === 'left') left = 46 + legend.width + offsets.left + 6
+    else if (legend.position === 'right') right = 12 + legend.width + offsets.right + 6
   }
   return {
     left,
@@ -674,10 +676,11 @@ const barhPlot = computed(() => {
   let bottom = 8
   const legend = seriesLegendLayout.value
   if (showMultiLegend.value && legend.items.length) {
-    if (legend.position === 'top') top = legendOffset.value + legend.height + 6
-    else if (legend.position === 'bottom') bottom = 8 + legend.height + legendOffset.value
-    else if (legend.position === 'left') left = 72 + legend.width + legendOffset.value + 6
-    else if (legend.position === 'right') right = 44 + legend.width + legendOffset.value + 6
+    const offsets = legendOffsets.value
+    if (legend.position === 'top') top = offsets.top + legend.height + 6
+    else if (legend.position === 'bottom') bottom = 8 + legend.height + offsets.bottom
+    else if (legend.position === 'left') left = 72 + legend.width + offsets.left + 6
+    else if (legend.position === 'right') right = 44 + legend.width + offsets.right + 6
   }
   return {
     left,
@@ -965,7 +968,7 @@ const pieGeometry = computed(() => {
   const items = pieItems.value
   const total = items.reduce((sum, item) => sum + item.value, 0)
   const position = effectiveLegendPosition(w.value >= 340 ? 'right' : 'bottom')
-  const offset = legendOffset.value
+  const offsets = legendOffsets.value
   const legendItems: LegendItem[] = []
   let legendWidth = 0
   let legendHeight = 0
@@ -976,15 +979,15 @@ const pieGeometry = computed(() => {
       pct: total > 0 ? ((item.value / total) * 100).toFixed(1) + '%' : '0%',
     }))
     if (position === 'left' || position === 'right') {
-      const rowHeight = Math.min(20, Math.max(14, (h.value - offset * 2) / Math.max(labels.length, 1)))
+      const rowHeight = Math.min(20, Math.max(14, (h.value - offsets.top - offsets.bottom) / Math.max(labels.length, 1)))
       const itemWidths = labels.map((item) => 16 + (truncate(item.label, 10).length + item.pct.length + 1) * 6.5)
       legendWidth = Math.min(Math.max(70, Math.max(...itemWidths)), Math.max(60, w.value * 0.42))
-      const x = position === 'left' ? offset : Math.max(offset, w.value - offset - legendWidth)
+      const x = position === 'left' ? offsets.left : Math.max(offsets.left, w.value - offsets.right - legendWidth)
       labels.forEach((item, index) => {
         legendItems.push({
           key: item.key,
           x,
-          y: offset + index * rowHeight,
+          y: offsets.top + index * rowHeight,
           color: item.color,
           label: `${truncate(item.label, 10)} ${item.pct}`,
         })
@@ -992,22 +995,22 @@ const pieGeometry = computed(() => {
       legendHeight = labels.length * rowHeight
     } else {
       const rowHeight = 16
-      const maxWidth = Math.max(40, w.value - offset * 2)
-      let cursorX = offset
+      const maxWidth = Math.max(40, w.value - offsets.left - offsets.right)
+      let cursorX = offsets.left
       let row = 0
       const placed: { key: string; x: number; row: number; color: string; label: string }[] = []
       for (const item of labels) {
         const label = `${truncate(item.label, 8)} ${item.pct}`
         const itemWidth = 16 + label.length * 6.5
-        if (cursorX > offset && cursorX + itemWidth > offset + maxWidth) {
+        if (cursorX > offsets.left && cursorX + itemWidth > offsets.left + maxWidth) {
           row += 1
-          cursorX = offset
+          cursorX = offsets.left
         }
         placed.push({ key: item.key, x: cursorX, row, color: item.color, label })
         cursorX += itemWidth + 8
       }
       legendHeight = (placed.length ? row + 1 : 0) * rowHeight
-      const baseY = position === 'bottom' ? h.value - offset - legendHeight : offset
+      const baseY = position === 'bottom' ? h.value - offsets.bottom - legendHeight : offsets.top
       for (const item of placed) {
         legendItems.push({
           key: item.key,
@@ -1019,10 +1022,10 @@ const pieGeometry = computed(() => {
       }
     }
   }
-  const marginLeft = position === 'left' && legendItems.length ? offset + legendWidth + 8 : 6
-  const marginRight = position === 'right' && legendItems.length ? offset + legendWidth + 8 : 6
-  const marginTop = position === 'top' && legendItems.length ? offset + legendHeight + 8 : 6
-  const marginBottom = position === 'bottom' && legendItems.length ? offset + legendHeight + 8 : 6
+  const marginLeft = position === 'left' && legendItems.length ? offsets.left + legendWidth + 8 : 6
+  const marginRight = position === 'right' && legendItems.length ? offsets.right + legendWidth + 8 : 6
+  const marginTop = position === 'top' && legendItems.length ? offsets.top + legendHeight + 8 : 6
+  const marginBottom = position === 'bottom' && legendItems.length ? offsets.bottom + legendHeight + 8 : 6
   const chartWidth = Math.max(1, w.value - marginLeft - marginRight)
   const chartHeight = Math.max(1, h.value - marginTop - marginBottom)
   const cx = marginLeft + chartWidth / 2
