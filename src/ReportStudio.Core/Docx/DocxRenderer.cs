@@ -16,6 +16,7 @@ namespace ReportStudio.Docx;
 public sealed class DocxRenderer
 {
     private static readonly Regex LoopTag = new(@"\{\{#t:([^}|]+?)\s*(?:\|[^}]*)?\}\}", RegexOptions.Compiled);
+    private static readonly Regex LayoutTag = new(@"\{\{\s*layout\.([A-Za-z0-9_-]+)\s*\}\}", RegexOptions.Compiled);
 
     /// <summary>Snapshot comparison tags: prev / prevDiff / prevPct / yoy / yoyDiff / yoyPct.</summary>
     private static readonly string[] SnapshotPrefixes = { "prevDiff", "prevPct", "yoyDiff", "yoyPct", "prev", "yoy" };
@@ -47,6 +48,7 @@ public sealed class DocxRenderer
             var cache = new Dictionary<string, MetricResult>(StringComparer.OrdinalIgnoreCase);
             ProcessTables(document, parameters, warnings, db, trace, snapshots);
             ProcessInline(document, parameters, warnings, db, cache, trace, snapshots);
+            ProcessLayouts(document, parameters, warnings, db, trace, snapshots);
             ChartUpdater.Apply(document, _store, _metrics, db, parameters, warnings, trace, snapshots);
             document.MainDocumentPart?.Document.Save();
         }
@@ -303,6 +305,7 @@ public sealed class DocxRenderer
                 var (format, colors) = TagFormat.Split(spec);
                 if (name.StartsWith("#t:", StringComparison.OrdinalIgnoreCase)) return new TagReplacement("");
                 if (name.StartsWith("t:", StringComparison.OrdinalIgnoreCase)) return null;
+                if (name.StartsWith("layout.", StringComparison.OrdinalIgnoreCase)) return null;
 
                 if (name.StartsWith("m:", StringComparison.OrdinalIgnoreCase))
                 {
@@ -356,6 +359,79 @@ public sealed class DocxRenderer
                 Warn(warned, warnings, $"未识别的标签：{{{{{tag}}}}}");
                 return null;
             });
+        }
+    }
+
+    private void ProcessLayouts(WordprocessingDocument document, IReadOnlyDictionary<string, string>? parameters,
+        List<string> warnings, DuckDbSession db, RenderTrace? trace, SnapshotContext? snapshots)
+    {
+        var main = document.MainDocumentPart;
+        if (main?.Document.Body is null) return;
+        var warned = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var paragraph in main.Document.Body.Descendants<Paragraph>().ToList())
+        {
+            var text = TagText.Text(paragraph);
+            var match = LayoutTag.Match(text);
+            if (!match.Success) continue;
+            var key = match.Groups[1].Value.Trim();
+
+            ReportTableLayout? layout = _store.TableLayouts.FirstOrDefault(item =>
+                string.Equals(item.Id, key, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(item.Name, key, StringComparison.OrdinalIgnoreCase));
+            if (layout is null)
+            {
+                Warn(warned, warnings, $"表格布局不存在：{key}");
+                TagText.ReplaceColored(paragraph, tag =>
+                    tag.Trim().StartsWith("layout.", StringComparison.OrdinalIgnoreCase)
+                        ? new TagReplacement($"[缺失表格布局:{key}]")
+                        : null);
+                continue;
+            }
+            var definition = _store.Tables.FirstOrDefault(item =>
+                string.Equals(item.Id, layout.TableId, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(item.Name, layout.TableId, StringComparison.OrdinalIgnoreCase));
+            if (definition is null)
+            {
+                Warn(warned, warnings, $"表格布局「{layout.Name}」绑定的数据表格不存在：{layout.TableId}");
+                TagText.ReplaceColored(paragraph, tag =>
+                    tag.Trim().StartsWith("layout.", StringComparison.OrdinalIgnoreCase)
+                        ? new TagReplacement($"[错误布局:{key}]")
+                        : null);
+                continue;
+            }
+
+            try
+            {
+                var data = _tables.Build(definition, db, parameters, snapshots);
+                trace?.Table(definition.Id, data);
+                warnings.AddRange(data.Warnings);
+                var fullData = data.Rows.Where((_, index) => index != data.SummaryRowIndex).ToList();
+                var resolved = new ReportTableLayoutEngine().Resolve(layout, data, data.Rows, data.SummaryRowIndex, fullData);
+                warnings.AddRange(resolved.Warnings);
+                var wordTable = TableLayoutExporter.BuildWordTable(resolved);
+                TagText.ReplaceColored(paragraph, tag =>
+                    tag.Trim().StartsWith("layout.", StringComparison.OrdinalIgnoreCase)
+                        ? new TagReplacement("")
+                        : null);
+                if (string.IsNullOrWhiteSpace(TagText.Text(paragraph)))
+                {
+                    paragraph.InsertBeforeSelf(wordTable);
+                    paragraph.Remove();
+                }
+                else
+                {
+                    paragraph.InsertAfterSelf(wordTable);
+                }
+            }
+            catch (Exception ex)
+            {
+                Warn(warned, warnings, $"表格布局「{layout.Name}」生成失败：{ex.Message}");
+                TagText.ReplaceColored(paragraph, tag =>
+                    tag.Trim().StartsWith("layout.", StringComparison.OrdinalIgnoreCase)
+                        ? new TagReplacement($"[错误布局:{key}]")
+                        : null);
+            }
         }
     }
 

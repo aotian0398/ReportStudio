@@ -144,6 +144,7 @@ public static class ApiEndpoints
                 datasources = context.Store.DataSources,
                 metrics = context.Store.Metrics,
                 tables = context.Store.Tables,
+                tableLayouts = context.Store.TableLayouts,
                 templates = context.Store.Templates,
                 projects = context.Store.ProjectSummaries(),
                 // Raw definitions only: resolving datasource-backed enum options here would read

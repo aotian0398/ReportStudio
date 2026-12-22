@@ -81,6 +81,8 @@ public sealed class DashboardCard
     /// <summary>Multiple series metrics for chart cards; MetricId stays the single/default binding.</summary>
     public List<string> MetricIds { get; set; } = new();
     public string? TableId { get; set; }
+    /// <summary>Optional ReportTableLayout id/name; when set, the table card renders that layout instead of the flat table.</summary>
+    public string? TableLayoutId { get; set; }
     public string? ChartType { get; set; } = "bar";
     public string? Format { get; set; }
     public int? MaxRows { get; set; } = 20;

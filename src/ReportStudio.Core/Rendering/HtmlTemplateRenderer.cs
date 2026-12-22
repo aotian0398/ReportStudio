@@ -5,6 +5,7 @@ using System.Text.RegularExpressions;
 using ReportStudio.Data;
 using ReportStudio.Metrics;
 using ReportStudio.Models;
+using ReportStudio.Storage;
 using ReportStudio.Tables;
 
 namespace ReportStudio.Rendering;
@@ -17,14 +18,17 @@ public sealed class HtmlTemplateRenderer
 {
     private static readonly Regex MetricTag = new(@"\{\{metric\.([A-Za-z0-9_-]+)\}\}", RegexOptions.Compiled);
     private static readonly Regex TableTag = new(@"\{\{table\.([A-Za-z0-9_-]+)\}\}", RegexOptions.Compiled);
+    private static readonly Regex LayoutTag = new(@"\{\{layout\.([A-Za-z0-9_-]+)\}\}", RegexOptions.Compiled);
 
     private readonly MetricEngine _metrics;
     private readonly TableEngine _tables;
+    private readonly ReportStore? _store;
 
-    public HtmlTemplateRenderer(MetricEngine metrics, TableEngine tables)
+    public HtmlTemplateRenderer(MetricEngine metrics, TableEngine tables, ReportStore? store = null)
     {
         _metrics = metrics;
         _tables = tables;
+        _store = store;
     }
 
     public string RenderFile(string templatePath,
@@ -104,7 +108,43 @@ public sealed class HtmlTemplateRenderer
             }
         }
 
-        warnings.Add("HTML模板：已支持 {{params.*}}、{{metric.<id>}}、{{table.<id>}}（简单表格）。");
+        foreach (Match match in LayoutTag.Matches(html).DistinctBy(m => m.Value))
+        {
+            var id = match.Groups[1].Value;
+            var layout = _store?.TableLayouts.FirstOrDefault(item =>
+                string.Equals(item.Id, id, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(item.Name, id, StringComparison.OrdinalIgnoreCase));
+            if (layout is null)
+            {
+                warnings.Add($"HTML模板中的表格布局不存在：{id}");
+                html = html.Replace(match.Value, $"[缺失表格布局:{id}]");
+                continue;
+            }
+            var tableDefinition = _store!.Tables.FirstOrDefault(item =>
+                string.Equals(item.Id, layout.TableId, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(item.Name, layout.TableId, StringComparison.OrdinalIgnoreCase));
+            if (tableDefinition is null)
+            {
+                warnings.Add($"表格布局 {id} 绑定的数据表格不存在：{layout.TableId}");
+                html = html.Replace(match.Value, $"[错误布局:{id}]");
+                continue;
+            }
+            try
+            {
+                using var db = new DuckDbSession();
+                var data = _tables.Build(tableDefinition, db, parameters);
+                var fullData = data.Rows.Where((_, index) => index != data.SummaryRowIndex).ToList();
+                var resolved = new ReportTableLayoutEngine().Resolve(layout, data, data.Rows, data.SummaryRowIndex, fullData);
+                html = html.Replace(match.Value, ReportTableHtmlRenderer.Render(resolved));
+            }
+            catch (Exception ex)
+            {
+                warnings.Add($"表格布局 {id} 构建失败：{ex.Message}");
+                html = html.Replace(match.Value, $"[错误布局:{id}]");
+            }
+        }
+
+        warnings.Add("HTML模板：已支持 {{params.*}}、{{metric.<id>}}、{{table.<id>}}（简单表格）、{{layout.<id>}}（表格布局）。");
         return html;
     }
 

@@ -43,7 +43,8 @@
         </template>
 
         <template v-else-if="card.type === 'table'">
-          <div v-if="table && visibleTableColumns.length" class="table-wrap">
+          <ReportLayoutTable v-if="table?.layout" :layout="table.layout" fill />
+          <div v-else-if="table && visibleTableColumns.length" class="table-wrap">
             <table :style="{ fontSize: (card.fontSize || 12) + 'px' }">
               <colgroup v-if="visibleTableColumns.some((column) => (columnWidth(column.index) || 0) > 0)">
                 <col
@@ -141,6 +142,7 @@ import {
   fontFamilyCss,
   usesLegacyFixedContent,
 } from '../../lib/dashboardStyle'
+import ReportLayoutTable from './ReportLayoutTable.vue'
 
 const props = defineProps<{
   card: any

@@ -232,6 +232,16 @@ Adding a database type means implementing `IDatabaseProvider` and `ISqlDialect` 
 
 Every successful render stores the metrics and tables it used as a snapshot, filed by reporting period (day, week, month, quarter, year or a custom range). Later reports can refer to earlier periods with `{{prev:…}}` and `{{yoy:…}}` tags even after the source files have been replaced, and table definitions can append `_上期` and `_同比` comparison columns. When no matching snapshot exists, the tag renders empty and the job reports a warning instead of inventing a number.
 
+## Table layouts (complex headers / merged cells / paging)
+
+Table layouts are reusable presentation definitions stored separately from data tables (`table-layouts.json`), available under the project tree's **Table layouts** entry:
+
+- A layout grid supports multi-row headers with row/column merges, a detail row template (field bindings plus vertical merge fields so consecutive equal group values share a cell), subtotal rows (grouped by a field with sum / count / count distinct / avg / min / max), a summary row (aggregated over all data) and footer rows (units/notes). Cells can be text, fields or aggregates with alignment, bold/italic, font size, text/background colors and number formats.
+- **Generate from table** creates header and detail rows from the selected data table's columns. The grid editor supports merge right/down, split, add/remove columns, move/delete rows and live preview.
+- Report designer table cards can pick a **Table layout**; the card then renders that layout while still supporting Start row / Max rows paging, pinned totals and the displayed-row-range note. Without a layout the legacy table rendering is unchanged; the card stores `tableLayoutId`.
+- Exports: the layouts list exports `.xlsx` / `.docx` / `.html` (`GET /api/table-layouts/{id}/export?format=xlsx|docx|html`); report designer HTML / PDF / PNG exports render layouts consistently; HTML and Word templates support the `{{layout.IDorName}}` tag (in Word, the paragraph is replaced by a real merged table).
+- Limits: at most 50 columns, 100 rows and 200 cells per row; one detail template and one summary row; subtotals are single-level; pivot / crosstab layouts are planned for a later phase.
+
 ## Report designer
 
 The report designer is a free canvas of number, chart, table, text, image and parameter-input cards, with several canvases linked by card clicks. Chart types: bar, horizontal bar, line, area, pie, donut, scatter, bubble, waterfall, funnel, gauge, treemap and heatmap. Charts are drawn as static SVG without a browser-side chart library, so the offline HTML, PDF and PNG exports match what is on screen. Clicking a bar, a pie slice or a heatmap cell filters the other cards on the canvas.

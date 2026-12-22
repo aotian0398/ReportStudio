@@ -21,6 +21,7 @@ public sealed class JsonDefinitionRepository : IDefinitionRepository
         DefinitionKind.DataSource => "datasources.json",
         DefinitionKind.Metric => "metrics.json",
         DefinitionKind.Table => "tables.json",
+        DefinitionKind.TableLayout => "table-layouts.json",
         DefinitionKind.Template => "templates.json",
         DefinitionKind.Dashboard => "dashboards.json",
         DefinitionKind.Project => "projects.json",

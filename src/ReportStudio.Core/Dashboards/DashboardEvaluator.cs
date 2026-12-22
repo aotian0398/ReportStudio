@@ -129,6 +129,9 @@ public sealed class DashboardTableData
 
     /// <summary>Total number of data rows in the table (excludes the totals row).</summary>
     public int DataRowCount { get; set; }
+
+    /// <summary>Resolved custom layout grid when the table card uses a ReportTableLayout.</summary>
+    public TableLayoutResolved? Layout { get; set; }
     public List<string> Warnings { get; set; } = new();
 }
 
@@ -1018,6 +1021,17 @@ public sealed class DashboardEvaluator
         var (rows, summaryRowIndex) = TableEngine.TakeRowsPreservingSummary(table, maxRows, startRow);
         var dataRowCount = table.Rows.Count - (table.SummaryRowIndex >= 0 ? 1 : 0);
         var displayedDataRows = Math.Max(0, Math.Min(maxRows, dataRowCount - (startRow - 1)));
+        TableLayoutResolved? resolvedLayout = null;
+        var warnings = table.Warnings.ToList();
+        if (!string.IsNullOrWhiteSpace(card.TableLayoutId))
+        {
+            var layout = _store.TableLayouts.FirstOrDefault(item =>
+                string.Equals(item.Id, card.TableLayoutId, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(item.Name, card.TableLayoutId, StringComparison.OrdinalIgnoreCase))
+                ?? throw new InvalidOperationException($"表格布局不存在：{card.TableLayoutId}");
+            var fullData = table.Rows.Where((_, index) => index != table.SummaryRowIndex).ToList();
+            resolvedLayout = new ReportTableLayoutEngine().Resolve(layout, table, rows, summaryRowIndex, fullData, warnings);
+        }
 
         return new DashboardTableData
         {
@@ -1035,7 +1049,8 @@ public sealed class DashboardEvaluator
             StartRow = startRow,
             DisplayedDataRows = displayedDataRows,
             DataRowCount = dataRowCount,
-            Warnings = table.Warnings.ToList()
+            Layout = resolvedLayout,
+            Warnings = warnings.Distinct().ToList()
         };
     }
 

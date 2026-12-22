@@ -70,6 +70,7 @@ public static class FolderApi
         "datasource" or "datasources" or "source" or "sources" => DefinitionKind.DataSource,
         "metric" or "metrics" => DefinitionKind.Metric,
         "table" or "tables" => DefinitionKind.Table,
+        "tablelayout" or "tablelayouts" or "table-layout" or "table-layouts" => DefinitionKind.TableLayout,
         "template" or "templates" => DefinitionKind.Template,
         "dashboard" or "dashboards" => DefinitionKind.Dashboard,
         "parameter" or "parameters" => DefinitionKind.Parameter,

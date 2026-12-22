@@ -351,6 +351,7 @@ type ProjectNode = {
   datasources: number
   metrics: number
   tables: number
+  tableLayouts: number
   templates: number
   dashboards: number
   parameters: number
@@ -390,6 +391,7 @@ const projectKinds: { key: keyof ProjectNode; title: string; path: string; icon:
   { key: 'datasources', title: '数据源', path: '/datasources', icon: 'mdi-database-outline' },
   { key: 'metrics', title: '度量值', path: '/metrics', icon: 'mdi-chart-box-outline' },
   { key: 'tables', title: '表格', path: '/tables', icon: 'mdi-table-large' },
+  { key: 'tableLayouts', title: '表格布局', path: '/table-layouts', icon: 'mdi-table-cog' },
   { key: 'templates', title: '模板', path: '/templates', icon: 'mdi-file-word-outline' },
   { key: 'dashboards', title: '报告设计器', path: '/dashboards', icon: 'mdi-monitor-dashboard' },
   { key: 'parameters', title: '参数', path: '/parameters', icon: 'mdi-tune-variant' },
@@ -423,6 +425,7 @@ function kindFolderKey(key: string) {
     datasources: 'datasource',
     metrics: 'metric',
     tables: 'table',
+    tableLayouts: 'tableLayout',
     templates: 'template',
     dashboards: 'dashboard',
     parameters: 'parameter',
@@ -482,6 +485,7 @@ const projectScopedPrefixes = [
   '/datasources',
   '/metrics',
   '/tables',
+  '/table-layouts',
   '/templates',
   '/dashboards',
   '/parameters',

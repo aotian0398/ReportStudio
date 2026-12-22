@@ -9,6 +9,7 @@ public enum DefinitionKind
     DataSource,
     Metric,
     Table,
+    TableLayout,
     Template,
     Dashboard,
     Project,

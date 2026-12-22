@@ -12,7 +12,7 @@ public class HtmlTemplateRendererTests
     private static (HtmlTemplateRenderer Renderer, Func<string, MetricDefinition?> Metric, Func<string, TableDefinition?> Table) Create(TestEnv env)
     {
         var xlsx = new XlsxService(env.Files);
-        var renderer = new HtmlTemplateRenderer(new MetricEngine(env.Store, xlsx), new TableEngine(env.Store, xlsx));
+        var renderer = new HtmlTemplateRenderer(new MetricEngine(env.Store, xlsx), new TableEngine(env.Store, xlsx), env.Store);
         return (renderer,
             id => env.Store.Metrics.FirstOrDefault(m => string.Equals(m.Id, id, StringComparison.OrdinalIgnoreCase)),
             id => env.Store.Tables.FirstOrDefault(t => string.Equals(t.Id, id, StringComparison.OrdinalIgnoreCase)));
@@ -64,6 +64,65 @@ public class HtmlTemplateRendererTests
         Assert.Contains("<td>A</td>", html);
         Assert.Contains("<td>C</td>", html);
         Assert.DoesNotContain("{{table.", html);
+    }
+
+    [Fact]
+    public void Layout_placeholder_renders_merged_table_layout()
+    {
+        using var env = new TestEnv();
+        env.Store.Tables.Add(new TableDefinition
+        {
+            Id = "tbl_layout_tag",
+            Name = "布局名单",
+            SourceId = TestEnv.SourceId,
+            Columns =
+            {
+                new TableColumn { Name = "名称", Field = "名称" },
+                new TableColumn { Name = "类别", Field = "类别" }
+            }
+        });
+        env.Store.TableLayouts.Add(new ReportTableLayout
+        {
+            Id = "layout_tag",
+            Name = "布局标签",
+            TableId = "tbl_layout_tag",
+            Columns =
+            {
+                new TableLayoutColumn { Id = "c1", Width = 120 },
+                new TableLayoutColumn { Id = "c2", Width = 80 }
+            },
+            Rows =
+            {
+                new TableLayoutRow
+                {
+                    Id = "r1", Kind = "header",
+                    Cells =
+                    {
+                        new TableLayoutCell { Col = 0, RowSpan = 2, Text = "名称" },
+                        new TableLayoutCell { Col = 1, Text = "类别" }
+                    }
+                },
+                new TableLayoutRow
+                {
+                    Id = "r2", Kind = "detail",
+                    Cells =
+                    {
+                        new TableLayoutCell { Col = 0, Kind = "field", Field = "名称" },
+                        new TableLayoutCell { Col = 1, Kind = "field", Field = "类别", RowSpanGroup = "类别" }
+                    }
+                }
+            }
+        });
+        var (renderer, metric, table) = Create(env);
+        var warnings = new List<string>();
+
+        var html = renderer.Render("<div>{{layout.layout_tag}}</div>", metric, table, null, warnings);
+
+        Assert.Contains("class=\"layout-table\"", html);
+        Assert.Contains(">A<", html);
+        Assert.Contains(">类别<", html);
+        Assert.DoesNotContain("{{layout.", html);
+        Assert.DoesNotContain(warnings, warning => warning.Contains("不存在") || warning.Contains("失败"));
     }
 
     [Fact]

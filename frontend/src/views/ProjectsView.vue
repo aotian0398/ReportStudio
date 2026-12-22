@@ -39,6 +39,7 @@
               <v-chip size="x-small" variant="tonal">{{ $t('数据源') }} {{ project.datasources }}</v-chip>
               <v-chip size="x-small" variant="tonal">{{ $t('度量值') }} {{ project.metrics }}</v-chip>
               <v-chip size="x-small" variant="tonal">{{ $t('表格') }} {{ project.tables }}</v-chip>
+              <v-chip size="x-small" variant="tonal">{{ $t('表格布局') }} {{ project.tableLayouts || 0 }}</v-chip>
               <v-chip size="x-small" variant="tonal">{{ $t('模板') }} {{ project.templates }}</v-chip>
               <v-chip size="x-small" variant="tonal">{{ $t('报告设计器') }} {{ project.dashboards }}</v-chip>
             <v-chip size="x-small" variant="tonal">{{ $t('参数') }} {{ project.parameters }}</v-chip>
@@ -169,6 +170,7 @@ type Project = {
   datasources: number
   metrics: number
   tables: number
+  tableLayouts?: number
   templates: number
   dashboards: number
   parameters: number

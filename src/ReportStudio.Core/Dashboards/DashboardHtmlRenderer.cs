@@ -234,7 +234,17 @@ public static class DashboardHtmlRenderer
 
     private static string TableBody(DashboardCard card, DashboardTableData? data)
     {
-        if (data is null || data.Columns.Count == 0) return "<div class=\"card-empty\">暂无数据</div>";
+        if (data is null) return "<div class=\"card-empty\">暂无数据</div>";
+        if (data.Layout is not null)
+        {
+            var layoutRows = data.Layout.Rows.Count == 0
+                ? "<div class=\"card-empty\">暂无数据</div>"
+                : ReportStudio.Rendering.ReportTableHtmlRenderer.Render(data.Layout);
+            var layoutSb = new StringBuilder(layoutRows);
+            AppendTableNote(layoutSb, data);
+            return layoutSb.ToString();
+        }
+        if (data.Columns.Count == 0) return "<div class=\"card-empty\">暂无数据</div>";
         var hidden = new HashSet<string>(
             (card.HiddenColumns ?? new List<string>())
                 .Select(name => (name ?? "").Trim())
@@ -315,24 +325,27 @@ public static class DashboardHtmlRenderer
             sb.Append("</tr>");
         }
         sb.Append("</tbody></table></div>");
-        if (data.Truncated)
-        {
-            var summaryCount = data.SummaryRowIndex >= 0 ? 1 : 0;
-            var totalData = data.DataRowCount > 0
-                ? data.DataRowCount
-                : Math.Max(0, data.TotalRows - summaryCount);
-            var displayed = data.DisplayedDataRows > 0
-                ? data.DisplayedDataRows
-                : Math.Max(0, data.Rows.Count - summaryCount);
-            var from = data.StartRow > 0 ? data.StartRow : 1;
-            if (displayed > 0)
-                sb.Append("<div class=\"table-note\">共 ").Append(totalData).Append(" 行数据，显示第 ")
-                    .Append(from).Append("–").Append(from + displayed - 1).Append(" 行</div>");
-            else
-                sb.Append("<div class=\"table-note\">共 ").Append(totalData).Append(" 行数据，起始行 ")
-                    .Append(from).Append(" 超出范围</div>");
-        }
+        AppendTableNote(sb, data);
         return sb.ToString();
+    }
+
+    private static void AppendTableNote(StringBuilder sb, DashboardTableData data)
+    {
+        if (!data.Truncated) return;
+        var summaryCount = data.SummaryRowIndex >= 0 ? 1 : 0;
+        var totalData = data.DataRowCount > 0
+            ? data.DataRowCount
+            : Math.Max(0, data.TotalRows - summaryCount);
+        var displayed = data.DisplayedDataRows > 0
+            ? data.DisplayedDataRows
+            : Math.Max(0, data.Rows.Count - summaryCount);
+        var from = data.StartRow > 0 ? data.StartRow : 1;
+        if (displayed > 0)
+            sb.Append("<div class=\"table-note\">共 ").Append(totalData).Append(" 行数据，显示第 ")
+                .Append(from).Append("–").Append(from + displayed - 1).Append(" 行</div>");
+        else
+            sb.Append("<div class=\"table-note\">共 ").Append(totalData).Append(" 行数据，起始行 ")
+                .Append(from).Append(" 超出范围</div>");
     }
 
     // ---------------------------------------------------------------- charts
@@ -1715,6 +1728,11 @@ public static class DashboardHtmlRenderer
         }
         .table-wrap tbody tr:nth-child(even) { background: #fbfcfe; }
         .table-wrap tbody tr.summary-row { background: #f1f5f9; }
+        .layout-table-wrap { height: 100%; overflow: auto; }
+        .layout-table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+        .layout-table td { padding: 5px 8px; border-bottom: 1px solid #e5e7eb; white-space: nowrap; }
+        .layout-table .layout-row-header td { background: #f8fafc; font-weight: 600; }
+        .layout-table .layout-row-subtotal td, .layout-table .layout-row-summary td { background: #f1f5f9; font-weight: 600; }
         .table-note { flex: 0 0 auto; font-size: 11px; color: #94a3b8; padding-top: 4px; }
         .chart { width: 100%; height: 100%; display: block; overflow: visible; }
         .chart-axis, .chart-legend {

@@ -286,7 +286,8 @@
 
                   <div class="props-help-section">{{ $t('表格卡片') }}</div>
                   <ul class="props-help-list">
-                    <li>{{ $t('表格卡片：选择数据表格并设置起始行、最大行数、字号、冻结前几列、单元格对齐和要显示的列。') }}</li>
+                    <li>{{ $t('表格卡片：选择数据表格并设置起始行、最大行数；未选择「表格布局」时可设置字号、冻结前几列、单元格对齐和要显示的列。') }}</li>
+                    <li>{{ $t('表格布局：可选在「表格布局」中设计好的多级表头 / 合并单元格 / 分组小计布局；选择后表格卡片按该布局渲染，并仍按起始行与最大行数分页。') }}</li>
                     <li>{{ $t('表格跨页显示时，可以把同一个表格卡片放到不同的画布，每页设置不同起始行：例如每页最大 10 行，第一页起始行 1，第二页起始行 11，第二页就会从第 11 行数据开始显示。合计行始终按表格定义的「表首 / 表尾」固定显示在每一页。') }}</li>
                     <li>{{ $t('宽表向右滚动时，前 N 列保持可见；列宽在表格定义里设置。隐藏的列不会渲染，也不参与横向滚动和冻结列偏移。选择表格并加载数据后可以勾选要显示的列。') }}</li>
                   </ul>
@@ -678,6 +679,16 @@
                   class="prop-field"
                   @update:model-value="touchCardData"
                 />
+                <v-select
+                  v-model="selectedCard.tableLayoutId"
+                  :items="tableLayoutOptions"
+                  :label="$t('表格布局')"
+                  density="compact"
+                  variant="outlined"
+                  hide-details
+                  class="prop-field"
+                  @update:model-value="touchCardData"
+                />
                 <div class="prop-grid">
                   <v-text-field
                     v-model.number="selectedCard.startRow"
@@ -693,39 +704,41 @@
                   />
                   <v-text-field v-model.number="selectedCard.maxRows" type="number" :label="$t('最大行数')" density="compact" variant="outlined" hide-details @update:model-value="touchCardData" />
                 </div>
-                <v-text-field v-model.number="selectedCard.fontSize" type="number" :label="$t('字号')" density="compact" variant="outlined" hide-details class="prop-field" @update:model-value="markDirty" />
-                <v-select
-                  v-model="selectedCard.freezeColumns"
-                  :items="freezeOptions"
-                  :label="$t('冻结前几列')"
-                  density="compact"
-                  variant="outlined"
-                  hide-details
-                  class="prop-field"
-                  @update:model-value="markDirty"
-                />
-                <v-select
-                  v-model="selectedCard.cellAlign"
-                  :items="alignOptions"
-                  :label="$t('单元格对齐')"
-                  density="compact"
-                  variant="outlined"
-                  hide-details
-                  class="prop-field"
-                  @update:model-value="markDirty"
-                />
-                <div class="prop-title">{{ $t('显示列') }}</div>
-                <div v-if="tableCardColumns.length" class="column-checks mb-2">
-                  <v-checkbox
-                    v-for="column in tableCardColumns"
-                    :key="column"
-                    :model-value="isTableColumnVisible(column)"
-                    :label="column"
+                <template v-if="!selectedCard.tableLayoutId">
+                  <v-text-field v-model.number="selectedCard.fontSize" type="number" :label="$t('字号')" density="compact" variant="outlined" hide-details class="prop-field" @update:model-value="markDirty" />
+                  <v-select
+                    v-model="selectedCard.freezeColumns"
+                    :items="freezeOptions"
+                    :label="$t('冻结前几列')"
                     density="compact"
+                    variant="outlined"
                     hide-details
-                    @update:model-value="(checked) => setTableColumnVisible(column, !!checked)"
+                    class="prop-field"
+                    @update:model-value="markDirty"
                   />
-                </div>
+                  <v-select
+                    v-model="selectedCard.cellAlign"
+                    :items="alignOptions"
+                    :label="$t('单元格对齐')"
+                    density="compact"
+                    variant="outlined"
+                    hide-details
+                    class="prop-field"
+                    @update:model-value="markDirty"
+                  />
+                  <div class="prop-title">{{ $t('显示列') }}</div>
+                  <div v-if="tableCardColumns.length" class="column-checks mb-2">
+                    <v-checkbox
+                      v-for="column in tableCardColumns"
+                      :key="column"
+                      :model-value="isTableColumnVisible(column)"
+                      :label="column"
+                      density="compact"
+                      hide-details
+                      @update:model-value="(checked) => setTableColumnVisible(column, !!checked)"
+                    />
+                  </div>
+                </template>
               </template>
 
               <template v-else-if="selectedCard.type === 'text'">
@@ -1222,6 +1235,16 @@ const scalarMetricOptions = computed(() =>
 const tableOptions = computed(() =>
   (state.value?.tables || []).map((t: any) => ({ title: `${t.name}（${t.id}）`, value: t.id })),
 )
+const tableLayoutOptions = computed(() => {
+  const project = dashboard.value?.project || '默认项目'
+  const layouts = (state.value?.tableLayouts || []).filter((layout: any) =>
+    (layout.project || '默认项目') === project,
+  )
+  return [
+    { title: t('默认表格（不使用布局）'), value: '' },
+    ...layouts.map((layout: any) => ({ title: `${layout.name}（${layout.id}）`, value: layout.id })),
+  ]
+})
 const linkOptions = computed(() =>
   (dashboard.value?.canvases || []).map((c: any) => ({ title: c.name, value: c.id })),
 )
@@ -2263,6 +2286,7 @@ function addCard(type: string) {
     fontSize: 15,
     fit: 'cover',
     showLegend: true,
+    tableLayoutId: '',
     ...config,
   }
   currentCanvas.value.cards.push(card)

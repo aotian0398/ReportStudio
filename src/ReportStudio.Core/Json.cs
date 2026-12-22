@@ -62,6 +62,7 @@ public sealed class ReportStore
     public List<DataSourceDefinition> DataSources { get; private set; } = new();
     public List<MetricDefinition> Metrics { get; private set; } = new();
     public List<TableDefinition> Tables { get; private set; } = new();
+    public List<ReportTableLayout> TableLayouts { get; private set; } = new();
     public List<TemplateDefinition> Templates { get; private set; } = new();
     public List<DashboardDefinition> Dashboards { get; private set; } = new();
     public List<ProjectDefinition> Projects { get; private set; } = new();
@@ -78,6 +79,7 @@ public sealed class ReportStore
             DataSources = Materialize<DataSourceDefinition>(documents, DefinitionKind.DataSource);
             Metrics = Materialize<MetricDefinition>(documents, DefinitionKind.Metric);
             Tables = Materialize<TableDefinition>(documents, DefinitionKind.Table);
+            TableLayouts = Materialize<ReportTableLayout>(documents, DefinitionKind.TableLayout);
             Templates = Materialize<TemplateDefinition>(documents, DefinitionKind.Template);
             Dashboards = Materialize<DashboardDefinition>(documents, DefinitionKind.Dashboard);
             Projects = Materialize<ProjectDefinition>(documents, DefinitionKind.Project);
@@ -101,6 +103,9 @@ public sealed class ReportStore
 
     public TableDefinition Save(TableDefinition definition) =>
         SaveCore(DefinitionKind.Table, definition, Tables);
+
+    public ReportTableLayout Save(ReportTableLayout definition) =>
+        SaveCore(DefinitionKind.TableLayout, definition, TableLayouts);
 
     public TemplateDefinition Save(TemplateDefinition definition) =>
         SaveCore(DefinitionKind.Template, definition, Templates);
@@ -128,6 +133,7 @@ public sealed class ReportStore
     public bool DeleteMetric(string id) => DeleteCore(DefinitionKind.Metric, Metrics, id);
 
     public bool DeleteTable(string id) => DeleteCore(DefinitionKind.Table, Tables, id);
+    public bool DeleteTableLayout(string id) => DeleteCore(DefinitionKind.TableLayout, TableLayouts, id);
 
     public bool DeleteTemplate(string id) => DeleteCore(DefinitionKind.Template, Templates, id);
 
@@ -156,6 +162,7 @@ public sealed class ReportStore
             Collect("datasource", DataSources);
             Collect("metric", Metrics);
             Collect("table", Tables);
+            Collect("tableLayout", TableLayouts);
             Collect("template", Templates);
             Collect("dashboard", Dashboards);
             Collect("parameter", Parameters);
@@ -179,6 +186,8 @@ public sealed class ReportStore
                     return Move(Metrics, id, target, Save);
                 case DefinitionKind.Table:
                     return Move(Tables, id, target, Save);
+                case DefinitionKind.TableLayout:
+                    return Move(TableLayouts, id, target, Save);
                 case DefinitionKind.Template:
                     return Move(Templates, id, target, Save);
                 case DefinitionKind.Dashboard:
@@ -220,6 +229,7 @@ public sealed class ReportStore
                 DefinitionKind.DataSource => Rename(DataSources, Save),
                 DefinitionKind.Metric => Rename(Metrics, Save),
                 DefinitionKind.Table => Rename(Tables, Save),
+                DefinitionKind.TableLayout => Rename(TableLayouts, Save),
                 DefinitionKind.Template => Rename(Templates, Save),
                 DefinitionKind.Dashboard => Rename(Dashboards, Save),
                 DefinitionKind.Parameter => Rename(Parameters, Save),
@@ -253,6 +263,7 @@ public sealed class ReportStore
             AddDocuments(documents, DefinitionKind.DataSource, DataSources);
             AddDocuments(documents, DefinitionKind.Metric, Metrics);
             AddDocuments(documents, DefinitionKind.Table, Tables);
+            AddDocuments(documents, DefinitionKind.TableLayout, TableLayouts);
             AddDocuments(documents, DefinitionKind.Template, Templates);
             AddDocuments(documents, DefinitionKind.Dashboard, Dashboards);
             _repository.SaveAll(documents);
@@ -402,7 +413,8 @@ public sealed class ReportStore
     public sealed record ProjectSummary(
         string Id, string Name, string? Description, bool IsDefault, int Total,
         int Datasources, int Metrics, int Tables, int Templates, int Dashboards, int Parameters,
-        int Schedules, int Alerts, PeriodCycleDefinition PeriodCycle, DateTime UpdatedAt);
+        int Schedules, int Alerts, PeriodCycleDefinition PeriodCycle, DateTime UpdatedAt,
+        int TableLayouts = 0);
 
     public List<ProjectSummary> ProjectSummaries()
     {
@@ -412,6 +424,7 @@ public sealed class ReportStore
             var datasources = DataSources.Count(item => SameProject(item.Project, project.Id));
             var metrics = Metrics.Count(item => SameProject(item.Project, project.Id));
             var tables = Tables.Count(item => SameProject(item.Project, project.Id));
+            var tableLayouts = TableLayouts.Count(item => SameProject(item.Project, project.Id));
             var templates = Templates.Count(item => SameProject(item.Project, project.Id));
             var dashboards = Dashboards.Count(item => SameProject(item.Project, project.Id));
             var parameters = Parameters.Count(item => SameProject(item.Project, project.Id));
@@ -420,9 +433,9 @@ public sealed class ReportStore
             summaries.Add(new ProjectSummary(
                 project.Id, project.Name, project.Description,
                 string.Equals(project.Id, ProjectDefaults.DefaultName, StringComparison.OrdinalIgnoreCase),
-                datasources + metrics + tables + templates + dashboards + parameters + schedules + alerts,
+                datasources + metrics + tables + templates + dashboards + parameters + schedules + alerts + tableLayouts,
                 datasources, metrics, tables, templates, dashboards, parameters, schedules, alerts,
-                PeriodCycleDefinition.Normalize(project.PeriodCycle), project.UpdatedAt));
+                PeriodCycleDefinition.Normalize(project.PeriodCycle), project.UpdatedAt, tableLayouts));
         }
         return summaries
             .OrderByDescending(project => string.Equals(project.Id, ProjectDefaults.DefaultName, StringComparison.Ordinal))
@@ -521,6 +534,7 @@ public sealed class ReportStore
         foreach (var item in DataSources) names.Add(ProjectDefaults.Normalize(item.Project));
         foreach (var item in Metrics) names.Add(ProjectDefaults.Normalize(item.Project));
         foreach (var item in Tables) names.Add(ProjectDefaults.Normalize(item.Project));
+        foreach (var item in TableLayouts) names.Add(ProjectDefaults.Normalize(item.Project));
         foreach (var item in Templates) names.Add(ProjectDefaults.Normalize(item.Project));
         foreach (var item in Dashboards) names.Add(ProjectDefaults.Normalize(item.Project));
         foreach (var name in names) EnsureProjectName(name);
@@ -535,6 +549,8 @@ public sealed class ReportStore
             Reassign(DefinitionKind.Metric, item, to);
         foreach (var item in Tables.Where(item => SameProject(item.Project, from)))
             Reassign(DefinitionKind.Table, item, to);
+        foreach (var item in TableLayouts.Where(item => SameProject(item.Project, from)))
+            Reassign(DefinitionKind.TableLayout, item, to);
         foreach (var item in Templates.Where(item => SameProject(item.Project, from)))
             Reassign(DefinitionKind.Template, item, to);
         foreach (var item in Dashboards.Where(item => SameProject(item.Project, from)))

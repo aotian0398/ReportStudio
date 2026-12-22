@@ -468,6 +468,7 @@ public static class DashboardApi
                     .Take(200)
                     .ToList();
                 card.CellAlign = NormalizeAlign(card.CellAlign);
+                card.TableLayoutId = string.IsNullOrWhiteSpace(card.TableLayoutId) ? null : card.TableLayoutId.Trim();
                 card.Fit = (card.Fit ?? "").ToLowerInvariant() == "contain" ? "contain" : "cover";
                 card.Format = string.IsNullOrWhiteSpace(card.Format) ? null : card.Format.Trim();
                 card.Prefix = string.IsNullOrWhiteSpace(card.Prefix) ? null : card.Prefix;
