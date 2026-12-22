@@ -227,9 +227,91 @@
         </div>
 
         <aside v-if="!preview" class="props-panel">
+          <div class="props-header">
+            <span class="props-heading">{{ selectedCard ? $t('卡片设置') : $t('画布设置') }}</span>
+            <v-menu v-model="propsHelpOpen" location="bottom end" offset="6" :close-on-content-click="false">
+              <template #activator="{ props: menuProps }">
+                <v-btn
+                  v-bind="menuProps"
+                  class="props-help-btn"
+                  variant="text"
+                  size="small"
+                  icon="mdi-help-circle-outline"
+                  :title="$t('填写说明')"
+                  :aria-label="$t('填写说明')"
+                />
+              </template>
+              <v-card class="props-help-card" width="380">
+                <v-card-title class="props-help-title">
+                  {{ $t('填写说明') }}
+                  <v-btn icon="mdi-close" variant="text" size="small" :aria-label="$t('关闭')" @click="propsHelpOpen = false" />
+                </v-card-title>
+                <v-card-text class="props-help-body">
+                  <div class="props-help-section">{{ $t('画布设置') }}</div>
+                  <ul class="props-help-list">
+                    <li>{{ $t('画布名称用于顶部画布标签；勾选「设为起始画布」后，打开报告默认显示这张画布。') }}</li>
+                    <li>{{ $t('项目决定报告归属；画布单位可选 px 或 mm，宽高、标尺、卡片坐标和辅助线坐标都按当前单位显示和输入（底层仍按 96 DPI 像素保存）。') }}</li>
+                    <li>{{ $t('纸张预设按真实毫米尺寸换算（A4 210×297 mm、A3 297×420 mm、B5 176×250 mm 等），选择后会同时调整画布宽高；也可以直接输入自定义宽高。') }}</li>
+                    <li>{{ $t('画布大小与背景对整份报告生效；卡片坐标相对画布左上角。背景模式可按主题 / 主色 / 自定义设置。') }}</li>
+                    <li>{{ $t('标尺与辅助线：显示开关控制画布上方/左侧标尺和辅助线是否显示；可从标尺拖入画布创建辅助线，也可以点「纵向 / 横向辅助线」添加。辅助线可输入精确坐标、拖动调整，双击删除；拖动卡片或调整尺寸时会吸附到辅助线。预览和导出不显示标尺与辅助线。') }}</li>
+                  </ul>
+
+                  <div class="props-help-section">{{ $t('卡片设置') }}</div>
+                  <ul class="props-help-list">
+                    <li>{{ $t('拖动卡片移动位置，拖动四角缩放；也可以在这里精确填写 X / Y / 宽 / 高。') }}</li>
+                    <li>{{ $t('标题与标题对齐作用于卡片顶部标题；数字卡片的「对齐」作用于数值和单位。') }}</li>
+                    <li>{{ $t('「点击跳转到画布」设置后，预览和导出中点击该卡片会切换到目标画布。') }}</li>
+                    <li>{{ $t('外观对整张卡片生效：背景模式 / 背景色、边框、文字颜色模式 / 文字颜色、字体、圆角、阴影、透明背景、内边距。复制、置顶、置底、删除操作也在这里。') }}</li>
+                  </ul>
+
+                  <div class="props-help-section">{{ $t('数字卡片') }}</div>
+                  <ul class="props-help-list">
+                    <li>{{ $t('数字卡片：绑定一个标量度量值，可设置数字格式、前缀、后缀、数值字号和内容对齐。') }}</li>
+                    <li>{{ $t('响应联动字段（可选）：填了字段后，点击其它图表上的该分类时，这张数字卡会只统计该分类的数据。') }}</li>
+                  </ul>
+
+                  <div class="props-help-section">{{ $t('图表卡片') }}</div>
+                  <ul class="props-help-list">
+                    <li>{{ $t('图表卡片：数据来源可选「度量值」或「表格」。度量值需要带分组字段；柱状图 / 折线图 / 面积图 / 横向柱状图支持多选最多 12 个分组序列度量值，分类取并集，缺少的分类按 0 补齐；只选一个时保持单系列。') }}</li>
+                    <li>{{ $t('表格数据源：柱状图 / 横向柱状图 / 折线图 / 面积图 / 饼图 / 环形图可选分类列和一个或多个数值列（每个数值列一个系列），不选列时自动取第一个文本列和第一个数值列；数值列必须是数字类型。') }}</li>
+                    <li>{{ $t('散点图 / 气泡图：X、Y 列必须是数值列；未选列时自动取表格前两个数值列，气泡图再取一个数值列作大小，取不到则使用固定半径。') }}</li>
+                    <li>{{ $t('热力图需要三列：分类列（横轴）、行 / 系列列（纵轴）、数值列；同一组「行 × 列」会求和。') }}</li>
+                    <li>{{ $t('数值格式（可留空）控制数值标签格式；显示数值勾选后绘制数值标签。X 轴跳过标签数：0 显示全部，N 表示每显示 1 个标签后跳过 N 个再显示，适用于柱状图 / 折线图 / 面积图 / 瀑布图 / 热力图，只影响标签不减少数据。') }}</li>
+                    <li>{{ $t('图例：可设置是否显示、位置（自动 / 顶部 / 右侧 / 底部 / 左侧）和距边框距离；位置「自动」沿用图表默认规则。') }}</li>
+                    <li>{{ $t('图例距边框：使用 l/t/r/b + 数值（左 / 上 / 右 / 下），例如 l20,t10,r20,b15，也支持 l20-t10、空格或分号分隔；数值范围 0–2000 px，未写的边沿用默认距离（6 px）。') }}</li>
+                    <div v-if="legendOffsetsSummary" class="props-help-current">{{ legendOffsetsSummary }}</div>
+                    <li>{{ $t('主色跟随主题色时使用当前主题主色；取消勾选后可为第一个系列选择自定义主色。多系列图（柱状 / 横向柱状 / 折线 / 面积）还可以在「后续系列颜色」中为每个后续系列单独设置颜色。') }}</li>
+                    <li>{{ $t('折线图和面积图可勾选「拟合成曲线（平滑折线）」，使用平滑曲线连接数据点。') }}</li>
+                  </ul>
+
+                  <div class="props-help-section">{{ $t('表格卡片') }}</div>
+                  <ul class="props-help-list">
+                    <li>{{ $t('表格卡片：选择数据表格并设置最大行数、字号、冻结前几列、单元格对齐和要显示的列。') }}</li>
+                    <li>{{ $t('宽表向右滚动时，前 N 列保持可见；列宽在表格定义里设置。隐藏的列不会渲染，也不参与横向滚动和冻结列偏移。选择表格并加载数据后可以勾选要显示的列。') }}</li>
+                  </ul>
+
+                  <div class="props-help-section">{{ $t('文本卡片') }}</div>
+                  <ul class="props-help-list">
+                    <li>{{ $t('文本卡片：填写文本内容，可设置字号、对齐、加粗和斜体。') }}</li>
+                    <li>{{ $t('占位符：在文本里写') }} <code v-pre>{{key}}</code>{{ $t('，下面给每个 key 绑定一个标量度量值；也可以添加占位符后点击「插入到文本」。') }}</li>
+                  </ul>
+
+                  <div class="props-help-section">{{ $t('图像卡片') }}</div>
+                  <ul class="props-help-list">
+                    <li>{{ $t('图像卡片：上传 PNG / JPG / GIF / WEBP（≤ 12 MB），可设置裁剪填满或完整显示。') }}</li>
+                  </ul>
+
+                  <div class="props-help-section">{{ $t('参数输入卡片') }}</div>
+                  <ul class="props-help-list">
+                    <li>{{ $t('参数输入卡片：选择项目参数并设置显示标签、控件类型、下拉选项（逗号分隔）和默认值。') }}</li>
+                    <li>{{ $t('在数据源 / 度量值 / 表格的 SQL 或筛选里写') }} <code v-pre>{{p:参数名}}</code>{{ $t('，这里输入的值会传给它们；数字不加引号、其它按字符串处理。枚举下拉默认包含「全部」，未填默认值时按「全部」处理。') }}</li>
+                  </ul>
+                </v-card-text>
+              </v-card>
+            </v-menu>
+          </div>
           <div class="props-scroll">
             <template v-if="selectedCard">
-              <div class="panel-title">{{ $t('卡片设置') }}</div>
               <div class="prop-type">{{ typeLabel(selectedCard.type) }}</div>
 
               <v-text-field
@@ -334,7 +416,6 @@
                   class="prop-field"
                   @update:model-value="markDirty"
                 />
-                <div class="panel-hint"> {{ $t('填了字段后，点击其它图表上的该分类时，这张数字卡会只统计该分类的数据。') }} </div>
                 <v-text-field v-model.number="selectedCard.valueSize" type="number" :label="$t('数值字号')" density="compact" variant="outlined" hide-details class="prop-field" @update:model-value="markDirty" />
                 <v-select v-model="selectedCard.align" :items="alignOptions" :label="$t('对齐')" density="compact" variant="outlined" hide-details class="prop-field" @update:model-value="markDirty" />
               </template>
@@ -398,7 +479,6 @@
                       @update:model-value="touchCardData"
                     />
                   </div>
-                  <div class="panel-hint">{{ $t('不选列时自动取表格的前两个数值列；气泡图再取一个数值列作大小，取不到就固定半径。') }}</div>
                 </template>
 
                 <template v-else>
@@ -441,7 +521,6 @@
                       class="prop-field"
                       @update:model-value="setMetricId"
                     />
-                    <div v-if="supportsMultiSeries" class="panel-hint">{{ $t('选择多个分组序列度量值时会合并分类并绘制为多个系列；只选一个时保持单系列。分类不一致时，缺少的分类按 0 补齐。') }}</div>
                   </template>
 
                   <template v-else>
@@ -492,7 +571,6 @@
                         class="prop-field"
                         @update:model-value="setValueColumns"
                       />
-                      <div class="panel-hint">{{ $t('分类列作为共同 X 轴；每个数值列绘制为一个系列。不选列时自动取第一个文本列和第一个数值列；数值列必须是数字类型。') }}</div>
                     </template>
                     <template v-else>
                       <div class="prop-grid">
@@ -517,8 +595,6 @@
                           @update:model-value="setValueColumn"
                         />
                       </div>
-                      <div class="panel-hint"> {{ $t('不选列时自动取表格第一个文本列作分类、第一个数值列作数值；数值列必须是数字类型。') }} </div>
-                      <div v-if="isHeatmapChart" class="panel-hint"> {{ $t('热力图需要三列：分类列（横轴）、行 / 系列列（纵轴）、数值列；同一组「行 × 列」会求和。') }} </div>
                     </template>
                   </template>
                 </template>
@@ -558,8 +634,6 @@
                     class="prop-field"
                     @update:model-value="markDirty"
                   />
-                  <div class="panel-hint">{{ legendOffsetsSummary }}</div>
-                  <div class="panel-hint">{{ $t('可写多个边：l20,r10,t8,b12，或用 - 连接（l20-t10）；未写的边沿用默认距离。') }}</div>
                 </template>
                 <v-text-field
                   v-if="hasCategoryXAxis"
@@ -568,8 +642,6 @@
                   min="0"
                   max="999"
                   :label="$t('X 轴跳过标签数（0=全部）')"
-                  :hint="$t('每显示 1 个 X 轴标签后跳过 N 个再显示；0 显示全部（默认）。数据过多时按需设置，适用于柱状图 / 折线图 / 面积图 / 瀑布图 / 热力图。')"
-                  persistent-hint
                   density="compact"
                   variant="outlined"
                   class="prop-field"
@@ -591,7 +663,6 @@
                       @update:model-value="(value) => setSeriesColor(row.index, value)"
                     />
                   </div>
-                  <div class="panel-hint">{{ $t('第一个系列使用上方主色；这里可分别设置后续系列的颜色。') }}</div>
                 </template>
               </template>
 
@@ -620,7 +691,6 @@
                   class="prop-field"
                   @update:model-value="markDirty"
                 />
-                <div class="panel-hint">{{ $t('宽表向右滚动时，前 N 列保持可见；列宽在表格定义里设置。') }}</div>
                 <v-select
                   v-model="selectedCard.cellAlign"
                   :items="alignOptions"
@@ -643,7 +713,6 @@
                     @update:model-value="(checked) => setTableColumnVisible(column, !!checked)"
                   />
                 </div>
-                <div v-else class="panel-hint">{{ $t('选择表格并加载数据后可勾选要显示的列。') }}</div>
               </template>
 
               <template v-else-if="selectedCard.type === 'text'">
@@ -658,7 +727,6 @@
                 </div>
 
                 <div class="prop-title">{{ $t('占位符') }}</div>
-                <div class="panel-hint">{{ $t('在文本里写') }} <code v-pre>{{key}}</code>{{ $t('，下面给每个 key 绑定一个标量度量值。') }}</div>
                 <div v-for="(ph, i) in selectedCard.placeholders || []" :key="i" class="placeholder-row">
                   <v-text-field v-model="ph.key" label="key" density="compact" variant="outlined" hide-details @update:model-value="markDirty" />
                   <v-select v-model="ph.metricId" :items="scalarMetricOptions" :label="$t('度量值')" density="compact" variant="outlined" hide-details @update:model-value="touchCardData" />
@@ -721,7 +789,6 @@
                   @update:model-value="(value) => setParamOptions(value)"
                 />
                 <v-text-field v-model="selectedParamDefault" :label="$t('默认值（可留空）')" density="compact" variant="outlined" hide-details class="prop-field" @update:model-value="markDirty" />
-                <div class="panel-hint"> {{ $t('在数据源 / 度量值 / 表格的 SQL 或筛选里写') }} <code v-pre>{{p:参数名}}</code>{{ $t('，这里输入的值会传给它们； 数字不加引号、其它按字符串处理。枚举下拉默认包含「全部」，未填默认值时按「全部」处理。') }} </div>
               </template>
 
               <div class="prop-title">{{ $t('外观（图表 / 文字 / 表格通用）') }}</div>
@@ -769,7 +836,6 @@
             </template>
 
             <template v-else>
-              <div class="panel-title">{{ $t('画布设置') }}</div>
               <v-text-field v-model="currentCanvas.name" :label="$t('画布名称')" density="compact" variant="outlined" hide-details class="prop-field" @update:model-value="markDirty" />
               <v-checkbox v-model="currentCanvas.isStart" :label="$t('设为起始画布')" density="compact" hide-details @update:model-value="setStartCanvas(currentCanvas)" />
               <div class="prop-title">{{ $t('报告设置') }}</div>
@@ -798,10 +864,8 @@
                   @change="onSizeChange"
                 />
               </div>
-              <div class="panel-hint">{{ $t('纸张尺寸按 96 DPI 换算为毫米；尺寸与坐标字段按当前画布单位显示，选择预设会同时调整画布宽高。') }}</div>
               <v-select v-model="canvasBackgroundMode" :items="colorModeOptions" :label="$t('画布背景模式')" density="compact" variant="outlined" hide-details class="prop-field" />
               <v-text-field v-model="dashboard.background" type="color" :label="$t('画布背景色')" :disabled="canvasBackgroundMode !== 'custom'" density="compact" variant="outlined" hide-details class="prop-field" @update:model-value="markDirty" />
-              <div class="panel-hint">{{ $t('画布大小与背景对整份报告生效；卡片坐标相对画布左上角。') }}</div>
               <div class="prop-title">{{ $t('标尺与辅助线') }}</div>
               <div class="prop-grid">
                 <v-checkbox v-model="showRulers" :label="$t('显示标尺')" density="compact" hide-details />
@@ -826,7 +890,6 @@
                   <v-btn icon="mdi-delete-outline" size="x-small" variant="text" color="error" :title="$t('删除辅助线')" @click="removeGuide(guide.id)" />
                 </div>
               </div>
-              <div v-else class="panel-hint">{{ $t('也可以按住标尺拖入画布创建辅助线；拖动辅助线调整位置，双击删除。') }}</div>
               <v-btn
                 v-if="dashboard.canvases.length > 1"
                 size="small"
@@ -910,6 +973,7 @@ const state = ref<any>(null)
 const selectedCanvasId = ref('')
 const selectedCardId = ref('')
 const preview = ref(route.query.preview === '1')
+const propsHelpOpen = ref(false)
 /// Preview only: hides the top toolbar so the canvas fills the screen.
 const toolbarHidden = ref(false)
 let toolbarTimer: ReturnType<typeof setTimeout> | null = null
@@ -2850,13 +2914,83 @@ onBeforeUnmount(() => {
 .props-panel {
   width: 300px;
   flex: 0 0 300px;
+  display: flex;
+  flex-direction: column;
   background: var(--rs-surface);
   border-left: 1px solid var(--rs-border-light);
   min-height: 0;
 }
 
+.props-header {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 8px 8px 14px;
+  border-bottom: 1px solid var(--rs-border-lighter);
+}
+
+.props-heading {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--rs-text-primary);
+}
+
+.props-help-btn {
+  color: var(--rs-text-secondary);
+}
+
+.props-help-card {
+  display: flex;
+  flex-direction: column;
+}
+
+.props-help-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 12px 6px 16px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.props-help-body {
+  flex: 1 1 auto;
+  max-height: 64vh;
+  padding: 2px 16px 14px;
+  overflow-y: auto;
+  font-size: 12px;
+  line-height: 1.65;
+  color: var(--rs-text-regular);
+}
+
+.props-help-section {
+  margin: 12px 0 4px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--rs-text-primary);
+}
+
+.props-help-section:first-child {
+  margin-top: 0;
+}
+
+.props-help-list {
+  margin: 0;
+  padding-left: 16px;
+}
+
+.props-help-list li {
+  margin-bottom: 4px;
+}
+
+.props-help-current {
+  margin: 4px 0 4px 16px;
+  color: var(--rs-text-secondary);
+}
+
 .props-scroll {
-  height: 100%;
+  flex: 1 1 auto;
   overflow-y: auto;
   padding: 14px;
 }
