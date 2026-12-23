@@ -56,7 +56,7 @@ public sealed class CleanupService : BackgroundService
 
             var temp = RetentionPolicy.Purge(blobs, BlobArea.Temp, now.AddHours(-tempHours)).Removed;
             var paths = _registry.PathsFor(tenant.Id);
-            var extracts = PurgeDirectory(paths.ExtractsDir, now.AddDays(-extractDays), recursive: false);
+            var extracts = PurgeExtracts(paths.ExtractsDir, now.AddDays(-extractDays));
             var extractTemp = PurgeDirectory(Path.Combine(paths.ExtractsDir, ".tmp"), now.AddHours(-tempHours), recursive: false);
             var extractSpill = PurgeDirectory(Path.Combine(paths.ExtractsDir, ".duckdb-tmp"), now.AddHours(-tempHours), recursive: true);
             var jobs = _registry.JobsFor(tenant.Id).RemoveOlderThan(now.AddDays(-jobDays));
@@ -69,6 +69,46 @@ public sealed class CleanupService : BackgroundService
                     tenant.Id, reports, uploads.Removed, uploads.Kept, temp, extracts, extractTemp, extractSpill, jobs, snapshots);
             }
         }
+    }
+
+    /// <summary>Purges flat extract files and complete incremental part directories older than the cutoff.</summary>
+    private static int PurgeExtracts(string directory, DateTime cutoff)
+    {
+        if (!Directory.Exists(directory)) return 0;
+        var removed = 0;
+        var cutoffUtc = cutoff.ToUniversalTime();
+        try
+        {
+            foreach (var file in Directory.EnumerateFiles(directory, "*", SearchOption.TopDirectoryOnly))
+            {
+                var extension = Path.GetExtension(file);
+                if (extension is not (".parquet" or ".json")) continue;
+                try
+                {
+                    if (File.GetLastWriteTimeUtc(file) >= cutoffUtc) continue;
+                    File.Delete(file);
+                    removed++;
+                }
+                catch { /* in use: next sweep */ }
+            }
+            foreach (var partDir in Directory.EnumerateDirectories(directory, "*-parts",
+                         SearchOption.TopDirectoryOnly))
+            {
+                try
+                {
+                    var files = Directory.EnumerateFiles(partDir, "*", SearchOption.AllDirectories).ToList();
+                    if (files.Any(file => File.GetLastWriteTimeUtc(file) >= cutoffUtc)) continue;
+                    Directory.Delete(partDir, recursive: true);
+                    removed += files.Count;
+                }
+                catch { /* in use: next sweep */ }
+            }
+        }
+        catch
+        {
+            // A disappearing directory must not fail the whole cleanup sweep.
+        }
+        return removed;
     }
 
     private static int PurgeDirectory(string directory, DateTime cutoff, bool recursive)

@@ -41,9 +41,27 @@ public static class ExtractApi
                         var info = JsonSerializer.Deserialize<ColumnarExtractInfo>(
                             File.ReadAllText(metaPath), JsonOptions);
                         if (info is null || string.IsNullOrWhiteSpace(info.Key)) continue;
-                        var parquetPath = Path.Combine(directory, info.Key + ".parquet");
-                        if (!File.Exists(parquetPath)) continue;
-                        var bytes = new FileInfo(parquetPath).Length;
+                        long bytes = 0;
+                        if (!string.IsNullOrWhiteSpace(info.IncrementalColumn))
+                        {
+                            var partDirectory = Path.Combine(directory, info.Key + "-parts");
+                            var parts = info.Parts ?? new List<string>();
+                            if (parts.Count == 0 || !Directory.Exists(partDirectory)) continue;
+                            var missing = false;
+                            foreach (var part in parts)
+                            {
+                                var partPath = Path.Combine(partDirectory, part);
+                                if (!File.Exists(partPath)) { missing = true; break; }
+                                bytes += new FileInfo(partPath).Length;
+                            }
+                            if (missing) continue;
+                        }
+                        else
+                        {
+                            var parquetPath = Path.Combine(directory, info.Key + ".parquet");
+                            if (!File.Exists(parquetPath)) continue;
+                            bytes = new FileInfo(parquetPath).Length;
+                        }
                         totalBytes += bytes;
                         var source = store.DataSources.FirstOrDefault(item =>
                             string.Equals(item.Id, info.SourceId, StringComparison.OrdinalIgnoreCase));
@@ -57,6 +75,9 @@ public static class ExtractApi
                             sourceSupported = source is not null && XlsxService.CanMaterializeDatabaseSource(source),
                             rowCount = info.RowCount,
                             bytes,
+                            incrementalColumn = info.IncrementalColumn,
+                            watermark = info.Watermark,
+                            parts = info.Parts?.Count ?? 0,
                             createdAt = info.CreatedAt,
                             columns = info.Columns.Select(column => new { name = column.Name, type = column.Type })
                         }));
@@ -159,6 +180,12 @@ public static class ExtractApi
                 var path = Path.Combine(paths.ExtractsDir, key + extension);
                 if (!File.Exists(path)) continue;
                 File.Delete(path);
+                removed = true;
+            }
+            var partDirectory = Path.Combine(paths.ExtractsDir, key + "-parts");
+            if (Directory.Exists(partDirectory))
+            {
+                Directory.Delete(partDirectory, recursive: true);
                 removed = true;
             }
             return removed ? Results.Ok(new { removed = 1 }) : Results.NotFound();

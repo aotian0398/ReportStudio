@@ -164,14 +164,14 @@ public sealed class DatabaseSourceReader
 
     private static string ResolveSql(DataSourceDefinition source, IReadOnlyDictionary<string, string>? parameters = null,
         IReadOnlyDictionary<string, string>? types = null, IReadOnlySet<string>? optional = null,
-        bool pushdown = false, IReadOnlyList<string>? rowSecurity = null)
+        bool pushdown = false, IReadOnlyList<string>? rowSecurity = null, string? extraCondition = null)
     {
         var sql = ResolveBaseSql(source, parameters, types);
         GuardDatabaseSql(sql);
 
         // Filters and pre-aggregation are only pushed down on a real read (parameters known);
         // schema inspection must not depend on them.
-        if (pushdown) sql = PushDown(source, sql, parameters, types, optional, rowSecurity);
+        if (pushdown) sql = PushDown(source, sql, parameters, types, optional, rowSecurity, extraCondition);
 
         var limit = source.MaxRows is > 0 ? source.MaxRows : null;
         if (limit is null) return sql;
@@ -200,8 +200,8 @@ public sealed class DatabaseSourceReader
     internal static string BuildReadSql(DataSourceDefinition source,
         IReadOnlyDictionary<string, string>? parameters = null,
         IReadOnlyDictionary<string, string>? types = null, IReadOnlySet<string>? optional = null,
-        IReadOnlyList<string>? rowSecurity = null) =>
-        ResolveSql(source, parameters, types, optional, pushdown: true, rowSecurity);
+        IReadOnlyList<string>? rowSecurity = null, string? extraCondition = null) =>
+        ResolveSql(source, parameters, types, optional, pushdown: true, rowSecurity, extraCondition);
 
     /// <summary>
     /// True when every configured visual filter can be translated for this dialect. Post-read
@@ -274,11 +274,11 @@ public sealed class DatabaseSourceReader
     public (List<ColumnInfo> Columns, int RowCount) ExtractToParquet(DataSourceDefinition source, string outputPath,
         IReadOnlyDictionary<string, string>? parameters = null,
         IReadOnlyDictionary<string, string>? types = null, IReadOnlySet<string>? optional = null,
-        IReadOnlyList<string>? rowSecurity = null, string? tempDirectory = null)
+        IReadOnlyList<string>? rowSecurity = null, string? tempDirectory = null, string? extraCondition = null)
     {
         using var connection = CreateConnection(source);
         connection.Open();
-        var sql = ResolveSql(source, parameters, types, optional, pushdown: true, rowSecurity);
+        var sql = ResolveSql(source, parameters, types, optional, pushdown: true, rowSecurity, extraCondition);
         using var command = connection.CreateCommand();
         command.CommandText = sql;
         command.CommandTimeout = 60;
@@ -364,13 +364,16 @@ public sealed class DatabaseSourceReader
     /// </summary>
     private static string PushDown(DataSourceDefinition source, string baseSql,
         IReadOnlyDictionary<string, string>? parameters, IReadOnlyDictionary<string, string>? types,
-        IReadOnlySet<string>? optional, IReadOnlyList<string>? rowSecurity = null)
+        IReadOnlySet<string>? optional, IReadOnlyList<string>? rowSecurity = null,
+        string? extraCondition = null)
     {
         var conditions = BuildFilterConditions(source, parameters, types, optional);
         if (rowSecurity is { Count: > 0 })
             conditions.AddRange(rowSecurity
                 .Where(clause => !string.IsNullOrWhiteSpace(clause))
                 .Select(clause => "(" + SqlText.Substitute(clause.Trim(), parameters, types).Trim() + ")"));
+        if (!string.IsNullOrWhiteSpace(extraCondition))
+            conditions.Add("(" + extraCondition.Trim() + ")");
         var grouped = BuildPreAggregate(source, out var groupBy);
 
         if (conditions.Count == 0 && grouped is null) return baseSql;
@@ -487,6 +490,50 @@ public sealed class DatabaseSourceReader
         }
         return table;
     }
+
+    /// <summary>Builds the pushed-down "column &gt; watermark" condition for incremental extracts.</summary>
+    public static string BuildIncrementalCondition(DataSourceDefinition source, string column, string type,
+        string watermark)
+    {
+        var quoted = QuoteIdent(source, column);
+        string literal;
+        if (string.Equals(type, "Number", StringComparison.OrdinalIgnoreCase))
+        {
+            if (!double.TryParse(watermark, NumberStyles.Float, CultureInfo.InvariantCulture, out var number) ||
+                double.IsNaN(number) || double.IsInfinity(number))
+                throw new InvalidOperationException($"增量列「{column}」的水位不是有效数字：{watermark}");
+            literal = number.ToString("R", CultureInfo.InvariantCulture);
+        }
+        else if (string.Equals(type, "Text", StringComparison.OrdinalIgnoreCase) ||
+                 string.Equals(type, "Date", StringComparison.OrdinalIgnoreCase) ||
+                 string.Equals(type, "Timestamp", StringComparison.OrdinalIgnoreCase) ||
+                 string.Equals(type, "Time", StringComparison.OrdinalIgnoreCase))
+        {
+            literal = "'" + watermark.Replace("'", "''") + "'";
+        }
+        else
+        {
+            throw new InvalidOperationException($"增量列「{column}」的类型 {type} 不支持增量水位比较。");
+        }
+        return $"{quoted} > {literal}";
+    }
+
+    /// <summary>Formats a DuckDB max() result as a stable incremental watermark string.</summary>
+    public static string? FormatIncrementalWatermark(object? value) => value switch
+    {
+        null or DBNull => null,
+        DateTime date => date.TimeOfDay == TimeSpan.Zero
+            ? date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
+            : date.ToString("yyyy-MM-dd HH:mm:ss.fffffff", CultureInfo.InvariantCulture),
+        DateOnly date => date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+        TimeOnly time => time.ToString("HH:mm:ss.fffffff", CultureInfo.InvariantCulture),
+        TimeSpan span => span.ToString("c", CultureInfo.InvariantCulture),
+        double number => number.ToString("R", CultureInfo.InvariantCulture),
+        float number => ((double)number).ToString("R", CultureInfo.InvariantCulture),
+        decimal number => number.ToString("R", CultureInfo.InvariantCulture),
+        IFormattable formattable => formattable.ToString(null, CultureInfo.InvariantCulture),
+        _ => Convert.ToString(value, CultureInfo.InvariantCulture)
+    };
 
     private static string NormalizeOperator(string op) => op == "<>" ? "!=" : op;
 

@@ -101,6 +101,41 @@ public sealed class XlsxService
         var key = DatabaseExtractKey(source, parameters, out var effective, out var types, out var optional,
             out var rowSecurity);
         if (key is null) return null;
+        var incrementalColumn = (source.IncrementalColumn ?? "").Trim();
+        if (incrementalColumn.Length > 0)
+        {
+            if (!CanIncrementalExtract(source)) return null;
+            return _extracts.GetOrCreateIncremental(key, incrementalColumn, (watermark, existingColumns, tempPath) =>
+            {
+                string? extraCondition = null;
+                if (!string.IsNullOrWhiteSpace(watermark))
+                {
+                    var existingColumn = existingColumns?.FirstOrDefault(column =>
+                        string.Equals(column.Name, incrementalColumn, StringComparison.OrdinalIgnoreCase))
+                        ?? throw new InvalidOperationException(
+                            $"增量抽取缓存缺少增量列「{incrementalColumn}」；请刷新抽取缓存。");
+                    extraCondition = DatabaseSourceReader.BuildIncrementalCondition(source, existingColumn.Name,
+                        existingColumn.Type, watermark);
+                }
+                var (columns, rowCount) = _database.ExtractToParquet(source, tempPath, effective, types, optional,
+                    rowSecurity, _extracts.TempDirectory, extraCondition);
+                var incrementalInfo = columns.FirstOrDefault(column =>
+                    string.Equals(column.Name, incrementalColumn, StringComparison.OrdinalIgnoreCase))
+                    ?? throw new InvalidOperationException(
+                        $"增量列「{incrementalColumn}」不在数据源「{source.Name}」的查询结果中。");
+                string? maxValue = null;
+                if (rowCount > 0)
+                {
+                    using var db = new DuckDbSession(allowExternalAccess: true,
+                        tempDirectory: _extracts.TempDirectory);
+                    var view = db.EnsureParquetView("__incremental_part", tempPath);
+                    var rawMax = db.Scalar(
+                        $"SELECT MAX({DuckDbSession.Q(incrementalInfo.Name)}) FROM {DuckDbSession.Q(view)}");
+                    maxValue = DatabaseSourceReader.FormatIncrementalWatermark(rawMax);
+                }
+                return (columns, rowCount, maxValue);
+            }, source.Id, source.Name, source.Project);
+        }
         return _extracts.GetOrCreate(key, tempPath =>
             _database.ExtractToParquet(source, tempPath, effective, types, optional, rowSecurity,
                 _extracts.TempDirectory), source.Id, source.Name, source.Project);
@@ -152,6 +187,16 @@ public sealed class XlsxService
 
     /// <summary>Database source can be streamed into a Parquet extract (post-read transforms are replayed on the trusted DuckDB view).</summary>
     public static bool CanMaterializeDatabaseSource(DataSourceDefinition source) => source.IsDatabase;
+
+    /// <summary>
+    /// Incremental extracts are append-only partitions filtered by <see cref="DataSourceDefinition.IncrementalColumn"/>.
+    /// Pre-aggregated sources cannot be appended incrementally because the filter must run on raw rows.
+    /// </summary>
+    public static bool CanIncrementalExtract(DataSourceDefinition source) =>
+        CanMaterializeDatabaseSource(source)
+        && !string.IsNullOrWhiteSpace(source.IncrementalColumn)
+        && (source.GroupBy ?? new List<string>()).Count == 0
+        && (source.Aggregates ?? new List<PreAggregateColumn>()).Count == 0;
 
     /// <summary>Only a source without any post-read transform can be queried directly by the table engine.</summary>
     public static bool CanDirectPushdownSource(DataSourceDefinition source) =>

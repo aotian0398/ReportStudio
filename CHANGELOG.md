@@ -6,6 +6,8 @@
 
 ### Added
 
+- 增量 / 分区 Parquet 抽取：`DataSourceDefinition.IncrementalColumn`（可选）启用 append-only 增量抽取——首次全量并记录最大值水位，之后只抽取 `column > watermark` 的新行并追加到 `<extractKey>-parts/part-*.parquet`，DuckDB 通配符读取全部分区；`ColumnarExtractStore.GetOrCreateIncremental` 负责元数据/分区原子写入、配额与并发锁；刷新/删除清理整个分区目录，保留清理按完整分区目录判断；数据源表单新增「增量分区列」输入，抽取缓存页显示增量列/水位/分区数，API 列表补充对应字段；预聚合数据源自动回退普通抽取。
+
 - 查询诊断页面：新增 `/diagnostics`（侧边栏「系统 → 查询诊断」，仅租户所有者 / 平台管理员），展示 DuckDB 内存上限 / 查询超时 / 慢查询阈值、活动查询及取消按钮、最近查询（SQL / 耗时 / 行数 / 状态 / 错误）与 5 秒自动刷新；补充 i18n 与文档。
 
 - DuckDB 查询诊断与显式取消：活动查询按请求租户隔离（`AsyncLocal` 租户作用域），`DuckDbRuntime` 维护活动命令注册表，`DuckDbSession` 查询/标量/序列命令登记与清理；新增 `GET /api/diagnostics/queries`（仅租户所有者 / 平台管理员，活动与最近查询 + 当前限制）和 `POST /api/diagnostics/queries/{id}/cancel`（调用 DuckDB 命令 `Cancel()`）。最近查询 / 慢查询日志记录租户 ID。

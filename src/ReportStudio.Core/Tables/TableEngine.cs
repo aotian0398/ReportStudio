@@ -683,6 +683,8 @@ public sealed class TableEngine
             plan.Mode = "parquet-extract";
             plan.Summary = "Parquet 列式抽取 + 受控 DuckDB：首次访问按来源生成 ZSTD Parquet，后续复用";
             plan.Notes.Add("原始行不经过 C# TableData 全量加载；实际耗时取决于是否已存在抽取缓存。");
+            if (!string.IsNullOrWhiteSpace(source.IncrementalColumn))
+                plan.Notes.Add($"数据源配置了增量列「{source.IncrementalColumn.Trim()}”：首次抽取全量，后续仅追加水位以上的新行（不识别更新/删除）。");
             return plan;
         }
 

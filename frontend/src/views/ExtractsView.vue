@@ -94,6 +94,13 @@
                     <div class="name">{{ item.sourceName || item.sourceId || $t('未知来源') }}</div>
                     <div class="sub"><span class="rs-code">{{ item.key }}</span></div>
                     <div class="sub">{{ item.sourceId || '—' }}</div>
+                    <div v-if="item.incrementalColumn" class="sub">
+                      {{ $t('增量列：{column}，水位 {watermark}，分区 {parts} 个', {
+                        column: item.incrementalColumn,
+                        watermark: item.watermark || '—',
+                        parts: item.parts || 0,
+                      }) }}
+                    </div>
                   </div>
                 </div>
               </td>

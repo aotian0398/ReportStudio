@@ -261,6 +261,14 @@ public sealed class DataSourceDefinition : IDefinition
     public string? RowFilterSql { get; set; }
 
     /// <summary>
+    /// Optional append-only incremental column for database Parquet extracts. The first access
+    /// extracts all rows and records the maximum value; later accesses query only rows with a
+    /// greater value and append a new Parquet part. Updates/deletes and duplicate watermark
+    /// values are not detected; use a monotonically increasing id or timestamp.
+    /// </summary>
+    public string? IncrementalColumn { get; set; }
+
+    /// <summary>
     /// Extra columns computed right after loading (before column selection / filters / SQL),
     /// e.g. <c>{"name":"登记日期","expression":"CAST(\"登记时间\" AS DATE)","format":"yyyy-MM-dd"}</c>.
     /// </summary>

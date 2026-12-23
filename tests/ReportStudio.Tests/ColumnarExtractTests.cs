@@ -527,6 +527,91 @@ public class ColumnarExtractTests
     }
 
     [Fact]
+    public void Incremental_extract_appends_only_new_rows_and_builds_table()
+    {
+        using var env = new TestEnv();
+        var source = Source(env);
+        source.IncrementalColumn = "id";
+        env.Store.DataSources.Add(source);
+        var xlsx = new XlsxService(env.Files, env.Store, null, env.Paths);
+
+        var first = xlsx.EnsureDatabaseExtract(source, null);
+        Assert.NotNull(first);
+        Assert.Equal(5, first!.RowCount);
+        Assert.Equal("5", first.Watermark);
+        Assert.Single(first.Parts!);
+        Assert.Contains("part-*.parquet", first.FilePath);
+        var partDir = Path.Combine(env.Paths.ExtractsDir, first.Key + "-parts");
+        Assert.Single(Directory.GetFiles(partDir, "*.parquet"));
+        Assert.Empty(Directory.GetFiles(env.Paths.ExtractsDir, "*.parquet"));
+
+        using (var connection = new SqliteConnection($"Data Source={env.PathOf("samples/columnar.db")}"))
+        {
+            connection.Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = "INSERT INTO sales VALUES (6, '浦东', '抢修', 5)";
+            command.ExecuteNonQuery();
+        }
+        var second = xlsx.EnsureDatabaseExtract(source, null);
+        Assert.Equal(6, second!.RowCount);
+        Assert.Equal("6", second.Watermark);
+        Assert.Equal(2, second.Parts!.Count);
+        Assert.Equal(2, Directory.GetFiles(partDir, "*.parquet").Length);
+
+        // No new rows: the watermark stays and no extra part is appended.
+        var third = xlsx.EnsureDatabaseExtract(source, null);
+        Assert.Equal(6, third!.RowCount);
+        Assert.Equal("6", third.Watermark);
+        Assert.Equal(2, third.Parts!.Count);
+
+        var table = new TableDefinition
+        {
+            Id = "tbl_incremental",
+            Name = "增量查询",
+            Project = "默认项目",
+            SourceId = "ds_columnar",
+            OrderBy = "id",
+            Columns =
+            {
+                new TableColumn { Name = "id", Kind = "field", Field = "id" },
+                new TableColumn { Name = "company", Kind = "field", Field = "company" },
+                new TableColumn { Name = "qty", Kind = "field", Field = "qty" },
+                new TableColumn { Name = "double_qty", Kind = "expression", Expression = "[qty] * 2" }
+            }
+        };
+        using var db = new DuckDbSession();
+        var result = new TableEngine(env.Store, xlsx).Build(table, db, null);
+        Assert.Equal(6, result.Rows.Count);
+        Assert.Equal(155d, result.Rows.Sum(row => Convert.ToDouble(row[2])));
+        Assert.Equal(310d, result.Rows.Sum(row => Convert.ToDouble(row[3])));
+    }
+
+    [Fact]
+    public void Incremental_extract_refresh_rebuilds_a_single_part()
+    {
+        using var env = new TestEnv();
+        var source = Source(env);
+        source.IncrementalColumn = "id";
+        env.Store.DataSources.Add(source);
+        var xlsx = new XlsxService(env.Files, env.Store, null, env.Paths);
+        var first = xlsx.EnsureDatabaseExtract(source, null)!;
+        using (var connection = new SqliteConnection($"Data Source={env.PathOf("samples/columnar.db")}"))
+        {
+            connection.Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = "INSERT INTO sales VALUES (6, '浦东', '抢修', 5), (7, '闵行', '计划', 8)";
+            command.ExecuteNonQuery();
+        }
+        var refreshed = xlsx.RefreshDatabaseExtract(source, null)!;
+        Assert.Equal(7, refreshed.RowCount);
+        Assert.Equal("7", refreshed.Watermark);
+        Assert.Single(refreshed.Parts!);
+        Assert.Equal(first.Key, refreshed.Key);
+        var partDir = Path.Combine(env.Paths.ExtractsDir, refreshed.Key + "-parts");
+        Assert.Single(Directory.GetFiles(partDir, "*.parquet"));
+    }
+
+    [Fact]
     public void Extract_to_parquet_streams_source_rows_and_reports_schema()
     {
         using var env = new TestEnv();

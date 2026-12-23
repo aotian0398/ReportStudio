@@ -25,6 +25,13 @@ public sealed class ColumnarExtractInfo
     public long Bytes { get; set; }
     public DateTime CreatedAt { get; set; }
     public List<ColumnInfo> Columns { get; set; } = new();
+
+    /// <summary>When non-empty this extract is append-only incremental, partitioned into multiple Parquet parts.</summary>
+    public string? IncrementalColumn { get; set; }
+    /// <summary>Last non-null incremental-column value already imported (serialized representatively).</summary>
+    public string? Watermark { get; set; }
+    /// <summary>Relative file names inside the <c>&lt;key&gt;-parts</c> directory (incremental extracts only).</summary>
+    public List<string>? Parts { get; set; }
 }
 
 /// <summary>
@@ -62,11 +69,28 @@ public sealed class ColumnarExtractStore
         try
         {
             var metaPath = Path.Combine(_directory!, key + ".json");
-            var filePath = Path.Combine(_directory!, key + ".parquet");
-            if (!File.Exists(metaPath) || !File.Exists(filePath)) return null;
+            if (!File.Exists(metaPath)) return null;
             var info = JsonSerializer.Deserialize<ColumnarExtractInfo>(File.ReadAllText(metaPath), JsonOptions);
             if (info is null || !string.Equals(info.Key, key, StringComparison.OrdinalIgnoreCase) ||
                 info.Columns.Count == 0) return null;
+            if (!string.IsNullOrWhiteSpace(info.IncrementalColumn))
+            {
+                var partDirectory = PartDirectory(key);
+                var parts = info.Parts ?? new List<string>();
+                if (!Directory.Exists(partDirectory) || parts.Count == 0) return null;
+                long bytes = 0;
+                foreach (var part in parts)
+                {
+                    var file = Path.Combine(partDirectory, part);
+                    if (!File.Exists(file)) return null;
+                    bytes += new FileInfo(file).Length;
+                }
+                info.FilePath = Path.Combine(partDirectory, "part-*.parquet");
+                info.Bytes = bytes;
+                return info;
+            }
+            var filePath = Path.Combine(_directory!, key + ".parquet");
+            if (!File.Exists(filePath)) return null;
             info.FilePath = filePath;
             info.Bytes = new FileInfo(filePath).Length;
             return info;
@@ -82,9 +106,16 @@ public sealed class ColumnarExtractStore
     {
         if (!Enabled || !Directory.Exists(_directory!)) return 0;
         long total = 0;
-        foreach (var file in Directory.EnumerateFiles(_directory!, "*.parquet"))
+        foreach (var file in Directory.EnumerateFiles(_directory!, "*.parquet", SearchOption.TopDirectoryOnly))
         {
             try { total += new FileInfo(file).Length; } catch { /* ignore disappearing files */ }
+        }
+        foreach (var directory in Directory.EnumerateDirectories(_directory!, "*-parts"))
+        {
+            foreach (var file in Directory.EnumerateFiles(directory, "*.parquet", SearchOption.TopDirectoryOnly))
+            {
+                try { total += new FileInfo(file).Length; } catch { /* ignore disappearing files */ }
+            }
         }
         return total;
     }
@@ -106,6 +137,19 @@ public sealed class ColumnarExtractStore
             {
                 // Keep the metadata if the parquet file is in use; the caller can retry.
             }
+        }
+        try
+        {
+            var partDirectory = PartDirectory(key);
+            if (Directory.Exists(partDirectory))
+            {
+                Directory.Delete(partDirectory, recursive: true);
+                removed = true;
+            }
+        }
+        catch
+        {
+            // A locked part file stays; a later refresh can retry.
         }
         return removed;
     }
@@ -173,6 +217,145 @@ public sealed class ColumnarExtractStore
                 TryDelete(tempParquet + ".wal");
             }
         }
+    }
+
+    /// <summary>
+    /// Creates or advances an append-only partitioned extract. The callback receives the current
+    /// watermark (null = extract the full source) and writes one Parquet part file to the supplied
+    /// path; it returns the part's schema, row count and maximum incremental-column value.
+    /// </summary>
+    public ColumnarExtractInfo GetOrCreateIncremental(string key, string incrementalColumn,
+        Func<string?, List<ColumnInfo>?, string, (List<ColumnInfo> Columns, int RowCount, string? MaxValue)> write,
+        string? sourceId = null, string? sourceName = null, string? project = null)
+    {
+        if (!Enabled) throw new InvalidOperationException("列式抽取目录未配置。");
+        if (string.IsNullOrWhiteSpace(incrementalColumn))
+            throw new ArgumentException("缺少增量列。", nameof(incrementalColumn));
+        Directory.CreateDirectory(_directory!);
+        var tempDir = TempDirectory;
+        Directory.CreateDirectory(tempDir);
+        var gate = Gates.GetOrAdd(Path.Combine(_directory!, key), _ => new object());
+        lock (gate)
+        {
+            var existing = TryGet(key);
+            if (existing is not null &&
+                !string.Equals(existing.IncrementalColumn, incrementalColumn, StringComparison.OrdinalIgnoreCase))
+            {
+                Remove(key);
+                existing = null;
+            }
+
+            var tempParquet = Path.Combine(tempDir, $"{key}-{Guid.NewGuid():N}.parquet");
+            try
+            {
+                var (columns, rowCount, maxValue) = write(existing?.Watermark, existing?.Columns, tempParquet);
+                if (!File.Exists(tempParquet))
+                    throw new InvalidOperationException("列式抽取未生成 Parquet 文件。");
+                var newBytes = new FileInfo(tempParquet).Length;
+
+                if (existing is not null)
+                {
+                    if (rowCount == 0) return existing;
+                    ValidateIncrementalSchema(existing.Columns, columns);
+                    if (string.IsNullOrWhiteSpace(maxValue))
+                        throw new InvalidOperationException(
+                            $"增量抽取未得到增量列「{incrementalColumn}」的水位值；请检查该列是否存在且有非空值。");
+                    EnsureQuota(newBytes);
+                    var partDirectory = PartDirectory(key);
+                    Directory.CreateDirectory(partDirectory);
+                    var partName = NextPartName(partDirectory, existing.Parts?.Count ?? 0);
+                    var finalPart = Path.Combine(partDirectory, partName);
+                    File.Move(tempParquet, finalPart, overwrite: true);
+                    var updated = new ColumnarExtractInfo
+                    {
+                        Key = key,
+                        SourceId = existing.SourceId,
+                        SourceName = existing.SourceName,
+                        Project = existing.Project,
+                        FilePath = Path.Combine(partDirectory, "part-*.parquet"),
+                        RowCount = existing.RowCount + rowCount,
+                        Bytes = existing.Bytes + new FileInfo(finalPart).Length,
+                        CreatedAt = existing.CreatedAt,
+                        Columns = existing.Columns,
+                        IncrementalColumn = incrementalColumn,
+                        Watermark = maxValue,
+                        Parts = (existing.Parts ?? new List<string>()).Append(partName).ToList()
+                    };
+                    WriteMeta(updated, tempDir);
+                    return updated;
+                }
+
+                if (rowCount > 0 && string.IsNullOrWhiteSpace(maxValue))
+                    throw new InvalidOperationException(
+                        $"增量抽取未得到增量列「{incrementalColumn}」的水位值；请检查该列是否存在且有非空值。");
+                EnsureQuota(newBytes);
+                var directory = PartDirectory(key);
+                Directory.CreateDirectory(directory);
+                var firstPart = "part-000001.parquet";
+                File.Move(tempParquet, Path.Combine(directory, firstPart), overwrite: true);
+                var info = new ColumnarExtractInfo
+                {
+                    Key = key,
+                    SourceId = sourceId,
+                    SourceName = sourceName,
+                    Project = project,
+                    FilePath = Path.Combine(directory, "part-*.parquet"),
+                    RowCount = rowCount,
+                    Bytes = new FileInfo(Path.Combine(directory, firstPart)).Length,
+                    CreatedAt = DateTime.Now,
+                    Columns = columns.Select(column => new ColumnInfo
+                    {
+                        Name = column.Name,
+                        Type = column.Type,
+                        Format = column.Format
+                    }).ToList(),
+                    IncrementalColumn = incrementalColumn,
+                    Watermark = maxValue,
+                    Parts = new List<string> { firstPart }
+                };
+                WriteMeta(info, tempDir);
+                return info;
+            }
+            finally
+            {
+                TryDelete(tempParquet);
+                TryDelete(tempParquet + ".wal");
+            }
+        }
+    }
+
+    private string PartDirectory(string key) => Path.Combine(_directory!, key + "-parts");
+
+    private static void ValidateIncrementalSchema(List<ColumnInfo> expected, List<ColumnInfo> actual)
+    {
+        if (expected.Count != actual.Count ||
+            expected.Zip(actual).Any(pair =>
+                !string.Equals(pair.First.Name, pair.Second.Name, StringComparison.OrdinalIgnoreCase)))
+            throw new InvalidOperationException("增量抽取的列结构发生变化，请刷新或删除该抽取缓存后重试。");
+    }
+
+    private void EnsureQuota(long additionalBytes)
+    {
+        if (_maxBytes > 0 && TotalBytes() + additionalBytes > _maxBytes)
+            throw new InvalidOperationException(
+                $"列式抽取缓存已超过当前租户配额（{_maxBytes} 字节）；请清理抽取缓存或调大 Extracts:MaxBytesPerTenant。");
+    }
+
+    private static string NextPartName(string directory, int previousCount)
+    {
+        for (var index = previousCount + 1; ; index++)
+        {
+            var candidate = $"part-{index:000000}.parquet";
+            if (!File.Exists(Path.Combine(directory, candidate))) return candidate;
+        }
+    }
+
+    private void WriteMeta(ColumnarExtractInfo info, string tempDir)
+    {
+        var metaPath = Path.Combine(_directory!, info.Key + ".json");
+        var tempMeta = Path.Combine(tempDir, $"{info.Key}-{Guid.NewGuid():N}.json");
+        File.WriteAllText(tempMeta, JsonSerializer.Serialize(info, JsonOptions), new UTF8Encoding(false));
+        File.Move(tempMeta, metaPath, overwrite: true);
     }
 
     private static void TryDelete(string path)

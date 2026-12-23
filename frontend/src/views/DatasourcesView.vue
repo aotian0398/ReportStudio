@@ -615,6 +615,14 @@
                       :hint="$t('留空表示读取全部行；数据量较大时建议设置上限。')"
                       persistent-hint
                     />
+                    <v-text-field
+                      v-if="isDb && !isDerived"
+                      v-model="form.incrementalColumn"
+                      :label="$t('增量分区列（可选，仅追加）')"
+                      class="mt-3"
+                      :hint="$t('按该列最大值计算水位，后续只抽取更大的值并追加 Parquet 分区；不识别更新与删除，需使用单调递增的 id 或时间列。')"
+                      persistent-hint
+                    />
                     <v-alert type="info" variant="tonal" density="compact" class="mt-3"> {{ $t('连接字符串会保存在当前租户配置中，建议为报表使用只读数据库账号。') }} </v-alert>
                     <v-alert v-if="modalInfo" type="success" variant="tonal" density="compact" class="mt-3">
                       {{ modalInfo }}
@@ -1031,6 +1039,7 @@ type DataSource = {
   selectedColumns?: string[]
   filters?: any[]
   rowFilterSql?: string | null
+  incrementalColumn?: string | null
   rowSecurity?: { name: string; roles: string[]; clause: string }[]
   customSql?: string | null
   computedColumns?: { name?: string; expression?: string; format?: string | null }[]
@@ -1115,6 +1124,7 @@ const form = ref<any>({
   selectedColumns: [] as string[],
   filters: [] as any[],
   rowFilterSql: '',
+  incrementalColumn: '',
   customSql: '',
 })
 const sourceColumns = ref<string[]>([])
@@ -1662,6 +1672,7 @@ function openNew() {
     typeOverrides: {},
     filters: [],
     rowFilterSql: '',
+    incrementalColumn: '',
     rowSecurity: [],
     customSql: '',
     sourceIds: [],
@@ -1717,6 +1728,7 @@ function openEdit(ds: DataSource) {
     columns: Array.isArray((ds as any).columns) ? (ds as any).columns.map((c: any) => ({ name: c.name || '', type: c.type || 'Text' })) : [],
     filters: Array.isArray(ds.filters) ? JSON.parse(JSON.stringify(ds.filters)) : [],
     rowFilterSql: ds.rowFilterSql || '',
+    incrementalColumn: ds.incrementalColumn || '',
     rowSecurity: Array.isArray((ds as any).rowSecurity)
       ? (ds as any).rowSecurity.map((rule: any) => ({
           name: rule.name || '',
@@ -1794,6 +1806,7 @@ function fullDefinition(): any {
     selectedColumns: form.value.selectedColumns || [],
     filters: form.value.filters || [],
     rowFilterSql: (form.value.rowFilterSql || '').trim() || null,
+    incrementalColumn: (form.value.incrementalColumn || '').trim() || null,
     rowSecurity: (form.value.rowSecurity || [])
       .filter((rule: any) => (rule.clause || '').trim())
       .map((rule: any) => ({
@@ -2148,6 +2161,7 @@ async function loadColumns() {
       filters: [],
       columns: (form.value.columns || []).map((c: any) => ({ name: c.name, type: c.type })),
       rowFilterSql: null,
+      incrementalColumn: null,
       customSql: null,
     }
     const res = await apiFetch<any>('/api/datasources/preview', {
