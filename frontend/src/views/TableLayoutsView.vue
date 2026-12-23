@@ -84,7 +84,12 @@
               <td><span class="rs-code">{{ layout.id }}</span></td>
               <td><v-chip size="x-small" variant="tonal" color="primary">{{ layout.project || '默认项目' }}</v-chip></td>
               <td class="text-medium-emphasis">{{ tableName(layout.tableId) }}</td>
-              <td class="text-medium-emphasis">{{ (layout.columns || []).length }} {{ $t('列') }} · {{ (layout.rows || []).length }} {{ $t('行') }}</td>
+              <td class="text-medium-emphasis">
+                <template v-if="layout.pivot">
+                  <v-chip size="x-small" variant="tonal" color="secondary">{{ $t('透视') }}</v-chip>
+                </template>
+                <template v-else>{{ (layout.columns || []).length }} {{ $t('列') }} · {{ (layout.rows || []).length }} {{ $t('行') }}</template>
+              </td>
               <td>
                 <div class="rs-row-actions">
                   <v-btn size="small" variant="text" prepend-icon="mdi-pencil-outline" @click="openEdit(layout)">{{ $t('设计') }}</v-btn>
@@ -128,6 +133,92 @@
           </div>
           <v-text-field v-model="form.description" :label="$t('说明（可选）')" density="compact" variant="outlined" hide-details class="mb-3" />
 
+          <div class="d-flex align-center ga-3 mb-2 flex-wrap">
+            <v-switch v-model="pivotEnabled" color="primary" density="compact" hide-details :label="$t('交叉表 / 透视布局')" />
+            <span class="text-caption rs-muted">{{ $t('启用后按行字段、列字段和值字段在预览 / 导出时动态生成行列，忽略下方手工网格。') }}</span>
+          </div>
+
+          <template v-if="pivotEnabled">
+            <div class="rs-form-grid mb-3">
+              <v-combobox
+                v-model="form.pivot.rowFields"
+                :items="fieldOptions"
+                multiple
+                chips
+                :label="$t('行字段（可多个）')"
+                density="compact"
+                variant="outlined"
+                hide-details
+              />
+              <v-combobox
+                v-model="form.pivot.columnField"
+                :items="fieldOptions"
+                :label="$t('列字段')"
+                density="compact"
+                variant="outlined"
+                hide-details
+                clearable
+              />
+              <v-text-field
+                v-model="form.pivot.nullLabel"
+                :label="$t('空值显示（可选）')"
+                placeholder="(空)"
+                density="compact"
+                variant="outlined"
+                hide-details
+              />
+            </div>
+            <div class="d-flex ga-4 mb-2 flex-wrap">
+              <v-checkbox v-model="form.pivot.showRowTotals" density="compact" hide-details :label="$t('行合计列')" />
+              <v-checkbox v-model="form.pivot.showColumnTotals" density="compact" hide-details :label="$t('列合计行')" />
+            </div>
+            <div v-for="(value, vi) in form.pivot.values" :key="vi" class="d-flex ga-2 align-center mb-2 flex-wrap">
+              <v-combobox
+                v-model="value.field"
+                :items="fieldOptions"
+                :label="$t('值字段')"
+                density="compact"
+                variant="outlined"
+                hide-details
+                style="min-width: 160px"
+              />
+              <v-select
+                v-model="value.agg"
+                :items="aggOptions"
+                item-title="title"
+                item-value="value"
+                :label="$t('聚合')"
+                density="compact"
+                variant="outlined"
+                hide-details
+                style="max-width: 140px"
+              />
+              <v-text-field v-model="value.label" :label="$t('显示名称（可选）')" density="compact" variant="outlined" hide-details style="max-width: 180px" />
+              <v-text-field v-model="value.format" :label="$t('格式（可选）')" density="compact" variant="outlined" hide-details style="max-width: 140px" />
+              <v-btn
+                icon="mdi-delete-outline"
+                size="small"
+                variant="text"
+                color="error"
+                :disabled="form.pivot.values.length <= 1"
+                @click="form.pivot.values.splice(vi, 1)"
+              />
+            </div>
+            <div class="d-flex ga-2 align-center flex-wrap mb-3">
+              <v-btn
+                size="small"
+                variant="outlined"
+                prepend-icon="mdi-plus"
+                :disabled="form.pivot.values.length >= 8"
+                @click="form.pivot.values.push({ field: '', agg: 'sum', label: '', format: '' })"
+              >{{ $t('添加值字段') }}</v-btn>
+              <v-spacer />
+              <v-btn size="small" variant="tonal" prepend-icon="mdi-eye-outline" :loading="previewLoading" @click="previewLayout">{{ $t('预览') }}</v-btn>
+              <v-btn size="small" color="primary" prepend-icon="mdi-content-save" :loading="saving" @click="save">{{ $t('保存') }}</v-btn>
+            </div>
+          </template>
+
+          <template v-else>
           <div class="layout-editor-toolbar">
             <v-btn size="small" variant="tonal" color="primary" prepend-icon="mdi-auto-fix" :loading="generating" @click="generateFromTable">{{ $t('从表格生成布局') }}</v-btn>
             <v-btn size="small" variant="outlined" prepend-icon="mdi-table-row-plus-after" @click="addRow('header')">{{ $t('添加表头行') }}</v-btn>
@@ -329,6 +420,7 @@
               <div v-else class="text-caption rs-muted">{{ $t('点击左侧网格的行或单元格开始编辑。') }}</div>
             </aside>
           </div>
+          </template>
         </v-card-text>
       </v-card>
     </v-dialog>
@@ -381,6 +473,7 @@ const previewError = ref('')
 const previewData = ref<any>(null)
 const selectedRowIndex = ref(-1)
 const selectedCellIndex = ref(-1)
+const pivotEnabled = ref(false)
 const form = ref<any>(emptyForm())
 
 const rowKindOptions = computed(() => [
@@ -427,8 +520,56 @@ function emptyForm() {
       { id: 'c3', width: 120 },
     ],
     rows: [],
+    pivot: emptyPivot(),
     version: 0,
   }
+}
+
+function emptyPivot() {
+  return {
+    rowFields: [] as string[],
+    columnField: '',
+    values: [{ field: '', agg: 'sum', label: '', format: '' }],
+    showRowTotals: true,
+    showColumnTotals: true,
+    nullLabel: '',
+  }
+}
+
+function normalizePivotForm(value: any) {
+  const pivot = value ? clone(value) : emptyPivot()
+  pivot.rowFields = Array.isArray(pivot.rowFields) ? pivot.rowFields : []
+  pivot.columnField = pivot.columnField || ''
+  pivot.values = Array.isArray(pivot.values) && pivot.values.length
+    ? pivot.values.map((item: any) => ({
+        field: item?.field || '',
+        agg: item?.agg || 'sum',
+        label: item?.label || '',
+        format: item?.format || '',
+      }))
+    : [{ field: '', agg: 'sum', label: '', format: '' }]
+  pivot.showRowTotals = pivot.showRowTotals !== false
+  pivot.showColumnTotals = pivot.showColumnTotals !== false
+  pivot.nullLabel = pivot.nullLabel || ''
+  return pivot
+}
+
+function layoutPayload() {
+  const copy = clone(form.value)
+  delete copy.pivotEnabled
+  if (!pivotEnabled.value) {
+    copy.pivot = null
+  } else {
+    copy.pivot = normalizePivotForm(copy.pivot)
+    copy.pivot.rowFields = (copy.pivot.rowFields || []).map((value: string) => String(value || '').trim()).filter(Boolean)
+    copy.pivot.values = (copy.pivot.values || []).map((value: any) => ({
+      field: String(value.field || '').trim(),
+      agg: value.agg || 'sum',
+      label: String(value.label || '').trim() || null,
+      format: String(value.format || '').trim() || null,
+    }))
+  }
+  return copy
 }
 
 function clone<T>(value: T): T {
@@ -927,6 +1068,7 @@ function openNew() {
   previewData.value = null
   const project = projectFilter.value !== '全部项目' ? projectFilter.value : '默认项目'
   const firstTable = projectTables(project)[0] || tables.value[0]
+  pivotEnabled.value = false
   form.value = {
     ...emptyForm(),
     project,
@@ -945,6 +1087,8 @@ function openEdit(layout: any) {
   const copy = clone(layout)
   copy.columns = copy.columns?.length ? copy.columns : emptyForm().columns
   copy.rows = copy.rows || []
+  pivotEnabled.value = !!copy.pivot
+  copy.pivot = normalizePivotForm(copy.pivot)
   form.value = copy
   selectedRowIndex.value = -1
   selectedCellIndex.value = -1
@@ -964,7 +1108,7 @@ async function previewLayout() {
   try {
     previewData.value = await apiFetch<any>('/api/table-layouts/preview', {
       method: 'POST',
-      body: JSON.stringify({ layout: clone(form.value), params: {} }),
+      body: JSON.stringify({ layout: layoutPayload(), params: {} }),
     })
   } catch (e: any) {
     previewError.value = e?.message || tr('预览失败')
@@ -983,7 +1127,7 @@ async function save() {
     modalError.value = tr('请选择数据表格')
     return
   }
-  if (!(form.value.columns || []).length) {
+  if (!pivotEnabled.value && !(form.value.columns || []).length) {
     modalError.value = tr('表格布局至少需要 1 列')
     return
   }
@@ -991,7 +1135,7 @@ async function save() {
   try {
     await apiFetch('/api/table-layouts', {
       method: 'POST',
-      body: JSON.stringify(form.value),
+      body: JSON.stringify(layoutPayload()),
     })
     editorOpen.value = false
     await load()

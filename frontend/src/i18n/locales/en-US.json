@@ -1878,5 +1878,18 @@
   "增量分区列（可选，仅追加）": "Incremental partition column (optional, append-only)",
   "按该列最大值计算水位，后续只抽取更大的值并追加 Parquet 分区；不识别更新与删除，需使用单调递增的 id 或时间列。": "Tracks the maximum value of this column as a watermark and later appends only rows with greater values as Parquet parts. Updates and deletes are not detected; use a monotonically increasing id or timestamp.",
   "；带表达式、快照对比或多源 JOIN 的表格会先生成 Parquet 列式抽取（ZSTD），再在受控 DuckDB 会话中读取并计算，避免把原始行完整加载进应用内存。数据源的计算列 / 列选择 / 行过滤 SQL 会在抽取视图上重放；单源自定义 SQL 会先物化到本地 DuckDB 表并禁用会话外部文件访问后执行，自定义 SQL 与多源 JOIN 组合或非数据库来源仍自动走原有流程。数据源可配置增量分区列（仅追加，不识别更新删除），首次全量后每次只追加水位以上的新行；抽取缓存可在侧边栏「系统 → 抽取缓存」查看、重建和删除，也可用 /api/extracts 接口管理；租户磁盘配额由 Extracts:MaxBytesPerTenant 控制。": "; tables with expressions, snapshot comparison or multi-source joins first create persistent ZSTD Parquet extracts and evaluate them in a trusted DuckDB session, avoiding loading raw rows into application memory. Source computed columns, column selection and RowFilterSql are replayed on the extract view; a single-source CustomSql materialises the post-processed data into a local DuckDB table and permanently disables external file access for that session before running the user script; custom SQL combined with multi-source joins or non-database origins uses the regular path. Database sources can set an append-only incremental partition column; after the initial full extract only rows above the watermark are appended (updates/deletes are not detected). Extracts can be viewed, rebuilt and deleted under System → Extract cache or through /api/extracts; Extracts:MaxBytesPerTenant sets the tenant disk quota.",
-  "增量列：{column}，水位 {watermark}，分区 {parts} 个": "Incremental column: {column}, watermark {watermark}, {parts} partition(s)"
+  "增量列：{column}，水位 {watermark}，分区 {parts} 个": "Incremental column: {column}, watermark {watermark}, {parts} partition(s)",
+  "交叉表 / 透视布局": "Cross-tab / pivot layout",
+  "启用后按行字段、列字段和值字段在预览 / 导出时动态生成行列，忽略下方手工网格。": "When enabled, rows and columns are generated dynamically from the row, column and value fields on preview/export; the manual grid below is ignored.",
+  "行字段（可多个）": "Row fields (multiple)",
+  "列字段": "Column field",
+  "空值显示（可选）": "Null display (optional)",
+  "行合计列": "Row totals column",
+  "列合计行": "Column totals row",
+  "值字段": "Value field",
+  "显示名称（可选）": "Display label (optional)",
+  "添加值字段": "Add value field",
+  "透视": "Pivot",
+  "：打开「交叉表 / 透视布局」开关后配置行字段（可多个）、列字段、一个或多个值字段（聚合 / 显示名称 / 格式）、空值显示、行合计列和列合计行；预览与导出时按数据动态生成多级表头、动态列、数据行与合计行列，手工网格被忽略。": ": enable Cross-tab / pivot layout and configure row fields (multiple), a column field, one or more value fields (aggregation / label / format), null label, row totals and column totals; preview/export dynamically generates multi-level headers, columns, data rows and totals rows from data while ignoring the manual grid.",
+  "布局列表支持按项目筛选、搜索和设计；静态布局最多 50 列、100 行、每行 200 个单元格；透视布局最多 4 个行字段、1 个列字段、8 个值字段。": "Layouts can be filtered by project, searched and designed; static layouts allow at most 50 columns, 100 rows and 200 cells per row; pivot layouts allow at most 4 row fields, 1 column field and 8 value fields."
 }

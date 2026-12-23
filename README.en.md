@@ -248,9 +248,10 @@ Table layouts are reusable presentation definitions stored separately from data 
 
 - A layout grid supports multi-row headers with row/column merges, a detail row template (field bindings plus vertical merge fields so consecutive equal group values share a cell), subtotal rows (grouped by a field with sum / count / count distinct / avg / min / max), a summary row (aggregated over all data) and footer rows (units/notes). Cells can be text, fields or aggregates with alignment, bold/italic, font size, text/background colors and number formats.
 - **Generate from table** creates header and detail rows from the selected data table's columns. The grid editor supports merge right/down, split, add/remove columns, move/delete rows and live preview.
+- **Cross-tab / pivot dynamic layout**: enable `Pivot` in the designer (up to 4 row fields, one column field, up to 8 value fields with aggregation / label / format, null label, row totals and column totals). At resolve time the engine generates dynamic multi-level headers, data rows and totals rows from the bound table; the static grid is ignored. Pivot layouts work with layout preview, Excel / Word / HTML export, report designer table cards and `{{layout.ID}}` template tags.
 - Report designer table cards can pick a **Table layout**; the card then renders that layout while still supporting Start row / Max rows paging, pinned totals and the displayed-row-range note. Without a layout the legacy table rendering is unchanged; the card stores `tableLayoutId`.
 - Exports: the layouts list exports `.xlsx` / `.docx` / `.html` (`GET /api/table-layouts/{id}/export?format=xlsx|docx|html`); report designer HTML / PDF / PNG exports render layouts consistently; HTML and Word templates support the `{{layout.IDorName}}` tag (in Word, the paragraph is replaced by a real merged table).
-- Limits: at most 50 columns, 100 rows and 200 cells per row; one detail template and one summary row; subtotals are single-level; pivot / crosstab layouts are planned for a later phase.
+- Limits: static layouts support at most 50 columns, 100 rows and 200 cells per row; one detail template and one summary row; subtotals are single-level. Pivot layouts support at most 4 row fields, 1 column field and 8 value fields, with built-in totals styling rather than per-cell style editing.
 
 ## Report designer
 

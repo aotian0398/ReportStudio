@@ -14,6 +14,21 @@ public sealed class ReportTableLayoutEngine
         IReadOnlyList<object?[]>? pageRows = null, int summaryRowIndex = -1,
         IReadOnlyList<object?[]>? allDataRows = null, IReadOnlyList<string>? warnings = null)
     {
+        if (layout.Pivot is not null)
+        {
+            var pivotWarnings = new List<string>();
+            var fullRows = allDataRows ?? table.Rows
+                .Where((_, i) => i != table.SummaryRowIndex)
+                .ToList();
+            var pivotResolved = ResolvePivot(layout.Pivot, table, fullRows, pivotWarnings);
+            pivotResolved.Warnings = pivotWarnings.Distinct().ToList();
+            if (warnings is List<string> pivotTarget)
+            {
+                foreach (var item in pivotResolved.Warnings)
+                    if (!pivotTarget.Contains(item)) pivotTarget.Add(item);
+            }
+            return pivotResolved;
+        }
         var warn = new List<string>();
         var rowsInput = pageRows ?? (IReadOnlyList<object?[]>)table.Rows;
         var summaryIndex = pageRows is null ? table.SummaryRowIndex : summaryRowIndex;
@@ -151,6 +166,238 @@ public sealed class ReportTableLayoutEngine
             result[pos].Rows.Add(row);
         }
         return result;
+    }
+
+    private static TableLayoutResolved ResolvePivot(TableLayoutPivot pivot, TableData table,
+        IReadOnlyList<object?[]> rows, List<string> warnings)
+    {
+        var resolved = new TableLayoutResolved();
+        var fields = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        for (var i = 0; i < table.Columns.Count; i++)
+            fields[table.Columns[i].Name] = i;
+
+        var nullLabel = string.IsNullOrWhiteSpace(pivot.NullLabel) ? "(空)" : pivot.NullLabel!.Trim();
+        var rowFields = new List<(string Name, int Index)>();
+        foreach (var raw in (pivot.RowFields ?? new List<string>()).Where(name => !string.IsNullOrWhiteSpace(name))
+                     .Select(name => name.Trim()).Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            if (fields.TryGetValue(raw, out var index)) rowFields.Add((raw, index));
+            else warnings.Add($"透视行字段不存在：{raw}");
+        }
+
+        var columnField = (pivot.ColumnField ?? "").Trim();
+        if (columnField.Length == 0)
+        {
+            warnings.Add("透视布局缺少列字段。");
+            return resolved;
+        }
+        if (!fields.TryGetValue(columnField, out var columnIndex))
+        {
+            warnings.Add($"透视列字段不存在：{columnField}");
+            return resolved;
+        }
+
+        var valueDefs = new List<(string Field, int Index, string Agg, string? Label, string? Format)>();
+        foreach (var rawValue in (pivot.Values ?? new List<TableLayoutPivotValue>())
+                     .Where(item => item is not null && !string.IsNullOrWhiteSpace(item.Field)))
+        {
+            var field = rawValue.Field.Trim();
+            if (!fields.TryGetValue(field, out var index))
+            {
+                warnings.Add($"透视值字段不存在：{field}");
+                continue;
+            }
+            valueDefs.Add((field, index, (rawValue.Agg ?? "sum").Trim(), rawValue.Label?.Trim(),
+                rawValue.Format?.Trim()));
+        }
+        if (valueDefs.Count == 0)
+        {
+            warnings.Add("透视布局至少需要一个有效值字段。");
+            return resolved;
+        }
+
+        string KeyOf(object? value) =>
+            value is null or DBNull ? "\u0000" : Convert.ToString(value, CultureInfo.InvariantCulture) ?? "";
+        string KeyOfRow(object?[] row, int index) => index < row.Length ? KeyOf(row[index]) : "\u0000";
+
+        var rowGroups = new List<(List<object?> Keys, List<object?[]> Rows)>();
+        var rowGroupIndex = new Dictionary<string, int>(StringComparer.Ordinal);
+        var columnKeys = new List<string>();
+        var columnValues = new List<object?>();
+        var columnIndexMap = new Dictionary<string, int>(StringComparer.Ordinal);
+
+        foreach (var row in rows)
+        {
+            var keys = rowFields.Select(field => field.Index < row.Length ? row[field.Index] : null).ToList();
+            var rowKey = string.Join("\u001f", keys.Select(KeyOf));
+            if (!rowGroupIndex.TryGetValue(rowKey, out var groupPosition))
+            {
+                groupPosition = rowGroups.Count;
+                rowGroupIndex[rowKey] = groupPosition;
+                rowGroups.Add((keys, new List<object?[]>()));
+            }
+            rowGroups[groupPosition].Rows.Add(row);
+
+            var columnValue = columnIndex < row.Length ? row[columnIndex] : null;
+            var columnKey = KeyOf(columnValue);
+            if (!columnIndexMap.ContainsKey(columnKey))
+            {
+                columnIndexMap[columnKey] = columnValues.Count;
+                columnKeys.Add(columnKey);
+                columnValues.Add(columnValue);
+            }
+        }
+
+        var rowFieldCount = rowFields.Count;
+        var valueCount = valueDefs.Count;
+        var showRowTotals = pivot.ShowRowTotals && columnValues.Count > 0;
+        var showColumnTotals = pivot.ShowColumnTotals && columnValues.Count > 0 && rows.Count > 0;
+        var measureCount = columnValues.Count * valueCount;
+        var totalCount = showRowTotals ? valueCount : 0;
+        var colCount = rowFieldCount + measureCount + totalCount;
+        if (colCount == 0)
+        {
+            warnings.Add("透视布局没有可用列。");
+            return resolved;
+        }
+        for (var c = 0; c < colCount; c++)
+            resolved.Columns.Add(new TableLayoutResolvedColumn { Width = c < rowFieldCount ? 140 : 120 });
+
+        string DimensionLabel(int index, object? value) =>
+            value is null or DBNull ? nullLabel : TableFormatting.FormatCell(table, index, value, null);
+
+        TableLayoutResolvedCell MakeCell(int col, int colSpan, int rowSpan, string text, bool bold,
+            string align = "left", string? background = null) => new()
+        {
+            Col = col,
+            ColSpan = colSpan,
+            RowSpan = rowSpan,
+            Text = text,
+            Align = align,
+            VerticalAlign = "middle",
+            BackgroundColor = background,
+            Bold = bold
+        };
+
+        var headerRows = valueCount > 1 ? 2 : 1;
+        var header1 = new TableLayoutResolvedRow { Kind = "header", RepeatOnPage = true };
+        TableLayoutResolvedRow? header2 = headerRows > 1
+            ? new TableLayoutResolvedRow { Kind = "header", RepeatOnPage = true }
+            : null;
+        for (var r = 0; r < rowFieldCount; r++)
+            header1.Cells.Add(MakeCell(r, 1, headerRows, rowFields[r].Name, true, "center", "#F1F5F9"));
+        for (var ci = 0; ci < columnValues.Count; ci++)
+        {
+            var label = DimensionLabel(columnIndex, columnValues[ci]);
+            var start = rowFieldCount + ci * valueCount;
+            if (valueCount == 1)
+            {
+                header1.Cells.Add(MakeCell(start, 1, 1, label, true, "center", "#F1F5F9"));
+            }
+            else
+            {
+                header1.Cells.Add(MakeCell(start, valueCount, 1, label, true, "center", "#F1F5F9"));
+                for (var vi = 0; vi < valueCount; vi++)
+                {
+                    var valueLabel = string.IsNullOrWhiteSpace(valueDefs[vi].Label)
+                        ? valueDefs[vi].Field
+                        : valueDefs[vi].Label!;
+                    header2!.Cells.Add(MakeCell(start + vi, 1, 1, valueLabel, true, "center", "#F1F5F9"));
+                }
+            }
+        }
+        if (showRowTotals)
+        {
+            var totalStart = rowFieldCount + measureCount;
+            if (valueCount == 1)
+            {
+                header1.Cells.Add(MakeCell(totalStart, 1, 1, "合计", true, "center", "#F1F5F9"));
+            }
+            else
+            {
+                header1.Cells.Add(MakeCell(totalStart, valueCount, 1, "合计", true, "center", "#F1F5F9"));
+                for (var vi = 0; vi < valueCount; vi++)
+                {
+                    var valueLabel = string.IsNullOrWhiteSpace(valueDefs[vi].Label)
+                        ? valueDefs[vi].Field
+                        : valueDefs[vi].Label!;
+                    header2!.Cells.Add(MakeCell(totalStart + vi, 1, 1, valueLabel, true, "center", "#F1F5F9"));
+                }
+            }
+        }
+        resolved.Rows.Add(header1);
+        if (header2 is not null) resolved.Rows.Add(header2);
+
+        foreach (var group in rowGroups)
+        {
+            var detail = new TableLayoutResolvedRow { Kind = "detail", RepeatOnPage = true };
+            for (var r = 0; r < rowFieldCount; r++)
+            {
+                var value = r < group.Keys.Count ? group.Keys[r] : null;
+                var label = value is null or DBNull ? nullLabel
+                    : TableFormatting.FormatCell(table, rowFields[r].Index, value, null);
+                detail.Cells.Add(MakeCell(r, 1, 1, label, false));
+            }
+            for (var ci = 0; ci < columnValues.Count; ci++)
+            {
+                var columnKey = columnKeys[ci];
+                var matching = group.Rows.Where(row => KeyOfRow(row, columnIndex) == columnKey).ToList();
+                for (var vi = 0; vi < valueCount; vi++)
+                {
+                    var def = valueDefs[vi];
+                    var text = matching.Count == 0
+                        ? ""
+                        : TableFormatting.FormatCell(table, def.Index,
+                            Aggregate(table, matching, def.Field, def.Agg, fields), def.Format);
+                    detail.Cells.Add(MakeCell(rowFieldCount + ci * valueCount + vi, 1, 1, text, false, "right"));
+                }
+            }
+            if (showRowTotals)
+            {
+                var totalStart = rowFieldCount + measureCount;
+                for (var vi = 0; vi < valueCount; vi++)
+                {
+                    var def = valueDefs[vi];
+                    var aggregate = Aggregate(table, group.Rows, def.Field, def.Agg, fields);
+                    var text = TableFormatting.FormatCell(table, def.Index, aggregate, def.Format);
+                    detail.Cells.Add(MakeCell(totalStart + vi, 1, 1, text, true, "right"));
+                }
+            }
+            resolved.Rows.Add(detail);
+        }
+
+        if (showColumnTotals)
+        {
+            var summary = new TableLayoutResolvedRow { Kind = "summary", RepeatOnPage = true };
+            if (rowFieldCount > 0)
+                summary.Cells.Add(MakeCell(0, rowFieldCount, 1, "合计", true, "left", "#F1F5F9"));
+            for (var ci = 0; ci < columnValues.Count; ci++)
+            {
+                var columnKey = columnKeys[ci];
+                var matching = rows.Where(row => KeyOfRow(row, columnIndex) == columnKey).ToList();
+                for (var vi = 0; vi < valueCount; vi++)
+                {
+                    var def = valueDefs[vi];
+                    var aggregate = Aggregate(table, matching, def.Field, def.Agg, fields);
+                    var text = TableFormatting.FormatCell(table, def.Index, aggregate, def.Format);
+                    summary.Cells.Add(MakeCell(rowFieldCount + ci * valueCount + vi, 1, 1, text, true,
+                        "right", "#F1F5F9"));
+                }
+            }
+            if (showRowTotals)
+            {
+                var totalStart = rowFieldCount + measureCount;
+                for (var vi = 0; vi < valueCount; vi++)
+                {
+                    var def = valueDefs[vi];
+                    var aggregate = Aggregate(table, rows, def.Field, def.Agg, fields);
+                    var text = TableFormatting.FormatCell(table, def.Index, aggregate, def.Format);
+                    summary.Cells.Add(MakeCell(totalStart + vi, 1, 1, text, true, "right", "#F1F5F9"));
+                }
+            }
+            resolved.Rows.Add(summary);
+        }
+        return resolved;
     }
 
     private static List<TableLayoutResolvedRow> BuildDetailRows(TableLayoutRow detail, List<object?[]> dataRows,

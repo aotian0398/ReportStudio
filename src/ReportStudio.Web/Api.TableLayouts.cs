@@ -129,9 +129,16 @@ public static class TableLayoutApi
         layout.Description = string.IsNullOrWhiteSpace(layout.Description) ? null : layout.Description.Trim();
         layout.TableId = string.IsNullOrWhiteSpace(layout.TableId) ? null : layout.TableId.Trim();
 
+        if (layout.Pivot is not null)
+        {
+            var pivotError = NormalizePivot(layout.Pivot);
+            if (pivotError is not null) return pivotError;
+            if ((layout.Columns?.Count ?? 0) == 0) layout.Rows = new List<TableLayoutRow>();
+        }
+
         var columns = layout.Columns ?? new List<TableLayoutColumn>();
-        if (columns.Count == 0) return "表格布局至少需要 1 列";
-        if (columns.Count > 50) return "表格布局最多 50 列";
+        if (columns.Count == 0 && layout.Pivot is null) return "表格布局至少需要 1 列";
+        if (columns.Count > 50 && layout.Pivot is null) return "表格布局最多 50 列";
         var usedColumnIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         for (var i = 0; i < columns.Count; i++)
         {
@@ -203,6 +210,45 @@ public static class TableLayoutApi
             row.Cells = cells;
         }
         layout.Rows = rows;
+        return null;
+    }
+
+    private static string? NormalizePivot(TableLayoutPivot pivot)
+    {
+        var rowFields = new List<string>();
+        var seenRowFields = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var field in (pivot.RowFields ?? new List<string>())
+                     .Select(value => (value ?? "").Trim())
+                     .Where(value => value.Length > 0))
+        {
+            if (seenRowFields.Add(field)) rowFields.Add(field);
+        }
+        if (rowFields.Count == 0) return "透视布局至少需要 1 个行字段";
+        if (rowFields.Count > 4) return "透视布局最多 4 个行字段";
+        pivot.RowFields = rowFields;
+
+        pivot.ColumnField = string.IsNullOrWhiteSpace(pivot.ColumnField) ? null : pivot.ColumnField.Trim();
+        if (string.IsNullOrWhiteSpace(pivot.ColumnField)) return "透视布局需要选择列字段";
+
+        var values = new List<TableLayoutPivotValue>();
+        foreach (var raw in pivot.Values ?? new List<TableLayoutPivotValue>())
+        {
+            if (raw is null || string.IsNullOrWhiteSpace(raw.Field)) continue;
+            var field = raw.Field.Trim();
+            var agg = (raw.Agg ?? "sum").Trim().ToLowerInvariant();
+            if (!Aggs.Contains(agg)) agg = "sum";
+            values.Add(new TableLayoutPivotValue
+            {
+                Field = field,
+                Agg = agg,
+                Label = string.IsNullOrWhiteSpace(raw.Label) ? null : raw.Label.Trim(),
+                Format = string.IsNullOrWhiteSpace(raw.Format) ? null : raw.Format.Trim()
+            });
+        }
+        if (values.Count == 0) return "透视布局至少需要 1 个值字段";
+        if (values.Count > 8) return "透视布局最多 8 个值字段";
+        pivot.Values = values;
+        pivot.NullLabel = string.IsNullOrWhiteSpace(pivot.NullLabel) ? null : pivot.NullLabel.Trim();
         return null;
     }
 

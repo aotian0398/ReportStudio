@@ -21,8 +21,37 @@ public sealed class ReportTableLayout : IDefinition
     public List<TableLayoutColumn> Columns { get; set; } = new();
     public List<TableLayoutRow> Rows { get; set; } = new();
 
+    /// <summary>
+    /// Optional cross-tab / pivot configuration. When set, the layout engine dynamically
+    /// generates the header, rows and columns from the bound table at resolve time; static
+    /// <see cref="Columns"/> / <see cref="Rows"/> are ignored.
+    /// </summary>
+    public TableLayoutPivot? Pivot { get; set; }
+
     public int Version { get; set; }
     public DateTime UpdatedAt { get; set; } = DateTime.Now;
+}
+
+public sealed class TableLayoutPivot
+{
+    /// <summary>Fields forming each pivot row (left-side dimensions).</summary>
+    public List<string> RowFields { get; set; } = new();
+    /// <summary>Field whose distinct values become dynamic columns.</summary>
+    public string? ColumnField { get; set; }
+    public List<TableLayoutPivotValue> Values { get; set; } = new();
+    public bool ShowRowTotals { get; set; } = true;
+    public bool ShowColumnTotals { get; set; } = true;
+    /// <summary>Label used for null dimension values (default <c>(空)</c>).</summary>
+    public string? NullLabel { get; set; }
+}
+
+public sealed class TableLayoutPivotValue
+{
+    public string Field { get; set; } = "";
+    /// <summary>sum | count | countDistinct | avg | min | max</summary>
+    public string Agg { get; set; } = "sum";
+    public string? Label { get; set; }
+    public string? Format { get; set; }
 }
 
 public sealed class TableLayoutColumn
