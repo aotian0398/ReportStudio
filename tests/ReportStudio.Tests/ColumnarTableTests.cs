@@ -2,6 +2,7 @@ using System.Diagnostics;
 using ReportStudio.Data;
 using ReportStudio.Models;
 using ReportStudio.Tables;
+using ReportStudio.Tenancy;
 using Xunit;
 
 namespace ReportStudio.Tests;
@@ -134,6 +135,37 @@ public class ColumnarTableTests
         Assert.Contains(DuckDbRuntime.RecentQueries("tenant-b"),
             trace => trace.Sql == "SELECT 'tenant-b'");
         Assert.Empty(DuckDbRuntime.ActiveQueries("tenant-does-not-exist"));
+    }
+
+    [Fact]
+    public void Tabular_view_and_snapshot_capture_work_from_columnar_data()
+    {
+        var original = new TableData { Name = "列式快照" };
+        original.Columns.Add(new ColumnInfo { Name = "名称", Type = "Text" });
+        original.Columns.Add(new ColumnInfo { Name = "数量", Type = "Number", Format = "#,##0" });
+        original.Rows.Add(new object?[] { "甲", 1d });
+        original.Rows.Add(new object?[] { "乙", 2d });
+        original.SummaryRowIndex = 1;
+        original.SummaryRowBold = true;
+
+        var columnar = ColumnarTable.FromTableData(original);
+        var view = (TabularTable)columnar;
+        Assert.Equal("列式快照", view.Name);
+        Assert.Equal(2, view.RowCount);
+        Assert.Equal(1, view.SummaryRowIndex);
+        Assert.True(view.SummaryRowBold);
+        Assert.Equal(2d, view.GetValue(1, 1));
+        Assert.Equal("乙", view.GetRow(1)[0]);
+
+        var snapshot = SnapshotFactory.Create("tpl", "模板", null,
+            new PeriodInfo { Key = "2026-W46" }, null, null,
+            new Dictionary<string, MetricResult>(),
+            new Dictionary<string, TabularTable> { ["tbl_col"] = view }, maxTableRows: 1);
+
+        Assert.True(snapshot.Tables["tbl_col"].Truncated);
+        Assert.Single(snapshot.Tables["tbl_col"].Rows);
+        Assert.Equal("甲", snapshot.Tables["tbl_col"].Rows[0][0]);
+        Assert.Equal(1d, snapshot.Tables["tbl_col"].Rows[0][1]);
     }
 
     [Fact]

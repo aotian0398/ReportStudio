@@ -76,7 +76,7 @@ public sealed class DocxRenderer
                 var sourceKey = match.Groups[1].Value.Trim();
                 var keys = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { sourceKey };
                 var columnColors = new Dictionary<string, ColorSpec>(StringComparer.OrdinalIgnoreCase);
-                TableData data;
+                TabularTable data;
 
                 var definition = _store.Tables.FirstOrDefault(t =>
                     string.Equals(t.Id, sourceKey, StringComparison.OrdinalIgnoreCase) ||
@@ -94,7 +94,7 @@ public sealed class DocxRenderer
                     }
                     try
                     {
-                        data = _tables.Build(definition, db, parameters, snapshots);
+                        data = _tables.BuildColumnar(definition, db, parameters, snapshots);
                         trace?.Table(definition.Id, data);
                         warnings.AddRange(data.Warnings);
                     }
@@ -119,7 +119,7 @@ public sealed class DocxRenderer
                     keys.Add(source.Name);
                     try
                     {
-                        data = _xlsx.Read(source, parameters);
+                        data = _xlsx.ReadColumnar(source, parameters);
                     }
                     catch (Exception ex)
                     {
@@ -128,14 +128,14 @@ public sealed class DocxRenderer
                     }
                 }
 
-                if (data.Rows.Count == 0)
+                if (data.RowCount == 0)
                 {
                     warnings.Add($"「{data.Name}」没有数据，已移除模板行。");
                     row.Remove();
                     continue;
                 }
 
-                for (var i = 0; i < data.Rows.Count; i++)
+                for (var i = 0; i < data.RowCount; i++)
                 {
                     var clone = (TableRow)row.CloneNode(true);
                     FillRow(clone, keys, data, i, warnings, series, columnColors);
@@ -149,7 +149,7 @@ public sealed class DocxRenderer
         }
     }
 
-    private static void FillRow(TableRow row, HashSet<string> keys, TableData data, int index, List<string> warnings,
+    private static void FillRow(TableRow row, HashSet<string> keys, TabularTable data, int index, List<string> warnings,
         ColumnSeries series, Dictionary<string, ColorSpec> columnColors)
     {
         foreach (var paragraph in row.Descendants<Paragraph>())
@@ -178,8 +178,8 @@ public sealed class DocxRenderer
                 }
 
                 var (format, tagColors) = TagFormat.Split(spec);
-                var value = data.Rows[index][col];
-                var text = TableFormatting.FormatCell(data, col, value, format);
+                var value = data.GetValue(index, col);
+                var text = TableFormatting.FormatCell(data.Columns[col], value, format);
 
                 // Tag clauses win over the column preset, so a template can override one column.
                 var colors = tagColors;
@@ -203,16 +203,16 @@ public sealed class DocxRenderer
     {
         private readonly Dictionary<string, List<double>> _cache = new(StringComparer.OrdinalIgnoreCase);
 
-        public IReadOnlyList<double> For(TableData data, int index)
+        public IReadOnlyList<double> For(TabularTable data, int index)
         {
             var key = $"{data.Name}#{index}";
             if (_cache.TryGetValue(key, out var cached)) return cached;
 
             var values = new List<double>();
-            for (var row = 0; row < data.Rows.Count; row++)
+            for (var row = 0; row < data.RowCount; row++)
             {
                 if (row == data.SummaryRowIndex) continue;
-                var cell = index < data.Rows[row].Length ? data.Rows[row][index] : null;
+                var cell = data.GetValue(row, index);
                 if (TryNumber(cell) is { } number) values.Add(number);
             }
 
@@ -403,11 +403,12 @@ public sealed class DocxRenderer
 
             try
             {
-                var data = _tables.Build(definition, db, parameters, snapshots);
+                var data = _tables.BuildColumnar(definition, db, parameters, snapshots);
                 trace?.Table(definition.Id, data);
                 warnings.AddRange(data.Warnings);
-                var fullData = data.Rows.Where((_, index) => index != data.SummaryRowIndex).ToList();
-                var resolved = new ReportTableLayoutEngine().Resolve(layout, data, data.Rows, data.SummaryRowIndex, fullData);
+                var dataRows = data.EnumerateRows().ToList();
+                var fullData = dataRows.Where((_, index) => index != data.SummaryRowIndex).ToList();
+                var resolved = new ReportTableLayoutEngine().Resolve(layout, data, dataRows, data.SummaryRowIndex, fullData);
                 warnings.AddRange(resolved.Warnings);
                 var wordTable = TableLayoutExporter.BuildWordTable(resolved);
                 TagText.ReplaceColored(paragraph, tag =>

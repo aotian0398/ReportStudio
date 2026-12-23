@@ -97,7 +97,7 @@ public sealed class HtmlTemplateRenderer
             try
             {
                 using var db = new DuckDbSession();
-                var data = _tables.Build(table, db, parameters);
+                var data = _tables.BuildColumnar(table, db, parameters);
                 trace?.Table(table.Id, data);
                 html = html.Replace(match.Value, BuildTableHtml(data));
             }
@@ -132,9 +132,10 @@ public sealed class HtmlTemplateRenderer
             try
             {
                 using var db = new DuckDbSession();
-                var data = _tables.Build(tableDefinition, db, parameters);
-                var fullData = data.Rows.Where((_, index) => index != data.SummaryRowIndex).ToList();
-                var resolved = new ReportTableLayoutEngine().Resolve(layout, data, data.Rows, data.SummaryRowIndex, fullData);
+                var data = _tables.BuildColumnar(tableDefinition, db, parameters);
+                var dataRows = data.EnumerateRows().ToList();
+                var fullData = dataRows.Where((_, index) => index != data.SummaryRowIndex).ToList();
+                var resolved = new ReportTableLayoutEngine().Resolve(layout, data, dataRows, data.SummaryRowIndex, fullData);
                 html = html.Replace(match.Value, ReportTableHtmlRenderer.Render(resolved));
             }
             catch (Exception ex)
@@ -148,7 +149,7 @@ public sealed class HtmlTemplateRenderer
         return html;
     }
 
-    private static string BuildTableHtml(TableData data)
+    private static string BuildTableHtml(TabularTable data)
     {
         var sb = new StringBuilder();
         sb.Append("<table border=\"1\" cellpadding=\"4\" cellspacing=\"0\" style=\"border-collapse:collapse;width:100%;\">");
@@ -156,16 +157,17 @@ public sealed class HtmlTemplateRenderer
         foreach (var column in data.Columns)
             sb.Append("<th>").Append(WebUtility.HtmlEncode(column.Name)).Append("</th>");
         sb.Append("</tr></thead><tbody>");
-        for (var r = 0; r < data.Rows.Count; r++)
+        var r = 0;
+        foreach (var row in data.EnumerateRows())
         {
-            var row = data.Rows[r];
             var isSummary = r == data.SummaryRowIndex;
             sb.Append(isSummary && data.SummaryRowBold
                 ? "<tr style=\"font-weight:600;background:#f5f5f5;\">"
                 : "<tr>");
             for (var c = 0; c < row.Length; c++)
-                sb.Append("<td>").Append(WebUtility.HtmlEncode(TableFormatting.FormatCell(data, c, row[c]))).Append("</td>");
+                sb.Append("<td>").Append(WebUtility.HtmlEncode(TableFormatting.FormatCell(data.Columns[c], row[c]))).Append("</td>");
             sb.Append("</tr>");
+            r++;
         }
         sb.Append("</tbody></table>");
         return sb.ToString();

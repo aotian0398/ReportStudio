@@ -1,3 +1,4 @@
+using ReportStudio.Data;
 using ReportStudio.Models;
 using ReportStudio.Tenancy;
 
@@ -18,9 +19,11 @@ public sealed class SnapshotContext
 public sealed class RenderTrace
 {
     public Dictionary<string, MetricResult> Metrics { get; } = new(StringComparer.OrdinalIgnoreCase);
-    public Dictionary<string, TableData> Tables { get; } = new(StringComparer.OrdinalIgnoreCase);
+    public Dictionary<string, TabularTable> Tables { get; } = new(StringComparer.OrdinalIgnoreCase);
 
     public void Metric(MetricResult result) => Metrics[result.Id] = result;
 
     public void Table(string id, TableData data) => Tables[id] = data;
+    public void Table(string id, ColumnarTable data) => Tables[id] = data;
+    public void Table(string id, TabularTable data) => Tables[id] = data;
 }

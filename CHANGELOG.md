@@ -6,6 +6,8 @@
 
 ### Added
 
+- 模板/渲染消费者迁移：新增只读 `TabularTable` 视图统一包装 `TableData` / `ColumnarTable`；`ReportTableLayoutEngine` 改用 `TabularTable`；HTML / Word 模板表格标签、Word 表格循环与布局标签、PPTX 表格文本摘要与表格形状、表格布局预览/导出 API、快照 `RenderTrace` / `SnapshotFactory` 均改为接收列式 `BuildColumnar` / `ReadColumnar` 结果；布局 API 预览/导出也直接消费列式结果。新增列式快照/表格视图测试。
+
 - 交叉表 / 透视表动态布局：`ReportTableLayout.Pivot`（`RowFields` / `ColumnField` / `Values` / `ShowRowTotals` / `ShowColumnTotals` / `NullLabel`）；`ReportTableLayoutEngine` 按数据动态生成多级表头、动态列、数据行、行合计列与列合计行，支持多值字段、空值标签、缺失字段警告；`TableLayoutApi.Normalize` 校验透视配置；布局设计页新增开关与行/列/值字段配置，列表显示透视标记；复用布局预览、Excel / Word / HTML 导出、报告设计器表格卡片与模板标签；新增 5 个透视布局测试。
 
 - 增量 / 分区 Parquet 抽取：`DataSourceDefinition.IncrementalColumn`（可选）启用 append-only 增量抽取——首次全量并记录最大值水位，之后只抽取 `column > watermark` 的新行并追加到 `<extractKey>-parts/part-*.parquet`，DuckDB 通配符读取全部分区；`ColumnarExtractStore.GetOrCreateIncremental` 负责元数据/分区原子写入、配额与并发锁；刷新/删除清理整个分区目录，保留清理按完整分区目录判断；数据源表单新增「增量分区列」输入，抽取缓存页显示增量列/水位/分区数，API 列表补充对应字段；预聚合数据源自动回退普通抽取。

@@ -1,4 +1,5 @@
 using System.Globalization;
+using ReportStudio.Data;
 using ReportStudio.Models;
 
 namespace ReportStudio.Tables;
@@ -10,14 +11,14 @@ namespace ReportStudio.Tables;
 /// </summary>
 public sealed class ReportTableLayoutEngine
 {
-    public TableLayoutResolved Resolve(ReportTableLayout layout, TableData table,
+    public TableLayoutResolved Resolve(ReportTableLayout layout, TabularTable table,
         IReadOnlyList<object?[]>? pageRows = null, int summaryRowIndex = -1,
         IReadOnlyList<object?[]>? allDataRows = null, IReadOnlyList<string>? warnings = null)
     {
         if (layout.Pivot is not null)
         {
             var pivotWarnings = new List<string>();
-            var fullRows = allDataRows ?? table.Rows
+            var fullRows = allDataRows ?? table.EnumerateRows()
                 .Where((_, i) => i != table.SummaryRowIndex)
                 .ToList();
             var pivotResolved = ResolvePivot(layout.Pivot, table, fullRows, pivotWarnings);
@@ -30,7 +31,7 @@ public sealed class ReportTableLayoutEngine
             return pivotResolved;
         }
         var warn = new List<string>();
-        var rowsInput = pageRows ?? (IReadOnlyList<object?[]>)table.Rows;
+        var rowsInput = pageRows ?? (IReadOnlyList<object?[]>)table.EnumerateRows().ToList();
         var summaryIndex = pageRows is null ? table.SummaryRowIndex : summaryRowIndex;
         var summaryRaw = summaryIndex >= 0 && summaryIndex < rowsInput.Count ? rowsInput[summaryIndex] : null;
         var pageData = new List<object?[]>();
@@ -38,7 +39,7 @@ public sealed class ReportTableLayoutEngine
         {
             if (i != summaryIndex) pageData.Add(rowsInput[i]);
         }
-        var fullData = allDataRows ?? table.Rows
+        var fullData = allDataRows ?? table.EnumerateRows()
             .Where((_, i) => i != table.SummaryRowIndex)
             .ToList();
 
@@ -143,7 +144,7 @@ public sealed class ReportTableLayoutEngine
         };
 
     private static List<(List<object?[]> Rows, object? Key)> GroupRows(
-        TableData table, List<object?[]> rows, string? groupField, Dictionary<string, int> fields, List<string> warnings)
+        TabularTable table, List<object?[]> rows, string? groupField, Dictionary<string, int> fields, List<string> warnings)
     {
         if (string.IsNullOrWhiteSpace(groupField) || !fields.TryGetValue(groupField, out var index))
         {
@@ -168,7 +169,7 @@ public sealed class ReportTableLayoutEngine
         return result;
     }
 
-    private static TableLayoutResolved ResolvePivot(TableLayoutPivot pivot, TableData table,
+    private static TableLayoutResolved ResolvePivot(TableLayoutPivot pivot, TabularTable table,
         IReadOnlyList<object?[]> rows, List<string> warnings)
     {
         var resolved = new TableLayoutResolved();
@@ -264,7 +265,7 @@ public sealed class ReportTableLayoutEngine
             resolved.Columns.Add(new TableLayoutResolvedColumn { Width = c < rowFieldCount ? 140 : 120 });
 
         string DimensionLabel(int index, object? value) =>
-            value is null or DBNull ? nullLabel : TableFormatting.FormatCell(table, index, value, null);
+            value is null or DBNull ? nullLabel : TableFormatting.FormatCell(table.Columns[index], value, null);
 
         TableLayoutResolvedCell MakeCell(int col, int colSpan, int rowSpan, string text, bool bold,
             string align = "left", string? background = null) => new()
@@ -335,7 +336,7 @@ public sealed class ReportTableLayoutEngine
             {
                 var value = r < group.Keys.Count ? group.Keys[r] : null;
                 var label = value is null or DBNull ? nullLabel
-                    : TableFormatting.FormatCell(table, rowFields[r].Index, value, null);
+                    : TableFormatting.FormatCell(table.Columns[rowFields[r].Index], value, null);
                 detail.Cells.Add(MakeCell(r, 1, 1, label, false));
             }
             for (var ci = 0; ci < columnValues.Count; ci++)
@@ -347,8 +348,7 @@ public sealed class ReportTableLayoutEngine
                     var def = valueDefs[vi];
                     var text = matching.Count == 0
                         ? ""
-                        : TableFormatting.FormatCell(table, def.Index,
-                            Aggregate(table, matching, def.Field, def.Agg, fields), def.Format);
+                        : TableFormatting.FormatCell(table.Columns[def.Index], Aggregate(table, matching, def.Field, def.Agg, fields), def.Format);
                     detail.Cells.Add(MakeCell(rowFieldCount + ci * valueCount + vi, 1, 1, text, false, "right"));
                 }
             }
@@ -359,7 +359,7 @@ public sealed class ReportTableLayoutEngine
                 {
                     var def = valueDefs[vi];
                     var aggregate = Aggregate(table, group.Rows, def.Field, def.Agg, fields);
-                    var text = TableFormatting.FormatCell(table, def.Index, aggregate, def.Format);
+                    var text = TableFormatting.FormatCell(table.Columns[def.Index], aggregate, def.Format);
                     detail.Cells.Add(MakeCell(totalStart + vi, 1, 1, text, true, "right"));
                 }
             }
@@ -379,7 +379,7 @@ public sealed class ReportTableLayoutEngine
                 {
                     var def = valueDefs[vi];
                     var aggregate = Aggregate(table, matching, def.Field, def.Agg, fields);
-                    var text = TableFormatting.FormatCell(table, def.Index, aggregate, def.Format);
+                    var text = TableFormatting.FormatCell(table.Columns[def.Index], aggregate, def.Format);
                     summary.Cells.Add(MakeCell(rowFieldCount + ci * valueCount + vi, 1, 1, text, true,
                         "right", "#F1F5F9"));
                 }
@@ -391,7 +391,7 @@ public sealed class ReportTableLayoutEngine
                 {
                     var def = valueDefs[vi];
                     var aggregate = Aggregate(table, rows, def.Field, def.Agg, fields);
-                    var text = TableFormatting.FormatCell(table, def.Index, aggregate, def.Format);
+                    var text = TableFormatting.FormatCell(table.Columns[def.Index], aggregate, def.Format);
                     summary.Cells.Add(MakeCell(totalStart + vi, 1, 1, text, true, "right", "#F1F5F9"));
                 }
             }
@@ -401,7 +401,7 @@ public sealed class ReportTableLayoutEngine
     }
 
     private static List<TableLayoutResolvedRow> BuildDetailRows(TableLayoutRow detail, List<object?[]> dataRows,
-        IReadOnlyList<object?[]> fullData, TableData table, Dictionary<string, int> fields, int colCount, List<string> warnings)
+        IReadOnlyList<object?[]> fullData, TabularTable table, Dictionary<string, int> fields, int colCount, List<string> warnings)
     {
         var rows = new List<TableLayoutResolvedRow>();
         foreach (var raw in dataRows)
@@ -447,7 +447,7 @@ public sealed class ReportTableLayoutEngine
     }
 
     private static List<TableLayoutResolvedRow> BuildFixedRows(List<TableLayoutRow> band,
-        TableData table, Dictionary<string, int> fields, int colCount, List<string> warnings)
+        TabularTable table, Dictionary<string, int> fields, int colCount, List<string> warnings)
     {
         var result = new List<TableLayoutResolvedRow>();
         if (band.Count == 0) return result;
@@ -512,7 +512,7 @@ public sealed class ReportTableLayoutEngine
     }
 
     private static TableLayoutResolvedRow BuildDynamicRow(TableLayoutRow layoutRow, object?[]? rawRow,
-        IReadOnlyList<object?[]> scopeRows, IReadOnlyList<object?[]> fullData, TableData table,
+        IReadOnlyList<object?[]> scopeRows, IReadOnlyList<object?[]> fullData, TabularTable table,
         Dictionary<string, int> fields, int colCount, List<string> warnings)
     {
         var occupied = new bool[colCount];
@@ -558,7 +558,7 @@ public sealed class ReportTableLayoutEngine
         };
     }
 
-    private static TableLayoutResolvedCell ResolveCell(TableLayoutCell cell, TableData table,
+    private static TableLayoutResolvedCell ResolveCell(TableLayoutCell cell, TabularTable table,
         object?[]? rawRow, IReadOnlyList<object?[]> scopeRows, Dictionary<string, int> fields, List<string> warnings)
     {
         var result = new TableLayoutResolvedCell
@@ -609,7 +609,7 @@ public sealed class ReportTableLayoutEngine
         return result;
     }
 
-    private static object? Aggregate(TableData table, IReadOnlyList<object?[]> rows, string field,
+    private static object? Aggregate(TabularTable table, IReadOnlyList<object?[]> rows, string field,
         string? agg, Dictionary<string, int> fields)
     {
         var mode = (agg ?? "sum").Trim().ToLowerInvariant();

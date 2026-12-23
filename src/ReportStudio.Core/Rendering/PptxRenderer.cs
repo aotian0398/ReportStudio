@@ -174,12 +174,12 @@ public sealed class PptxRenderer
         return replacements;
     }
 
-    private (Dictionary<string, string> Replacements, Dictionary<string, TableData?> Data) BuildTableReplacements(
+    private (Dictionary<string, string> Replacements, Dictionary<string, TabularTable?> Data) BuildTableReplacements(
         HashSet<string> ids, Func<string, TableDefinition?> findTable,
         IReadOnlyDictionary<string, string>? parameters, List<string> warnings, RenderTrace? trace)
     {
         var replacements = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        var data = new Dictionary<string, TableData?>(StringComparer.OrdinalIgnoreCase);
+        var data = new Dictionary<string, TabularTable?>(StringComparer.OrdinalIgnoreCase);
         if (ids.Count == 0) return (replacements, data);
 
         using var db = new DuckDbSession();
@@ -196,18 +196,20 @@ public sealed class PptxRenderer
 
             try
             {
-                var tableData = _tables.Build(table, db, parameters);
+                var tableData = _tables.BuildColumnar(table, db, parameters);
                 trace?.Table(table.Id, tableData);
                 data[id] = tableData;
                 var sb = new StringBuilder();
                 sb.Append(string.Join(" | ", tableData.Columns.Select(c => c.Name)));
                 sb.AppendLine();
-                foreach (var row in tableData.Rows.Take(20))
+                var previewIndex = 0;
+                foreach (var row in tableData.EnumerateRows())
                 {
-                    sb.Append(string.Join(" | ", row.Select((cell, i) => TableFormatting.FormatCell(tableData, i, cell))));
+                    if (previewIndex++ >= 20) break;
+                    sb.Append(string.Join(" | ", row.Select((cell, i) => TableFormatting.FormatCell(tableData.Columns[i], cell))));
                     sb.AppendLine();
                 }
-                if (tableData.Rows.Count > 20) sb.Append($"... 共{tableData.Rows.Count}行");
+                if (tableData.RowCount > 20) sb.Append($"... 共{tableData.RowCount}行");
                 replacements[id] = sb.ToString().TrimEnd();
             }
             catch (Exception ex)
@@ -223,7 +225,7 @@ public sealed class PptxRenderer
     // ---------------------------------------------------------------- tables
 
     private static HashSet<string> ReplaceTableShapes(PresentationDocument doc,
-        Dictionary<string, TableData?> tableData,
+        Dictionary<string, TabularTable?> tableData,
         Dictionary<string, string> tableReplacements,
         List<string> warnings)
     {
@@ -319,7 +321,7 @@ public sealed class PptxRenderer
         return replaced;
     }
 
-    private static GraphicFrame CreateTableFrame(string name, TableData data, long x, long y, long cx, long cy,
+    private static GraphicFrame CreateTableFrame(string name, TabularTable data, long x, long y, long cx, long cy,
         List<long>? styleColWidths, string? styleTableStyleId,
         List<D.TableCellProperties?>? headerCells, List<D.TableCellProperties?>? dataCells)
     {
@@ -366,14 +368,15 @@ public sealed class PptxRenderer
         }
         table.Append(headerRow);
 
-        var rowCount = Math.Min(data.Rows.Count, 50);
+        var rowCount = Math.Min(data.RowCount, 50);
         for (var r = 0; r < rowCount; r++)
         {
             var row = new D.TableRow { Height = 370840L };
-            var values = data.Rows[r];
             for (var c = 0; c < columns; c++)
             {
-                var text = c < values.Length ? TableFormatting.FormatCell(data, c, values[c]) : "";
+                var text = c < data.Columns.Count
+                    ? TableFormatting.FormatCell(data.Columns[c], data.GetValue(r, c))
+                    : "";
                 var cellProperties = dataCells != null && c < dataCells.Count
                     ? dataCells[c]?.CloneNode(true) as D.TableCellProperties
                     : null;

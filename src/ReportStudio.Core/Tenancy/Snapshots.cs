@@ -1,3 +1,4 @@
+using ReportStudio.Data;
 using ReportStudio.Models;
 using ReportStudio.Storage.Persistence;
 
@@ -155,7 +156,32 @@ public static class SnapshotFactory
         IEnumerable<string>? sources,
         IReadOnlyDictionary<string, MetricResult> metrics,
         IReadOnlyDictionary<string, TableData> tables,
-        int maxTableRows = DefaultMaxTableRows)
+        int maxTableRows = DefaultMaxTableRows) =>
+        CreateCore(templateId, templateName, jobId, period, parameters, sources, metrics,
+            tables.ToDictionary(pair => pair.Key, pair => (TabularTable)pair.Value), maxTableRows);
+
+    public static ReportSnapshot Create(
+        string templateId,
+        string templateName,
+        string? jobId,
+        PeriodInfo period,
+        IReadOnlyDictionary<string, string>? parameters,
+        IEnumerable<string>? sources,
+        IReadOnlyDictionary<string, MetricResult> metrics,
+        IReadOnlyDictionary<string, TabularTable> tables,
+        int maxTableRows = DefaultMaxTableRows) =>
+        CreateCore(templateId, templateName, jobId, period, parameters, sources, metrics, tables, maxTableRows);
+
+    private static ReportSnapshot CreateCore(
+        string templateId,
+        string templateName,
+        string? jobId,
+        PeriodInfo period,
+        IReadOnlyDictionary<string, string>? parameters,
+        IEnumerable<string>? sources,
+        IReadOnlyDictionary<string, MetricResult> metrics,
+        IReadOnlyDictionary<string, TabularTable> tables,
+        int maxTableRows)
     {
         var snapshot = new ReportSnapshot
         {
@@ -191,12 +217,14 @@ public static class SnapshotFactory
 
         foreach (var (id, table) in tables)
         {
-            var rows = table.Rows.Count > maxTableRows ? table.Rows.Take(maxTableRows).ToList() : table.Rows.ToList();
+            var rows = table.EnumerateRows().Take(maxTableRows + 1).ToList();
+            var truncated = rows.Count > maxTableRows;
+            if (truncated) rows.RemoveAt(maxTableRows);
             snapshot.Tables[id] = new SnapshotTable
             {
                 Columns = table.Columns.Select(c => new ColumnInfo { Name = c.Name, Type = c.Type, Format = c.Format }).ToList(),
                 Rows = rows,
-                Truncated = table.Rows.Count > maxTableRows
+                Truncated = truncated
             };
         }
 

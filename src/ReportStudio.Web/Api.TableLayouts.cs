@@ -70,9 +70,10 @@ public static class TableLayoutApi
             try
             {
                 using var db = new DuckDbSession();
-                var data = tables.Build(definition, db, null);
-                var fullData = data.Rows.Where((_, index) => index != data.SummaryRowIndex).ToList();
-                var resolved = new ReportTableLayoutEngine().Resolve(layout, data, data.Rows, data.SummaryRowIndex, fullData);
+                var data = tables.BuildColumnar(definition, db, null);
+                var dataRows = data.EnumerateRows().ToList();
+                var fullData = dataRows.Where((_, index) => index != data.SummaryRowIndex).ToList();
+                var resolved = new ReportTableLayoutEngine().Resolve(layout, data, dataRows, data.SummaryRowIndex, fullData);
                 var name = SafeExportName(layout.Name);
                 return kind switch
                 {
@@ -106,10 +107,11 @@ public static class TableLayoutApi
             try
             {
                 using var db = new DuckDbSession();
-                var data = tables.Build(definition, db, request.Params);
-                var fullData = data.Rows.Where((_, index) => index != data.SummaryRowIndex).ToList();
+                var data = tables.BuildColumnar(definition, db, request.Params);
+                var dataRows = data.EnumerateRows().ToList();
+                var fullData = dataRows.Where((_, index) => index != data.SummaryRowIndex).ToList();
                 var resolved = new ReportTableLayoutEngine().Resolve(
-                    layout, data, data.Rows, data.SummaryRowIndex, fullData);
+                    layout, data, dataRows, data.SummaryRowIndex, fullData);
                 return Results.Ok(resolved);
             }
             catch (Exception ex)
