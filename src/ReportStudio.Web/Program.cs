@@ -78,6 +78,10 @@ builder.Services.AddHostedService<QueueMonitorService>();
 builder.Services.AddHostedService<ReportStudio.Scheduling.ScheduleWorker>();
 builder.Services.AddHostedService<ReportStudio.Scheduling.AlertWorker>();
 
+builder.Services.AddSingleton(new ReportStudio.Data.ExtractStoreOptions
+{
+    MaxBytesPerTenant = builder.Configuration.GetValue("Extracts:MaxBytesPerTenant", 0L)
+});
 builder.Services.AddScoped<TenantContext>();
 builder.Services.AddScoped<ReportStudio.Security.RowSecurityContext>();
 builder.Services.AddScoped(sp => sp.GetRequiredService<TenantContext>().Paths);

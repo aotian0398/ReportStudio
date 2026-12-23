@@ -1,8 +1,14 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using ReportStudio.Data;
+using ReportStudio.Storage;
 
 namespace ReportStudio;
+
+public sealed class ExtractRefreshRequest
+{
+    public Dictionary<string, string>? Params { get; set; }
+}
 
 public static class ExtractApi
 {
@@ -13,7 +19,7 @@ public static class ExtractApi
     {
         var api = app.MapGroup("/api");
 
-        api.MapGet("/extracts", (AppPaths paths) =>
+        api.MapGet("/extracts", (AppPaths paths, ReportStore store, ExtractStoreOptions options) =>
         {
             var directory = paths.ExtractsDir;
             var entries = new List<(DateTime CreatedAt, object Item)>();
@@ -31,11 +37,16 @@ public static class ExtractApi
                         if (!File.Exists(parquetPath)) continue;
                         var bytes = new FileInfo(parquetPath).Length;
                         totalBytes += bytes;
+                        var source = store.DataSources.FirstOrDefault(item =>
+                            string.Equals(item.Id, info.SourceId, StringComparison.OrdinalIgnoreCase));
                         entries.Add((info.CreatedAt, new
                         {
                             key = info.Key,
                             sourceId = info.SourceId,
                             sourceName = info.SourceName,
+                            project = source?.Project ?? info.Project,
+                            sourceExists = source is not null,
+                            sourceSupported = source is not null && XlsxService.CanMaterializeDatabaseSource(source),
                             rowCount = info.RowCount,
                             bytes,
                             createdAt = info.CreatedAt,
@@ -51,8 +62,38 @@ public static class ExtractApi
             return Results.Ok(new
             {
                 items = entries.OrderByDescending(entry => entry.CreatedAt).Select(entry => entry.Item).ToList(),
-                totalBytes
+                totalBytes,
+                quotaBytes = Math.Max(0, options.MaxBytesPerTenant)
             });
+        });
+
+        api.MapPost("/extracts/refresh/{sourceId}", (string sourceId, ExtractRefreshRequest? request,
+            ReportStore store, XlsxService xlsx) =>
+        {
+            var source = store.DataSources.FirstOrDefault(item =>
+                string.Equals(item.Id, sourceId, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(item.Name, sourceId, StringComparison.OrdinalIgnoreCase));
+            if (source is null) return Results.NotFound(new { error = "数据源不存在" });
+            if (!XlsxService.CanMaterializeDatabaseSource(source))
+                return Results.BadRequest(new { error = "该数据源不支持列式抽取" });
+            try
+            {
+                var info = xlsx.RefreshDatabaseExtract(source, request?.Params);
+                if (info is null) return Results.BadRequest(new { error = "该数据源不支持列式抽取" });
+                return Results.Ok(new
+                {
+                    key = info.Key,
+                    sourceId = info.SourceId,
+                    sourceName = info.SourceName,
+                    rowCount = info.RowCount,
+                    bytes = info.Bytes,
+                    createdAt = info.CreatedAt
+                });
+            }
+            catch (Exception ex)
+            {
+                return Results.BadRequest(new { error = ex.Message });
+            }
         });
 
         api.MapDelete("/extracts/{key}", (string key, AppPaths paths) =>

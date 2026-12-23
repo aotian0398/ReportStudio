@@ -7,6 +7,7 @@ import DatasourcesView from '../views/DatasourcesView.vue'
 import MetricsView from '../views/MetricsView.vue'
 import TablesView from '../views/TablesView.vue'
 import TableLayoutsView from '../views/TableLayoutsView.vue'
+import ExtractsView from '../views/ExtractsView.vue'
 import TemplatesView from '../views/TemplatesView.vue'
 import ProjectsView from '../views/ProjectsView.vue'
 import ParametersView from '../views/ParametersView.vue'
@@ -39,6 +40,7 @@ const router = createRouter({
     { path: '/metrics', name: 'metrics', component: MetricsView, meta: { title: '度量值', requiresAuth: true } },
     { path: '/tables', name: 'tables', component: TablesView, meta: { title: '表格', requiresAuth: true } },
     { path: '/table-layouts', name: 'table-layouts', component: TableLayoutsView, meta: { title: '表格布局', requiresAuth: true } },
+    { path: '/extracts', name: 'extracts', component: ExtractsView, meta: { title: '抽取缓存', requiresAuth: true } },
     { path: '/templates', name: 'templates', component: TemplatesView, meta: { title: '模板', requiresAuth: true } },
     { path: '/generate', name: 'generate', component: GenerateView, meta: { title: '生成报告', requiresAuth: true } },
     { path: '/dashboards', name: 'dashboards', component: DashboardsView, meta: { title: '报告设计器', requiresAuth: true } },

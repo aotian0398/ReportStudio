@@ -358,6 +358,70 @@ public class ColumnarExtractTests
     }
 
     [Fact]
+    public void Refresh_recreates_extract_after_source_changes()
+    {
+        using var env = new TestEnv();
+        var source = Source(env);
+        env.Store.DataSources.Add(source);
+        var xlsx = new XlsxService(env.Files, env.Store, null, env.Paths);
+
+        var first = xlsx.EnsureDatabaseExtract(source, null);
+        Assert.NotNull(first);
+        Assert.Equal(5, first!.RowCount);
+        Assert.Equal("默认项目", first.Project);
+
+        var dbPath = env.PathOf("samples/columnar.db");
+        using (var connection = new SqliteConnection($"Data Source={dbPath}"))
+        {
+            connection.Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = "INSERT INTO sales VALUES (6, '浦东', '抢修', 5)";
+            command.ExecuteNonQuery();
+        }
+
+        // Reading without refresh still reuses the old Parquet extract.
+        var cached = xlsx.EnsureDatabaseExtract(source, null);
+        Assert.Equal(5, cached!.RowCount);
+
+        var refreshed = xlsx.RefreshDatabaseExtract(source, null);
+        Assert.NotNull(refreshed);
+        Assert.Equal(6, refreshed!.RowCount);
+        Assert.Equal(first.Key, refreshed.Key);
+        Assert.Equal(6, xlsx.EnsureDatabaseExtract(source, null)!.RowCount);
+    }
+
+    [Fact]
+    public void Extract_store_enforces_tenant_disk_quota()
+    {
+        using var env = new TestEnv();
+        var directory = Path.Combine(env.Root, "quota-extracts");
+        Directory.CreateDirectory(directory);
+        var store = new ColumnarExtractStore(directory, maxBytes: 50);
+        var key = "ext_" + new string('a', 40);
+
+        var error = Assert.Throws<InvalidOperationException>(() => store.GetOrCreate(key, tempPath =>
+        {
+            File.WriteAllBytes(tempPath, new byte[100]);
+            return (new List<ColumnInfo> { new() { Name = "id", Type = "Number" } }, 1);
+        }, "ds_x", "来源", "默认项目"));
+
+        Assert.Contains("配额", error.Message);
+        Assert.Empty(Directory.GetFiles(directory, "*.parquet"));
+        Assert.Empty(Directory.GetFiles(directory, "*.json"));
+        Assert.Equal(0, store.TotalBytes());
+
+        var info = store.GetOrCreate(key, tempPath =>
+        {
+            File.WriteAllBytes(tempPath, new byte[20]);
+            return (new List<ColumnInfo> { new() { Name = "id", Type = "Number" } }, 1);
+        }, "ds_x", "来源", "默认项目");
+        Assert.Equal(20, info.Bytes);
+        Assert.Equal(20, store.TotalBytes());
+        Assert.True(store.Remove(key));
+        Assert.Equal(0, store.TotalBytes());
+    }
+
+    [Fact]
     public void Extract_to_parquet_streams_source_rows_and_reports_schema()
     {
         using var env = new TestEnv();

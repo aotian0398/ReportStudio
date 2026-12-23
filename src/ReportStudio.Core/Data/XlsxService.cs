@@ -31,7 +31,8 @@ public sealed class XlsxService
     private readonly Security.RowSecurityContext? _security;
 
     public XlsxService(IDataFileStore files, ReportStore? store = null,
-        Security.RowSecurityContext? security = null, AppPaths? paths = null)
+        Security.RowSecurityContext? security = null, AppPaths? paths = null,
+        ExtractStoreOptions? extractOptions = null)
     {
         _files = files;
         _store = store;
@@ -40,8 +41,11 @@ public sealed class XlsxService
         var extractDir = paths?.ExtractsDir;
         if (string.IsNullOrWhiteSpace(extractDir) && !string.IsNullOrWhiteSpace(files.CacheScope))
             extractDir = Path.Combine(files.CacheScope!, "data", "extracts");
-        _extracts = new ColumnarExtractStore(extractDir);
+        _extracts = new ColumnarExtractStore(extractDir, extractOptions?.MaxBytesPerTenant ?? 0);
     }
+
+    public long ExtractCacheBytes => _extracts.TotalBytes();
+    public long ExtractCacheMaxBytes => _extracts.MaxBytes;
 
     /// <summary>Whether persistent Parquet extracts can be written in this deployment.</summary>
     public bool ColumnarExtractsEnabled => _extracts.Enabled;
@@ -94,11 +98,37 @@ public sealed class XlsxService
         IReadOnlyDictionary<string, string>? parameters = null)
     {
         if (!_extracts.Enabled || !CanMaterializeDatabaseSource(source)) return null;
-        var effective = _store?.EffectiveParameters(source.Project, parameters) ?? parameters;
-        var types = _store?.ParameterTypes(source.Project);
-        var optional = _store?.OptionalParameterNames(source.Project);
+        var key = DatabaseExtractKey(source, parameters, out var effective, out var types, out var optional,
+            out var rowSecurity);
+        if (key is null) return null;
+        return _extracts.GetOrCreate(key, tempPath =>
+            _database.ExtractToParquet(source, tempPath, effective, types, optional, rowSecurity,
+                _extracts.TempDirectory), source.Id, source.Name, source.Project);
+    }
+
+    /// <summary>Drops the cached extract for this source/parameter set and recreates it immediately.</summary>
+    public ColumnarExtractInfo? RefreshDatabaseExtract(DataSourceDefinition source,
+        IReadOnlyDictionary<string, string>? parameters = null)
+    {
+        if (!_extracts.Enabled || !CanMaterializeDatabaseSource(source)) return null;
+        var key = DatabaseExtractKey(source, parameters, out _, out _, out _, out _);
+        if (key is null) return null;
+        _extracts.Remove(key);
+        return EnsureDatabaseExtract(source, parameters);
+    }
+
+    private string? DatabaseExtractKey(DataSourceDefinition source,
+        IReadOnlyDictionary<string, string>? parameters,
+        out IReadOnlyDictionary<string, string>? effective,
+        out IReadOnlyDictionary<string, string>? types,
+        out IReadOnlySet<string>? optional,
+        out List<string> rowSecurity)
+    {
+        effective = _store?.EffectiveParameters(source.Project, parameters) ?? parameters;
+        types = _store?.ParameterTypes(source.Project);
+        optional = _store?.OptionalParameterNames(source.Project);
+        rowSecurity = Security.RowSecurity.Clauses(source, Role);
         if (!DatabaseSourceReader.CanPushDownAllFilters(source, effective, types, optional)) return null;
-        var rowSecurity = Security.RowSecurity.Clauses(source, Role);
 
         var paramList = (effective ?? new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase))
             .OrderBy(pair => pair.Key, StringComparer.OrdinalIgnoreCase)
@@ -117,10 +147,7 @@ public sealed class XlsxService
             optional = optionalList,
             rowSecurity
         });
-        var key = ColumnarExtractStore.HashKey(payload);
-        return _extracts.GetOrCreate(key, tempPath =>
-            _database.ExtractToParquet(source, tempPath, effective, types, optional, rowSecurity,
-                _extracts.TempDirectory), source.Id, source.Name);
+        return ColumnarExtractStore.HashKey(payload);
     }
 
     /// <summary>Database source can be streamed into a Parquet extract (post-read transforms are replayed on the trusted DuckDB view).</summary>

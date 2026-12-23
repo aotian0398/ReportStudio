@@ -6,6 +6,9 @@
 
 ### Added
 
+- 抽取缓存管理页与配额：新增 `/extracts` 页面（侧边栏「系统 → 抽取缓存」），展示来源 / 项目 / 行数 / 占用 / 列数 / 创建时间、租户总占用与配额；支持按默认参数重建（`POST /api/extracts/refresh/{sourceId}`）与删除（`DELETE /api/extracts/{key}`）；`GET /api/extracts` 补充项目、来源是否存在 / 是否支持抽取、配额信息。
+- `Extracts:MaxBytesPerTenant` 单租户抽取磁盘配额（默认 0=不限制）：超限时 TableEngine 自动回退原有读取路径，管理操作返回明确错误；新增抽取刷新与配额单测。
+
 - 列式批处理模型：新增 `ColumnarTable` / `ColumnarBatch`，按批（默认约 64K 行）使用类型化列数组，文本列字典编码 + 整型编码；新增 `ColumnarTableBuilder`、`ColumnarTable.FromTableData` / `ToTableData`、`DatabaseSourceReader.QueryColumnar`、`XlsxService.ReadColumnar`、`TableEngine.BuildColumnar`；源库直接下推的表格结果改由列式批处理接收后再转换为兼容 `TableData`。
 - Parquet 抽取覆盖扩展：支持多数据库来源的表格 JOIN（每个来源各自抽取 Parquet 后在受控 DuckDB 视图上 JOIN）；原数据源的计算列、列选择与 `RowFilterSql` 在受控 DuckDB 视图上按原顺序重放，原始 Parquet 仍可复用；自定义 SQL / Excel / 派生源继续走原路径。
 - 抽取缓存管理 API：`GET /api/extracts` 返回当前租户抽取的 key、来源、行数、字节数、创建时间和列信息；`DELETE /api/extracts/{key}` 删除指定缓存；元数据写入来源 ID / 名称。
