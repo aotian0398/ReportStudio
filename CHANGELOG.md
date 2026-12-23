@@ -6,6 +6,8 @@
 
 ### Added
 
+- DuckDB 查询诊断与显式取消：活动查询按请求租户隔离（`AsyncLocal` 租户作用域），`DuckDbRuntime` 维护活动命令注册表，`DuckDbSession` 查询/标量/序列命令登记与清理；新增 `GET /api/diagnostics/queries`（仅租户所有者 / 平台管理员，活动与最近查询 + 当前限制）和 `POST /api/diagnostics/queries/{id}/cancel`（调用 DuckDB 命令 `Cancel()`）。最近查询 / 慢查询日志记录租户 ID。
+
 - 表格执行计划：`TableEngine.DescribePlan` / `POST /api/tables/plan` 在不执行查询、不创建抽取的前提下返回 `source-sql` / `parquet-extract` / `legacy-memory`、参与来源、下推 SQL 与原因说明；表格预览弹窗新增「执行计划」按钮与展示面板；新增直接下推 / 表达式抽取 / JOIN 抽取 / SQL 回退计划测试。
 
 - 列式消费者迁移（导出）：`TableExporter` 新增 `ColumnarTable` 的 CSV / XLSX 导出重载，`TableExporter` 与 `ColumnarTable` 保留 warnings / summaryRowIndex / summaryRowBold；`/api/tables/export` 改用 `TableEngine.BuildColumnar`，`/api/datasources/export` 改用 `XlsxService.ReadColumnar`，直接消费列式批处理结果；直接下推列式结果包含合计标签时自动回退常规合计固定逻辑。新增列式导出与汇总行加粗测试。

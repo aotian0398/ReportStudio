@@ -171,7 +171,7 @@ public sealed class DuckDbSession : IDisposable
         _externalAccess = false;
     }
 
-    private DuckDBCommand CreateCommand(string sql, object?[] args)
+    private DuckDBCommand CreateCommand(string sql, object?[] args, out long queryId)
     {
         var cmd = _connection.CreateCommand();
         cmd.CommandText = sql;
@@ -187,6 +187,7 @@ public sealed class DuckDbSession : IDisposable
             p.Value = arg ?? DBNull.Value;
             cmd.Parameters.Add(p);
         }
+        queryId = DuckDbRuntime.RegisterCommand(cmd, sql);
         return cmd;
     }
 
@@ -194,10 +195,11 @@ public sealed class DuckDbSession : IDisposable
     {
         var watch = Stopwatch.StartNew();
         var rows = 0;
+        long queryId = 0;
         Exception? error = null;
         try
         {
-            using var cmd = CreateCommand(sql, args);
+            using var cmd = CreateCommand(sql, args, out queryId);
             var value = cmd.ExecuteScalar();
             rows = 1;
             return value is DBNull ? null : value;
@@ -209,6 +211,7 @@ public sealed class DuckDbSession : IDisposable
         }
         finally
         {
+            DuckDbRuntime.UnregisterQuery(queryId);
             DuckDbRuntime.Record(sql, watch, rows, error);
         }
     }
@@ -217,10 +220,11 @@ public sealed class DuckDbSession : IDisposable
     {
         var watch = Stopwatch.StartNew();
         var result = new List<(string, double)>();
+        long queryId = 0;
         Exception? error = null;
         try
         {
-            using var cmd = CreateCommand(sql, args);
+            using var cmd = CreateCommand(sql, args, out queryId);
             using var reader = cmd.ExecuteReader();
             while (reader.Read())
             {
@@ -237,6 +241,7 @@ public sealed class DuckDbSession : IDisposable
         }
         finally
         {
+            DuckDbRuntime.UnregisterQuery(queryId);
             DuckDbRuntime.Record(sql, watch, result.Count, error);
         }
     }
@@ -260,10 +265,11 @@ public sealed class DuckDbSession : IDisposable
         var watch = Stopwatch.StartNew();
         var columns = new List<QueryColumn>();
         var rows = new List<object?[]>();
+        long queryId = 0;
         Exception? error = null;
         try
         {
-            using var cmd = CreateCommand(sql, args);
+            using var cmd = CreateCommand(sql, args, out queryId);
             using var reader = cmd.ExecuteReader();
             for (var i = 0; i < reader.FieldCount; i++)
             {
@@ -287,6 +293,7 @@ public sealed class DuckDbSession : IDisposable
         }
         finally
         {
+            DuckDbRuntime.UnregisterQuery(queryId);
             DuckDbRuntime.Record(sql, watch, rows.Count, error);
         }
     }

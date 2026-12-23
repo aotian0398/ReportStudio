@@ -65,6 +65,7 @@ public sealed class TenantAuthMiddleware
                     security.UserId = userId;
                     security.Role = registry.RoleOf(t.Id, userId);
                     using (_logger.BeginScope(new { TenantId = t.Id, User = context.User.Identity?.Name }))
+                    using (ReportStudio.Data.DuckDbRuntime.BeginTenant(t.Id))
                         await _next(context);
                     return;
                 }
@@ -91,6 +92,7 @@ public sealed class TenantAuthMiddleware
         rowSecurity.Role = null;
 
         using (_logger.BeginScope(new { TenantId = tenant.Id }))
+        using (ReportStudio.Data.DuckDbRuntime.BeginTenant(tenant.Id))
             await _next(context);
     }
 

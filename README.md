@@ -575,6 +575,12 @@ FROM (SELECT * FROM (SELECT * FROM "sales") AS __rs_src
 - `sql`（源库直接下推 SQL）
 - `notes`（未直接下推的原因 / 首次访问生成抽取的说明）
 
+### 查询诊断与显式取消
+
+- `GET /api/diagnostics/queries`（仅租户所有者 / 平台管理员）：返回当前租户正在执行的 DuckDB 查询 `active`（id、SQL、开始时间、已耗时、是否已取消）、最近查询 `recent`（时间、SQL、耗时、行数、是否失败、错误）以及当前内存上限 / 超时 / 慢查询阈值；活动查询按请求所属租户隔离
+- `POST /api/diagnostics/queries/{id}/cancel`：显式取消当前租户的活动查询（调用底层 DuckDB 命令取消；权限同诊断查询）
+- DuckDB 命令超时仍由 `DuckDb:QueryTimeoutSeconds` 控制；取消/超时后的失败会记录在最近查询与慢查询日志中
+
 ### 读取与安全
 
 - 数据库数据会读入内存中的 DuckDB，之后的列选择、行过滤、度量和表格计算与 Excel 数据源完全一致。

@@ -75,9 +75,8 @@ public class ColumnarTableTests
             Assert.Contains(DuckDbRuntime.RecentQueries(),
                 trace => trace.Sql == "SELECT 42" && trace.Rows == 1 && !trace.Failed);
             Assert.True(File.Exists(logPath));
-            var line = File.ReadAllLines(logPath).Last();
-            Assert.Contains("SELECT 42", line);
-            Assert.Contains("elapsedMs", line);
+            Assert.Contains(File.ReadAllLines(logPath),
+                line => line.Contains("SELECT 42") && line.Contains("elapsedMs"));
         }
         finally
         {
@@ -85,6 +84,56 @@ public class ColumnarTableTests
             DuckDbRuntime.SlowLogPath = oldPath;
             try { if (File.Exists(logPath)) File.Delete(logPath); } catch { /* temp cleanup */ }
         }
+    }
+
+    [Fact]
+    public void Runtime_cancels_an_active_query_in_the_same_tenant()
+    {
+        var tenant = "cancel-" + Guid.NewGuid().ToString("N");
+        using var session = new DuckDbSession();
+        using var scope = DuckDbRuntime.BeginTenant(tenant);
+        var task = Task.Run(() =>
+        {
+            try
+            {
+                session.Scalar("SELECT SUM(a.range * b.range) FROM range(100000) a CROSS JOIN range(100000) b");
+                return "done";
+            }
+            catch
+            {
+                return "cancelled";
+            }
+        });
+
+        long? id = null;
+        for (var i = 0; i < 200 && id is null; i++)
+        {
+            id = DuckDbRuntime.ActiveQueries(tenant).FirstOrDefault()?.Id;
+            if (id is null) Thread.Sleep(10);
+        }
+        Assert.NotNull(id);
+        Assert.True(DuckDbRuntime.CancelQuery(id!.Value, tenant));
+        Assert.True(task.Wait(10_000));
+        Assert.Equal("cancelled", task.Result);
+        Assert.Empty(DuckDbRuntime.ActiveQueries(tenant));
+    }
+
+    [Fact]
+    public void Runtime_filters_recent_queries_by_tenant_scope()
+    {
+        var watch = Stopwatch.StartNew();
+        using (DuckDbRuntime.BeginTenant("tenant-a"))
+            DuckDbRuntime.Record("SELECT 'tenant-a'", watch, 1, null);
+        using (DuckDbRuntime.BeginTenant("tenant-b"))
+            DuckDbRuntime.Record("SELECT 'tenant-b'", watch, 1, null);
+
+        Assert.Contains(DuckDbRuntime.RecentQueries("tenant-a"),
+            trace => trace.Sql == "SELECT 'tenant-a'");
+        Assert.DoesNotContain(DuckDbRuntime.RecentQueries("tenant-a"),
+            trace => trace.Sql == "SELECT 'tenant-b'");
+        Assert.Contains(DuckDbRuntime.RecentQueries("tenant-b"),
+            trace => trace.Sql == "SELECT 'tenant-b'");
+        Assert.Empty(DuckDbRuntime.ActiveQueries("tenant-does-not-exist"));
     }
 
     [Fact]
