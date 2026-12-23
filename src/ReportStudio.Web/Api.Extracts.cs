@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using ReportStudio.Data;
+using ReportStudio.Models;
 using ReportStudio.Storage;
 
 namespace ReportStudio;
@@ -8,6 +9,13 @@ namespace ReportStudio;
 public sealed class ExtractRefreshRequest
 {
     public Dictionary<string, string>? Params { get; set; }
+}
+
+public sealed class ExtractPrewarmRequest
+{
+    public string? Project { get; set; }
+    public Dictionary<string, string>? Params { get; set; }
+    public bool Refresh { get; set; }
 }
 
 public static class ExtractApi
@@ -94,6 +102,52 @@ public static class ExtractApi
             {
                 return Results.BadRequest(new { error = ex.Message });
             }
+        });
+
+        api.MapPost("/extracts/prewarm", (ExtractPrewarmRequest? request, ReportStore store, XlsxService xlsx) =>
+        {
+            var project = string.IsNullOrWhiteSpace(request?.Project) || request.Project == "全部项目"
+                ? null
+                : ProjectDefaults.Normalize(request.Project);
+            var sources = store.DataSources
+                .Where(source => source.IsDatabase && XlsxService.CanMaterializeDatabaseSource(source))
+                .Where(source => project is null ||
+                    string.Equals(ProjectDefaults.Normalize(source.Project), project, StringComparison.OrdinalIgnoreCase))
+                .ToList();
+            var created = 0;
+            var refreshed = 0;
+            var skipped = 0;
+            var errors = new List<object>();
+            foreach (var source in sources)
+            {
+                try
+                {
+                    var info = request?.Refresh == true
+                        ? xlsx.RefreshDatabaseExtract(source, request.Params)
+                        : xlsx.EnsureDatabaseExtract(source, request.Params);
+                    if (info is null)
+                    {
+                        skipped++;
+                        continue;
+                    }
+                    if (request?.Refresh == true) refreshed++;
+                    else created++;
+                }
+                catch (Exception ex)
+                {
+                    errors.Add(new { sourceId = source.Id, sourceName = source.Name, error = ex.Message });
+                }
+            }
+            return Results.Ok(new
+            {
+                total = sources.Count,
+                succeeded = created + refreshed,
+                created,
+                refreshed,
+                skipped,
+                failed = errors.Count,
+                errors
+            });
         });
 
         api.MapDelete("/extracts/{key}", (string key, AppPaths paths) =>

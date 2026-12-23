@@ -58,14 +58,15 @@ public sealed class CleanupService : BackgroundService
             var paths = _registry.PathsFor(tenant.Id);
             var extracts = PurgeDirectory(paths.ExtractsDir, now.AddDays(-extractDays), recursive: false);
             var extractTemp = PurgeDirectory(Path.Combine(paths.ExtractsDir, ".tmp"), now.AddHours(-tempHours), recursive: false);
+            var extractSpill = PurgeDirectory(Path.Combine(paths.ExtractsDir, ".duckdb-tmp"), now.AddHours(-tempHours), recursive: true);
             var jobs = _registry.JobsFor(tenant.Id).RemoveOlderThan(now.AddDays(-jobDays));
             var snapshots = _registry.SnapshotsFor(tenant.Id).Trim(snapshotKeep, snapshotMonths);
 
-            if (reports + uploads.Removed + temp + extracts + extractTemp + jobs + snapshots > 0)
+            if (reports + uploads.Removed + temp + extracts + extractTemp + extractSpill + jobs + snapshots > 0)
             {
                 _logger.LogInformation(
-                    "Cleaned tenant {TenantId}: {Reports} reports, {Uploads} uploads ({KeptUploads} kept as datasource inputs), {Temp} temp files, {Extracts} extract files, {ExtractTemp} extract temp files, {Jobs} jobs, {Snapshots} snapshots",
-                    tenant.Id, reports, uploads.Removed, uploads.Kept, temp, extracts, extractTemp, jobs, snapshots);
+                    "Cleaned tenant {TenantId}: {Reports} reports, {Uploads} uploads ({KeptUploads} kept as datasource inputs), {Temp} temp files, {Extracts} extract files, {ExtractTemp} extract temp files, {ExtractSpill} DuckDB spill files, {Jobs} jobs, {Snapshots} snapshots",
+                    tenant.Id, reports, uploads.Removed, uploads.Kept, temp, extracts, extractTemp, extractSpill, jobs, snapshots);
             }
         }
     }

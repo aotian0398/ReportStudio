@@ -6,6 +6,9 @@
 
 ### Added
 
+- DuckDB 运行限制与诊断：`DuckDb:MemoryLimitMb`、`QueryTimeoutSeconds`、`TempDirectory` 为所有会话设置内存上限 / 命令超时 / 溢写目录；`SlowQueryThresholdMs` + `SlowLogPath` 输出 JSON Lines 慢查询日志（含 SQL / 耗时 / 行数 / 错误）；`DuckDbRuntime` 维护最近查询环形诊断记录；`.duckdb-tmp` 溢写由清理任务回收。
+- 抽取预热：`POST /api/extracts/prewarm` 按项目为支持的数据库来源创建缺失的默认参数抽取；抽取缓存页新增「预热全部」按钮；后台 `ExtractPrewarmService` 由 `Extracts:PrewarmIntervalMinutes`（默认 0 关闭）启用定时刷新与 `Extracts:PrewarmInitialDelaySeconds` 初始延迟。
+
 - 自定义 SQL 抽取支持：单数据库来源的 `CustomSql` 也会基于 Parquet 抽取执行——先把后处理结果物化到本地 DuckDB 表，再永久关闭该内部会话的外部文件访问后运行用户脚本，返回视图可继续被表格引擎查询；自定义 SQL 与多源 JOIN 组合、非数据库来源仍回退原路径。
 
 - 抽取缓存管理页与配额：新增 `/extracts` 页面（侧边栏「系统 → 抽取缓存」），展示来源 / 项目 / 行数 / 占用 / 列数 / 创建时间、租户总占用与配额；支持按默认参数重建（`POST /api/extracts/refresh/{sourceId}`）与删除（`DELETE /api/extracts/{key}`）；`GET /api/extracts` 补充项目、来源是否存在 / 是否支持抽取、配额信息。

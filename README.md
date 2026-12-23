@@ -558,6 +558,14 @@ FROM (SELECT * FROM (SELECT * FROM "sales") AS __rs_src
 - **安全边界**：用户自带 SQL 仍在禁用外部访问的 DuckDB 会话中执行；只有内部受控会话能读取受管抽取目录中的 Parquet 文件。自定义 SQL 的数据源、Excel / 派生数据源仍走原有路径；计算列 / 列选择 / 行过滤 SQL 已在抽取视图中重放。
 - **当前限制**：抽取/表格下推目前覆盖数据库数据源（含多源 JOIN、单源自定义 SQL）；自定义 SQL 与多源 JOIN 组合、Excel / 派生源仍走原路径；`ColumnarTable` 已用于直接下推的结果读取，但大多数渲染和导出入口仍以 `TableData` 兼容结构接收结果，后续继续把剩余消费者迁移到列式批处理。
 
+### DuckDB 运行限制、慢查询与抽取预热
+
+- `DuckDb:MemoryLimitMb`（默认 0 不限制）为所有 DuckDB 会话设置 `memory_limit`；`DuckDb:QueryTimeoutSeconds`（默认 0）设置命令超时；`DuckDb:TempDirectory` 指定溢写目录
+- `DuckDb:SlowQueryThresholdMs`（默认 0 关闭）超过阈值时写入 JSON Lines 慢查询日志，`DuckDb:SlowLogPath` 默认 `<data>/logs/slow-queries.jsonl`，记录时间、SQL、耗时、返回行数和错误（日志可能含敏感查询条件，请按敏感文件管理）
+- 抽取缓存的 `.duckdb-tmp` 溢写由临时文件清理策略回收
+- `POST /api/extracts/prewarm` 按项目为支持的数据库来源创建缺失的默认参数抽取；抽取缓存页提供「预热全部」
+- `Extracts:PrewarmIntervalMinutes`（默认 0 关闭）启用后台定时刷新，`Extracts:PrewarmInitialDelaySeconds`（默认 30）控制首次延迟
+
 ### 读取与安全
 
 - 数据库数据会读入内存中的 DuckDB，之后的列选择、行过滤、度量和表格计算与 Excel 数据源完全一致。
@@ -1498,7 +1506,7 @@ ORDER BY 月份
 - **异步渲染**：`POST /api/jobs` 入队，后台 worker 渲染，支持 `docx / pdf / html / pptx`；PDF 转换串行执行（Word 或 LibreOffice）。
 - **签名下载**：文件的 URL 带 HMAC 签名和过期时间（`Files:UrlTtlMinutes`，默认 60 分钟），不能猜测或长期分享。
 - **限流**：每租户每分钟 300 次请求、30 个渲染任务（`Limits:*`）。
-- **保留策略**：每小时清理一次超过 `Retention:ReportDays`（30）的报告、`Retention:UploadDays`（7）的上传、`Retention:TempHours`（24）的临时文件、`Retention:ExtractDays`（30）的 Parquet 列式抽取文件与旧任务记录。
+- **保留策略**：每小时清理一次超过 `Retention:ReportDays`（30）的报告、`Retention:UploadDays`（7）的上传、`Retention:TempHours`（24）的临时文件 / DuckDB 溢写、`Retention:ExtractDays`（30）的 Parquet 列式抽取文件与旧任务记录。
 - **上传文件不会被误删**：上传的 xlsx / sqlite 是数据源的输入文件，只要还被 `datasources.json` 里的 `filePath`、`extraFiles` 或 SQLite 连接字符串引用，无论多旧都会保留；只清理没有任何数据源引用的孤儿上传。
 - **上传校验**：xlsx / xlsm / docx / pptx 校验 zip 文件头，SQLite 校验数据库文件头，避免把任意文件当数据或模板处理。
 

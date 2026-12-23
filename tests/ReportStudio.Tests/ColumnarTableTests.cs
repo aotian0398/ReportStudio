@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using ReportStudio.Data;
 using ReportStudio.Models;
 using ReportStudio.Tables;
@@ -55,6 +56,35 @@ public class ColumnarTableTests
         Assert.Equal(699d, Convert.ToDouble(roundTrip.Rows[699][1]));
         Assert.Equal(baseDate.AddDays(699), Convert.ToDateTime(roundTrip.Rows[699][3]));
         Assert.Null(roundTrip.Rows[10][4]);
+    }
+
+    [Fact]
+    public void Runtime_records_recent_queries_and_writes_slow_log()
+    {
+        var oldThreshold = DuckDbRuntime.SlowQueryThresholdMs;
+        var oldPath = DuckDbRuntime.SlowLogPath;
+        var logPath = Path.Combine(Path.GetTempPath(), $"rs-slow-{Guid.NewGuid():N}.jsonl");
+        try
+        {
+            DuckDbRuntime.SlowQueryThresholdMs = 1;
+            DuckDbRuntime.SlowLogPath = logPath;
+            var watch = Stopwatch.StartNew();
+            Thread.Sleep(5);
+            DuckDbRuntime.Record("SELECT 42", watch, 1, null);
+
+            Assert.Contains(DuckDbRuntime.RecentQueries(),
+                trace => trace.Sql == "SELECT 42" && trace.Rows == 1 && !trace.Failed);
+            Assert.True(File.Exists(logPath));
+            var line = File.ReadAllLines(logPath).Last();
+            Assert.Contains("SELECT 42", line);
+            Assert.Contains("elapsedMs", line);
+        }
+        finally
+        {
+            DuckDbRuntime.SlowQueryThresholdMs = oldThreshold;
+            DuckDbRuntime.SlowLogPath = oldPath;
+            try { if (File.Exists(logPath)) File.Delete(logPath); } catch { /* temp cleanup */ }
+        }
     }
 
     [Fact]

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 using DuckDB.NET.Data;
@@ -39,16 +40,18 @@ public sealed class DuckDbSession : IDisposable
             // User-supplied SQL runs in this session; keep DuckDB away from the filesystem.
             try { Execute("SET enable_external_access=false"); } catch { /* older DuckDB */ }
         }
-        if (memoryLimitMb > 0)
+        var effectiveMemory = memoryLimitMb > 0 ? memoryLimitMb : DuckDbRuntime.MemoryLimitMb;
+        if (effectiveMemory > 0)
         {
-            try { Execute($"SET memory_limit='{memoryLimitMb}MB'"); } catch { /* older DuckDB */ }
+            try { Execute($"SET memory_limit='{effectiveMemory}MB'"); } catch { /* older DuckDB */ }
         }
-        if (!string.IsNullOrWhiteSpace(tempDirectory))
+        var effectiveTemp = !string.IsNullOrWhiteSpace(tempDirectory) ? tempDirectory : DuckDbRuntime.TempDirectory;
+        if (!string.IsNullOrWhiteSpace(effectiveTemp))
         {
             try
             {
-                Directory.CreateDirectory(tempDirectory);
-                Execute($"SET temp_directory='{tempDirectory.Replace("'", "''").Replace("\\", "/")}'");
+                Directory.CreateDirectory(effectiveTemp);
+                Execute($"SET temp_directory='{effectiveTemp.Replace("'", "''").Replace("\\", "/")}'");
             }
             catch { /* older DuckDB */ }
         }
@@ -168,39 +171,74 @@ public sealed class DuckDbSession : IDisposable
         _externalAccess = false;
     }
 
-    public object? Scalar(string sql, params object?[] args)
+    private DuckDBCommand CreateCommand(string sql, object?[] args)
     {
-        using var cmd = _connection.CreateCommand();
+        var cmd = _connection.CreateCommand();
         cmd.CommandText = sql;
+        try
+        {
+            if (DuckDbRuntime.QueryTimeoutSeconds > 0)
+                cmd.CommandTimeout = DuckDbRuntime.QueryTimeoutSeconds;
+        }
+        catch { /* provider without timeout support */ }
         foreach (var arg in args)
         {
             var p = cmd.CreateParameter();
             p.Value = arg ?? DBNull.Value;
             cmd.Parameters.Add(p);
         }
-        var value = cmd.ExecuteScalar();
-        return value is DBNull ? null : value;
+        return cmd;
+    }
+
+    public object? Scalar(string sql, params object?[] args)
+    {
+        var watch = Stopwatch.StartNew();
+        var rows = 0;
+        Exception? error = null;
+        try
+        {
+            using var cmd = CreateCommand(sql, args);
+            var value = cmd.ExecuteScalar();
+            rows = 1;
+            return value is DBNull ? null : value;
+        }
+        catch (Exception ex)
+        {
+            error = ex;
+            throw;
+        }
+        finally
+        {
+            DuckDbRuntime.Record(sql, watch, rows, error);
+        }
     }
 
     public List<(string Category, double Value)> Series(string sql, params object?[] args)
     {
+        var watch = Stopwatch.StartNew();
         var result = new List<(string, double)>();
-        using var cmd = _connection.CreateCommand();
-        cmd.CommandText = sql;
-        foreach (var arg in args)
+        Exception? error = null;
+        try
         {
-            var p = cmd.CreateParameter();
-            p.Value = arg ?? DBNull.Value;
-            cmd.Parameters.Add(p);
+            using var cmd = CreateCommand(sql, args);
+            using var reader = cmd.ExecuteReader();
+            while (reader.Read())
+            {
+                var cat = reader.IsDBNull(0) ? "" : Convert.ToString(reader.GetValue(0), CultureInfo.InvariantCulture) ?? "";
+                var val = reader.IsDBNull(1) ? 0d : Convert.ToDouble(reader.GetValue(1), CultureInfo.InvariantCulture);
+                result.Add((cat, val));
+            }
+            return result;
         }
-        using var reader = cmd.ExecuteReader();
-        while (reader.Read())
+        catch (Exception ex)
         {
-            var cat = reader.IsDBNull(0) ? "" : Convert.ToString(reader.GetValue(0), CultureInfo.InvariantCulture) ?? "";
-            var val = reader.IsDBNull(1) ? 0d : Convert.ToDouble(reader.GetValue(1), CultureInfo.InvariantCulture);
-            result.Add((cat, val));
+            error = ex;
+            throw;
         }
-        return result;
+        finally
+        {
+            DuckDbRuntime.Record(sql, watch, result.Count, error);
+        }
     }
 
     /// <summary>Runs a statement that returns no result set (CREATE / DROP in a datasource script).</summary>
@@ -219,31 +257,38 @@ public sealed class DuckDbSession : IDisposable
 
     private (List<QueryColumn> Columns, List<object?[]> Rows) Execute(string sql, object?[] args)
     {
+        var watch = Stopwatch.StartNew();
         var columns = new List<QueryColumn>();
         var rows = new List<object?[]>();
-        using var cmd = _connection.CreateCommand();
-        cmd.CommandText = sql;
-        foreach (var arg in args)
+        Exception? error = null;
+        try
         {
-            var p = cmd.CreateParameter();
-            p.Value = arg ?? DBNull.Value;
-            cmd.Parameters.Add(p);
-        }
-        using var reader = cmd.ExecuteReader();
-        for (var i = 0; i < reader.FieldCount; i++)
-        {
-            string type;
-            try { type = reader.GetDataTypeName(i); } catch { type = ""; }
-            columns.Add(new QueryColumn(reader.GetName(i), AppType(type)));
-        }
-        while (reader.Read())
-        {
-            var row = new object?[reader.FieldCount];
+            using var cmd = CreateCommand(sql, args);
+            using var reader = cmd.ExecuteReader();
             for (var i = 0; i < reader.FieldCount; i++)
-                row[i] = reader.IsDBNull(i) ? null : NormalizeValue(reader.GetValue(i));
-            rows.Add(row);
+            {
+                string type;
+                try { type = reader.GetDataTypeName(i); } catch { type = ""; }
+                columns.Add(new QueryColumn(reader.GetName(i), AppType(type)));
+            }
+            while (reader.Read())
+            {
+                var row = new object?[reader.FieldCount];
+                for (var i = 0; i < reader.FieldCount; i++)
+                    row[i] = reader.IsDBNull(i) ? null : NormalizeValue(reader.GetValue(i));
+                rows.Add(row);
+            }
+            return (columns, rows);
         }
-        return (columns, rows);
+        catch (Exception ex)
+        {
+            error = ex;
+            throw;
+        }
+        finally
+        {
+            DuckDbRuntime.Record(sql, watch, rows.Count, error);
+        }
     }
 
     /// <summary>

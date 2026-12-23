@@ -82,6 +82,17 @@ builder.Services.AddSingleton(new ReportStudio.Data.ExtractStoreOptions
 {
     MaxBytesPerTenant = builder.Configuration.GetValue("Extracts:MaxBytesPerTenant", 0L)
 });
+builder.Services.AddHostedService<ExtractPrewarmService>();
+// DuckDB execution limits / slow-query diagnostics (process-wide; defaults keep tests unchanged).
+ReportStudio.Data.DuckDbRuntime.MemoryLimitMb = builder.Configuration.GetValue("DuckDb:MemoryLimitMb", 0);
+ReportStudio.Data.DuckDbRuntime.QueryTimeoutSeconds = builder.Configuration.GetValue("DuckDb:QueryTimeoutSeconds", 0);
+ReportStudio.Data.DuckDbRuntime.SlowQueryThresholdMs = builder.Configuration.GetValue("DuckDb:SlowQueryThresholdMs", 0);
+ReportStudio.Data.DuckDbRuntime.TempDirectory = builder.Configuration["DuckDb:TempDirectory"];
+var slowQueryLog = builder.Configuration["DuckDb:SlowLogPath"];
+ReportStudio.Data.DuckDbRuntime.SlowLogPath = string.IsNullOrWhiteSpace(slowQueryLog)
+    ? Path.Combine(dataRoot, "logs", "slow-queries.jsonl")
+    : slowQueryLog;
+
 builder.Services.AddScoped<TenantContext>();
 builder.Services.AddScoped<ReportStudio.Security.RowSecurityContext>();
 builder.Services.AddScoped(sp => sp.GetRequiredService<TenantContext>().Paths);

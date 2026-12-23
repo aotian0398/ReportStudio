@@ -7,6 +7,7 @@
       </div>
       <div class="rs-page-actions">
         <v-btn variant="outlined" prepend-icon="mdi-refresh" :loading="loading" @click="load">{{ $t('刷新列表') }}</v-btn>
+        <v-btn color="primary" variant="flat" prepend-icon="mdi-lightning-bolt-outline" :loading="prewarming" @click="prewarm">{{ $t('预热全部') }}</v-btn>
       </div>
     </div>
 
@@ -144,6 +145,7 @@ const quotaBytes = ref(0)
 const projectFilter = ref('全部项目')
 const keyword = ref('')
 const busyKey = ref('')
+const prewarming = ref(false)
 const projects = ref<string[]>([])
 
 const projectOptions = computed(() => ['全部项目', ...projects.value])
@@ -202,6 +204,31 @@ async function load() {
     error.value = e?.message || t('加载抽取缓存失败')
   } finally {
     loading.value = false
+  }
+}
+
+async function prewarm() {
+  prewarming.value = true
+  error.value = ''
+  notice.value = ''
+  try {
+    const result = await apiFetch<any>('/api/extracts/prewarm', {
+      method: 'POST',
+      body: JSON.stringify({
+        project: projectFilter.value !== '全部项目' ? projectFilter.value : null,
+        refresh: false,
+      }),
+    })
+    notice.value = t('预热完成：成功 {ok} 个，跳过 {skipped} 个，失败 {failed} 个', {
+      ok: Number(result?.succeeded || 0),
+      skipped: Number(result?.skipped || 0),
+      failed: Number(result?.failed || 0),
+    })
+    await load()
+  } catch (e: any) {
+    error.value = e?.message || t('预热抽取失败')
+  } finally {
+    prewarming.value = false
   }
 }
 
