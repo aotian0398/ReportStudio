@@ -556,7 +556,7 @@ FROM (SELECT * FROM (SELECT * FROM "sales") AS __rs_src
 - **抽取缓存管理**：系统菜单新增「抽取缓存」页面（`/extracts`），展示每条缓存的来源 / 项目 / 行数 / 占用 / 列数 / 创建时间和租户总占用与配额；支持重建（按默认参数重新生成，`POST /api/extracts/refresh/{sourceId}`）和删除（`DELETE /api/extracts/{key}`），另有 `GET /api/extracts` 列表接口（返回 `incrementalColumn` / `watermark` / `parts`）；删除或重建会同时清理分区目录。`Extracts:MaxBytesPerTenant`（默认 0=不限制）限制单租户抽取磁盘占用，超限时回退原有路径或返回明确错误；抽取文件同时按 `Retention:ExtractDays` / `Retention:TempHours` 清理。
 - **保留与清理**：抽取缓存按 `Retention:ExtractDays`（默认 30 天）和 `Retention:TempHours`（临时 staging）由后台清理；可用 `benchmark` 的 Parquet 场景观察压缩效果（20 万行合成数据从 33.6 MB SQLite 压缩到约 2.7 MB Parquet）。
 - **安全边界**：用户自带 SQL 仍在禁用外部访问的 DuckDB 会话中执行；只有内部受控会话能读取受管抽取目录中的 Parquet 文件。自定义 SQL 的数据源、Excel / 派生数据源仍走原有路径；计算列 / 列选择 / 行过滤 SQL 已在抽取视图中重放。
-- **当前限制**：抽取/表格下推目前覆盖数据库数据源（含多源 JOIN、单源自定义 SQL）；自定义 SQL 与多源 JOIN 组合、Excel / 派生源仍走原路径；`ColumnarTable` 已用于直接下推的结果读取，以及表格导出 / 数据源预览导出接口（`/api/tables/export`、`/api/datasources/export` 直接消费列式结果并使用列式 CSV / XLSX 导出器）；新增只读视图 `TabularTable` 统一包装 `TableData` / `ColumnarTable`：HTML / Word 模板表格标签、Word 表格循环与布局标签、PPTX 表格形状、表格布局解析与导出、表格布局预览/导出 API、快照采集（`RenderTrace` / `SnapshotFactory`）均已迁移到列式结果；报告设计器表格卡片与表格预览 / 检测接口仍以 `TableData` 兼容结构接收结果。
+- **当前限制**：抽取/表格下推目前覆盖数据库数据源（含多源 JOIN、单源自定义 SQL）；自定义 SQL 与多源 JOIN 组合、Excel / 派生源仍走原路径；`ColumnarTable` 已用于直接下推的结果读取，以及表格导出 / 数据源预览导出接口（`/api/tables/export`、`/api/datasources/export` 直接消费列式结果并使用列式 CSV / XLSX 导出器）；新增只读视图 `TabularTable` 统一包装 `TableData` / `ColumnarTable`：HTML / Word 模板表格标签、Word 表格循环与布局标签、PPTX 表格形状、表格布局解析与导出、表格布局预览/导出 API、快照采集（`RenderTrace` / `SnapshotFactory`）、报告设计器表格卡片 / 交叉筛选、表格测试预览与来源列检测接口均已迁移到列式结果。`TableData` 仍是公开 API / 兼容边界，度量计算（MetricEngine）、参数选项解析、模板扫描以及表格引擎中需要 C# 表达式 / SQL 回退的路径仍以 `TableData` 读取数据。
 
 ### DuckDB 运行限制、慢查询与抽取预热
 

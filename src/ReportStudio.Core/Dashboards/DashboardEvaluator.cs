@@ -534,24 +534,22 @@ public sealed class DashboardEvaluator
     /// Narrows a table to the category picked on another card. The summary row is dropped because
     /// its totals would no longer match the filtered detail rows.
     /// </summary>
-    private static void ApplyCrossFilter(TableData table, DashboardCrossFilter? crossFilter)
+    private static TabularTable ApplyCrossFilter(TabularTable table, DashboardCrossFilter? crossFilter)
     {
-        if (crossFilter is null) return;
+        if (crossFilter is null) return table;
         var index = table.IndexOf(crossFilter.Field);
-        if (index < 0) return;
+        if (index < 0) return table;
 
         var summary = table.SummaryRowIndex;
         var filtered = new List<object?[]>();
-        for (var row = 0; row < table.Rows.Count; row++)
+        for (var row = 0; row < table.RowCount; row++)
         {
             if (row == summary) continue;
-            var cell = index < table.Rows[row].Length ? table.Rows[row][index] : null;
+            var cell = table.GetValue(row, index);
             var text = Convert.ToString(cell, System.Globalization.CultureInfo.InvariantCulture) ?? "";
-            if (crossFilter.Matches(text)) filtered.Add(table.Rows[row]);
+            if (crossFilter.Matches(text)) filtered.Add(table.GetRow(row));
         }
-
-        table.Rows = filtered;
-        table.SummaryRowIndex = -1;
+        return TabularTable.FromRows(table.Name, table.Columns, filtered, table.Warnings);
     }
 
     private static bool IsPointChart(string? chartType) =>
@@ -587,12 +585,11 @@ public sealed class DashboardEvaluator
             string.Equals(t.Name, id, StringComparison.OrdinalIgnoreCase))
             ?? throw new InvalidOperationException($"表格不存在：{id}");
 
-        var table = _tables.Build(definition, db, parameters);
-        ApplyCrossFilter(table, crossFilter);
+        var table = ApplyCrossFilter(_tables.BuildColumnar(definition, db, parameters), crossFilter);
         tableInfo = new DashboardTableData
         {
             Columns = table.Columns.Select(column => column.Name).ToList(),
-            TotalRows = table.Rows.Count
+            TotalRows = table.RowCount
         };
 
         var numeric = new List<int>();
@@ -626,12 +623,12 @@ public sealed class DashboardEvaluator
         var yLabels = new List<string>();
         var totals = new Dictionary<(int X, int Y), double>();
 
-        for (var row = 0; row < table.Rows.Count; row++)
+        for (var row = 0; row < table.RowCount; row++)
         {
             if (row == table.SummaryRowIndex) continue;
 
-            var x = Convert.ToString(table.Rows[row].ElementAtOrDefault(xIndex), CultureInfo.InvariantCulture) ?? "";
-            var y = Convert.ToString(table.Rows[row].ElementAtOrDefault(yIndex), CultureInfo.InvariantCulture) ?? "";
+            var x = Convert.ToString(table.GetValue(row, xIndex), CultureInfo.InvariantCulture) ?? "";
+            var y = Convert.ToString(table.GetValue(row, yIndex), CultureInfo.InvariantCulture) ?? "";
             if (x.Length == 0 || y.Length == 0) continue;
 
             var xAt = xLabels.IndexOf(x);
@@ -639,7 +636,7 @@ public sealed class DashboardEvaluator
             var yAt = yLabels.IndexOf(y);
             if (yAt < 0) { yLabels.Add(y); yAt = yLabels.Count - 1; }
 
-            if (ColorSpec.ToNumber(table.Rows[row].ElementAtOrDefault(valueIndex)) is not { } value) continue;
+            if (ColorSpec.ToNumber(table.GetValue(row, valueIndex)) is not { } value) continue;
             totals[(xAt, yAt)] = totals.TryGetValue((xAt, yAt), out var current) ? current + value : value;
         }
 
@@ -689,11 +686,11 @@ public sealed class DashboardEvaluator
             string.Equals(t.Name, id, StringComparison.OrdinalIgnoreCase))
             ?? throw new InvalidOperationException($"表格不存在：{id}");
 
-        var table = _tables.Build(definition, db, parameters);
+        var table = _tables.BuildColumnar(definition, db, parameters);
         tableInfo = new DashboardTableData
         {
             Columns = table.Columns.Select(column => column.Name).ToList(),
-            TotalRows = table.Rows.Count
+            TotalRows = table.RowCount
         };
 
         var numeric = new List<int>();
@@ -755,7 +752,7 @@ public sealed class DashboardEvaluator
             var categories = new List<string>();
             var values = new List<double>();
             var labels = new List<string>();
-            foreach (var row in table.Rows)
+            foreach (var row in table.EnumerateRows())
             {
                 var value = ToNumber(row, valueIndex);
                 if (value is null) continue;
@@ -798,7 +795,7 @@ public sealed class DashboardEvaluator
         }
 
         var multiCategories = new List<string>();
-        foreach (var row in table.Rows)
+        foreach (var row in table.EnumerateRows())
         {
             var rowValues = new List<double?>(valueIndices.Count);
             var hasValue = false;
@@ -904,12 +901,12 @@ public sealed class DashboardEvaluator
             string.Equals(t.Name, id, StringComparison.OrdinalIgnoreCase))
             ?? throw new InvalidOperationException($"表格不存在：{id}");
 
-        var table = _tables.Build(definition, db, parameters);
+        var table = _tables.BuildColumnar(definition, db, parameters);
 
         tableInfo = new DashboardTableData
         {
             Columns = table.Columns.Select(c => c.Name).ToList(),
-            TotalRows = table.Rows.Count
+            TotalRows = table.RowCount
         };
 
         var numeric = new List<int>();
@@ -943,7 +940,7 @@ public sealed class DashboardEvaluator
         var labelFormat = string.IsNullOrWhiteSpace(card.Format) ? "#,##0.##" : card.Format!.Trim();
         const int maxPoints = 600;
         var points = new List<DashboardPointData>();
-        foreach (var row in table.Rows)
+        foreach (var row in table.EnumerateRows())
         {
             var x = ToNumber(row, xIndex);
             var y = ToNumber(row, yIndex);
@@ -977,7 +974,7 @@ public sealed class DashboardEvaluator
         return data;
     }
 
-    private static int ColumnIndex(TableData table, string? column)
+    private static int ColumnIndex(TabularTable table, string? column)
     {
         if (string.IsNullOrWhiteSpace(column)) return -1;
         return table.IndexOf(column.Trim());
@@ -1014,12 +1011,11 @@ public sealed class DashboardEvaluator
             string.Equals(t.Name, id, StringComparison.OrdinalIgnoreCase))
             ?? throw new InvalidOperationException($"表格不存在：{id}");
 
-        var table = _tables.Build(definition, db, parameters);
-        ApplyCrossFilter(table, crossFilter);
+        var table = ApplyCrossFilter(_tables.BuildColumnar(definition, db, parameters), crossFilter);
         var maxRows = Math.Clamp(card.MaxRows ?? 20, 1, 200);
         var startRow = Math.Max(1, card.StartRow);
         var (rows, summaryRowIndex) = TableEngine.TakeRowsPreservingSummary(table, maxRows, startRow);
-        var dataRowCount = table.Rows.Count - (table.SummaryRowIndex >= 0 ? 1 : 0);
+        var dataRowCount = table.RowCount - (table.SummaryRowIndex >= 0 ? 1 : 0);
         var displayedDataRows = Math.Max(0, Math.Min(maxRows, dataRowCount - (startRow - 1)));
         TableLayoutResolved? resolvedLayout = null;
         var warnings = table.Warnings.ToList();
@@ -1029,14 +1025,14 @@ public sealed class DashboardEvaluator
                 string.Equals(item.Id, card.TableLayoutId, StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(item.Name, card.TableLayoutId, StringComparison.OrdinalIgnoreCase))
                 ?? throw new InvalidOperationException($"表格布局不存在：{card.TableLayoutId}");
-            var fullData = table.Rows.Where((_, index) => index != table.SummaryRowIndex).ToList();
+            var fullData = table.EnumerateRows().Where((_, index) => index != table.SummaryRowIndex).ToList();
             resolvedLayout = new ReportTableLayoutEngine().Resolve(layout, table, rows, summaryRowIndex, fullData, warnings);
         }
 
         return new DashboardTableData
         {
             Columns = table.Columns.Select(c => c.Name).ToList(),
-            Rows = rows.Select(row => row.Select((cell, i) => TableFormatting.FormatCell(table, i, cell)).ToList()).ToList(),
+            Rows = rows.Select(row => row.Select((cell, i) => TableFormatting.FormatCell(table.Columns[i], cell)).ToList()).ToList(),
             Widths = table.Columns.Select(column => (definition.Columns ?? new List<TableColumn>())
                 .FirstOrDefault(item => item is not null &&
                     string.Equals((item.Name ?? "").Trim(), column.Name, StringComparison.OrdinalIgnoreCase))?.Width).ToList(),
@@ -1044,7 +1040,7 @@ public sealed class DashboardEvaluator
             Colors = TableCellColors(definition, table, rows),
             SummaryRowIndex = summaryRowIndex,
             SummaryRowBold = table.SummaryRowBold,
-            TotalRows = table.Rows.Count,
+            TotalRows = table.RowCount,
             Truncated = startRow > 1 || dataRowCount > maxRows,
             StartRow = startRow,
             DisplayedDataRows = displayedDataRows,
@@ -1059,7 +1055,7 @@ public sealed class DashboardEvaluator
     /// renderer applies). Ranks are computed over the whole table, not just the displayed rows,
     /// so truncating the card does not change who is in the top three.
     /// </summary>
-    private static List<List<string?>> TableCellColors(TableDefinition definition, TableData table,
+    private static List<List<string?>> TableCellColors(TableDefinition definition, TabularTable table,
         List<object?[]> rows)
     {
         var specs = new Dictionary<int, ColorSpec>();
@@ -1077,10 +1073,10 @@ public sealed class DashboardEvaluator
         foreach (var index in specs.Keys)
         {
             var values = new List<double>();
-            for (var row = 0; row < table.Rows.Count; row++)
+            for (var row = 0; row < table.RowCount; row++)
             {
                 if (row == table.SummaryRowIndex) continue;
-                var cell = index < table.Rows[row].Length ? table.Rows[row][index] : null;
+                var cell = table.GetValue(row, index);
                 if (ColorSpec.ToNumber(cell) is { } number) values.Add(number);
             }
             series[index] = values;

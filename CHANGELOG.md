@@ -6,6 +6,8 @@
 
 ### Added
 
+- 报告设计器与预览/检测接口列式迁移：`DashboardEvaluator` 的表格卡片、热力图 / 序列图 / 散点图表格数据、交叉筛选与颜色规则改用 `BuildColumnar` + `TabularTable`（交叉筛选按需构造过滤行视图）；`TableEngine.TakeRowsPreservingSummary` 新增 `TabularTable` 重载；`/api/sources/columns` 与 `/api/tables/test` 改用 `BuildColumnar` / `ReadColumnar`，不再构造 `TableData` 行集。更新文档说明 `TableData` 保留为公开 API 兼容边界与度量/参数/模板扫描路径。
+
 - 模板/渲染消费者迁移：新增只读 `TabularTable` 视图统一包装 `TableData` / `ColumnarTable`；`ReportTableLayoutEngine` 改用 `TabularTable`；HTML / Word 模板表格标签、Word 表格循环与布局标签、PPTX 表格文本摘要与表格形状、表格布局预览/导出 API、快照 `RenderTrace` / `SnapshotFactory` 均改为接收列式 `BuildColumnar` / `ReadColumnar` 结果；布局 API 预览/导出也直接消费列式结果。新增列式快照/表格视图测试。
 
 - 交叉表 / 透视表动态布局：`ReportTableLayout.Pivot`（`RowFields` / `ColumnField` / `Values` / `ShowRowTotals` / `ShowColumnTotals` / `NullLabel`）；`ReportTableLayoutEngine` 按数据动态生成多级表头、动态列、数据行、行合计列与列合计行，支持多值字段、空值标签、缺失字段警告；`TableLayoutApi.Normalize` 校验透视配置；布局设计页新增开关与行/列/值字段配置，列表显示透视标记；复用布局预览、Excel / Word / HTML 导出、报告设计器表格卡片与模板标签；新增 5 个透视布局测试。

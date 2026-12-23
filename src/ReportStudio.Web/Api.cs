@@ -809,27 +809,32 @@ public static class ApiEndpoints
 
             try
             {
-                TableData table;
+                IReadOnlyList<ColumnInfo> columns;
+                int rowCount;
                 if (IsTableKind(request.Kind))
                 {
                     var definition = store.Tables.FirstOrDefault(t =>
                                          string.Equals(t.Id, id, StringComparison.OrdinalIgnoreCase))
                                      ?? throw new InvalidOperationException($"表格不存在：{id}");
                     using var db = new DuckDbSession();
-                    table = engine.Build(definition, db, request.Params);
+                    var table = engine.BuildColumnar(definition, db, request.Params);
+                    columns = table.Columns;
+                    rowCount = table.RowCount;
                 }
                 else
                 {
                     var source = store.DataSources.FirstOrDefault(d =>
                                      string.Equals(d.Id, id, StringComparison.OrdinalIgnoreCase))
                                  ?? throw new InvalidOperationException($"数据源不存在：{id}");
-                    table = xlsx.Read(source, request.Params);
+                    var table = xlsx.ReadColumnar(source, request.Params);
+                    columns = table.Columns;
+                    rowCount = table.RowCount;
                 }
 
                 return Results.Ok(new
                 {
-                    columns = table.Columns.Select(c => new { name = c.Name, type = c.Type, format = c.Format }),
-                    rowCount = table.Rows.Count
+                    columns = columns.Select(c => new { name = c.Name, type = c.Type, format = c.Format }),
+                    rowCount
                 });
             }
             catch (Exception ex)
@@ -879,16 +884,16 @@ public static class ApiEndpoints
             try
             {
                 using var db = new DuckDbSession();
-                var data = engine.Build(request.Table, db, request.Params);
+                var data = engine.BuildColumnar(request.Table, db, request.Params);
                 var (previewRows, previewSummaryIndex) = TableEngine.TakeRowsPreservingSummary(data, 50);
                 return Results.Ok(new
                 {
                     columns = data.Columns,
                     rows = previewRows.Select(r => r.Select(XlsxService.ToJsonValue).ToArray()).ToList(),
                     displayRows = previewRows
-                        .Select(r => r.Select((cell, i) => TableFormatting.FormatCell(data, i, cell)).ToArray())
+                        .Select(r => r.Select((cell, i) => TableFormatting.FormatCell(data.Columns[i], cell)).ToArray())
                         .ToList(),
-                    totalRows = data.Rows.Count,
+                    totalRows = data.RowCount,
                     summaryRowIndex = previewSummaryIndex,
                     summaryRowBold = data.SummaryRowBold,
                     warnings = data.Warnings

@@ -98,6 +98,20 @@ public sealed class TabularTable
         return _columnar!.ToTableData();
     }
 
+    /// <summary>Builds a row-backed view for ad-hoc filtered rows (e.g. dashboard cross-filtering).</summary>
+    public static TabularTable FromRows(string name, IEnumerable<ColumnInfo> columns,
+        IEnumerable<object?[]> rows, IEnumerable<string>? warnings = null)
+    {
+        var table = new TableData { Name = name };
+        table.Columns.AddRange(columns.Select(column => new ColumnInfo
+        {
+            Name = column.Name, Type = column.Type, Format = column.Format
+        }));
+        table.Rows.AddRange(rows);
+        if (warnings is not null) table.Warnings.AddRange(warnings);
+        return new TabularTable(table);
+    }
+
     public static implicit operator TabularTable(TableData table) => new(table);
     public static implicit operator TabularTable(ColumnarTable table) => new(table);
 }

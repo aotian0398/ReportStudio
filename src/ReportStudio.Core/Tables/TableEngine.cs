@@ -131,6 +131,42 @@ public sealed class TableEngine
     /// against <paramref name="maxRows"/> and is never sorted or dropped by a row cap.
     /// </summary>
     public static (List<object?[]> Rows, int SummaryRowIndex) TakeRowsPreservingSummary(
+        TabularTable table, int maxRows, int startRow = 1)
+    {
+        var limit = Math.Max(0, maxRows);
+        var startIndex = Math.Max(0, startRow - 1);
+        var rows = new List<object?[]>();
+        var summary = table.SummaryRowIndex;
+        var hasSummary = summary >= 0 && summary < table.RowCount;
+        if (hasSummary && summary == 0) rows.Add(table.GetRow(summary));
+
+        var dataIndex = 0;
+        var taken = 0;
+        for (var i = 0; i < table.RowCount && taken < limit; i++)
+        {
+            if (i == summary) continue;
+            if (dataIndex++ < startIndex) continue;
+            rows.Add(table.GetRow(i));
+            taken++;
+        }
+
+        var displaySummary = -1;
+        if (hasSummary)
+        {
+            if (summary == 0)
+            {
+                displaySummary = 0;
+            }
+            else
+            {
+                displaySummary = rows.Count;
+                rows.Add(table.GetRow(summary));
+            }
+        }
+        return (rows, displaySummary);
+    }
+
+    public static (List<object?[]> Rows, int SummaryRowIndex) TakeRowsPreservingSummary(
         TableData table, int maxRows, int startRow = 1)
     {
         var limit = Math.Max(0, maxRows);
