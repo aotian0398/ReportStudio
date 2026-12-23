@@ -6,6 +6,8 @@
 
 ### Added
 
+- 自定义 SQL 抽取支持：单数据库来源的 `CustomSql` 也会基于 Parquet 抽取执行——先把后处理结果物化到本地 DuckDB 表，再永久关闭该内部会话的外部文件访问后运行用户脚本，返回视图可继续被表格引擎查询；自定义 SQL 与多源 JOIN 组合、非数据库来源仍回退原路径。
+
 - 抽取缓存管理页与配额：新增 `/extracts` 页面（侧边栏「系统 → 抽取缓存」），展示来源 / 项目 / 行数 / 占用 / 列数 / 创建时间、租户总占用与配额；支持按默认参数重建（`POST /api/extracts/refresh/{sourceId}`）与删除（`DELETE /api/extracts/{key}`）；`GET /api/extracts` 补充项目、来源是否存在 / 是否支持抽取、配额信息。
 - `Extracts:MaxBytesPerTenant` 单租户抽取磁盘配额（默认 0=不限制）：超限时 TableEngine 自动回退原有读取路径，管理操作返回明确错误；新增抽取刷新与配额单测。
 

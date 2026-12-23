@@ -16,7 +16,7 @@ public sealed class DuckDbSession : IDisposable
 
     private readonly DuckDBConnection _connection;
     private readonly Dictionary<string, string> _tables = new(StringComparer.OrdinalIgnoreCase);
-    private readonly bool _externalAccess;
+    private bool _externalAccess;
     private int _seq;
 
     public DuckDbSession() : this(allowExternalAccess: false)
@@ -154,6 +154,18 @@ public sealed class DuckDbSession : IDisposable
                 appender.AppendValue(Convert.ToString(value, CultureInfo.InvariantCulture) ?? "");
                 break;
         }
+    }
+
+    /// <summary>
+    /// Permanently disables external file access for this session. Used before running a
+    /// user-authored CustomSql script after trusted Parquet reads are materialised into local
+    /// DuckDB tables; file functions are rejected from that point on.
+    /// </summary>
+    public void DisableExternalAccess()
+    {
+        if (!_externalAccess) return;
+        Execute("SET enable_external_access=false");
+        _externalAccess = false;
     }
 
     public object? Scalar(string sql, params object?[] args)

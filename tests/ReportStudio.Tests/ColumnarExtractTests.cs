@@ -422,6 +422,62 @@ public class ColumnarExtractTests
     }
 
     [Fact]
+    public void Custom_sql_source_is_applied_over_extract_in_sandboxed_session()
+    {
+        using var env = new TestEnv();
+        var source = Source(env);
+        source.CustomSql = "SELECT company, SUM(qty) AS total FROM __raw GROUP BY company ORDER BY company";
+        env.Store.DataSources.Add(source);
+        var xlsx = new XlsxService(env.Files, env.Store, null, env.Paths);
+        var info = xlsx.EnsureDatabaseExtract(source, null);
+        Assert.NotNull(info);
+        Assert.Equal(5, info!.RowCount);
+        var table = new TableDefinition
+        {
+            Id = "tbl_custom_sql",
+            Name = "自定义SQL抽取",
+            Project = "默认项目",
+            SourceId = "ds_columnar",
+            OrderBy = "company",
+            Columns =
+            {
+                new TableColumn { Name = "company", Kind = "field", Field = "company" },
+                new TableColumn { Name = "total", Kind = "field", Field = "total" }
+            }
+        };
+        using var db = new DuckDbSession();
+        var result = new TableEngine(env.Store, xlsx).Build(table, db, null);
+        Assert.Equal(2, result.Rows.Count);
+        var map = result.Rows.ToDictionary(row => Convert.ToString(row[0])!, row => Convert.ToDouble(row[1]));
+        Assert.Equal(80d, map["浦东"]);
+        Assert.Equal(70d, map["闵行"]);
+    }
+
+    [Fact]
+    public void Custom_sql_file_functions_are_blocked_in_the_extract_session()
+    {
+        using var env = new TestEnv();
+        var source = Source(env);
+        source.CustomSql = "SELECT * FROM read_csv_auto('secret.csv')";
+        env.Store.DataSources.Add(source);
+        var xlsx = new XlsxService(env.Files, env.Store, null, env.Paths);
+        var table = new TableDefinition
+        {
+            Id = "tbl_custom_sql_unsafe",
+            Name = "自定义SQL越权",
+            Project = "默认项目",
+            SourceId = "ds_columnar",
+            OrderBy = "company",
+            Columns =
+            {
+                new TableColumn { Name = "company", Kind = "field", Field = "company" }
+            }
+        };
+        using var db = new DuckDbSession();
+        Assert.ThrowsAny<Exception>(() => new TableEngine(env.Store, xlsx).Build(table, db, null));
+    }
+
+    [Fact]
     public void Extract_to_parquet_streams_source_rows_and_reports_schema()
     {
         using var env = new TestEnv();

@@ -621,6 +621,12 @@ public sealed class TableEngine
         var source = _store.DataSources.FirstOrDefault(item =>
             string.Equals(item.Id, definition.SourceId, StringComparison.OrdinalIgnoreCase));
         if (source is null || !source.IsDatabase) return false;
+        var joins = (definition.Joins ?? new List<TableJoin>())
+            .Where(join => join is not null && !string.IsNullOrWhiteSpace(join.SourceId))
+            .ToList();
+        // A CustomSql source materialises its raw rows locally and then disables external file
+        // access for the trusted session, so it cannot share that session with Parquet join views.
+        if (!string.IsNullOrWhiteSpace(source.CustomSql) && joins.Count > 0) return false;
 
         DuckDbSession? trusted = null;
         try
@@ -633,13 +639,13 @@ public sealed class TableEngine
             var (primaryView, primarySchema) = _xlsx.BuildExtractSourceView(trusted, source, primaryExtract, parameters);
             scope.Add(new LoadedSource(source.Id, primaryView, $"数据源「{source.Name}」", primarySchema));
 
-            foreach (var join in definition.Joins ?? new List<TableJoin>())
+            foreach (var join in joins)
             {
-                if (join is null || string.IsNullOrWhiteSpace(join.SourceId)) continue;
                 if (IsTableKind(join.Kind)) return false;
                 var joinSource = _store.DataSources.FirstOrDefault(item =>
                     string.Equals(item.Id, join.SourceId.Trim(), StringComparison.OrdinalIgnoreCase));
                 if (joinSource is null || !joinSource.IsDatabase) return false;
+                if (!string.IsNullOrWhiteSpace(joinSource.CustomSql)) return false;
                 var alias = string.IsNullOrWhiteSpace(join.Alias) ? joinSource.Id : join.Alias!.Trim();
                 if (scope.Any(item => string.Equals(item.Alias, alias, StringComparison.OrdinalIgnoreCase))) return false;
                 var extract = _xlsx.EnsureDatabaseExtract(joinSource, parameters);

@@ -151,12 +151,12 @@ public sealed class XlsxService
     }
 
     /// <summary>Database source can be streamed into a Parquet extract (post-read transforms are replayed on the trusted DuckDB view).</summary>
-    public static bool CanMaterializeDatabaseSource(DataSourceDefinition source) =>
-        source.IsDatabase && string.IsNullOrWhiteSpace(source.CustomSql);
+    public static bool CanMaterializeDatabaseSource(DataSourceDefinition source) => source.IsDatabase;
 
     /// <summary>Only a source without any post-read transform can be queried directly by the table engine.</summary>
     public static bool CanDirectPushdownSource(DataSourceDefinition source) =>
         CanMaterializeDatabaseSource(source)
+        && string.IsNullOrWhiteSpace(source.CustomSql)
         && string.IsNullOrWhiteSpace(source.RowFilterSql)
         && (source.ComputedColumns ?? new List<ComputedColumn>())
             .All(column => string.IsNullOrWhiteSpace(column.Expression))
@@ -183,7 +183,8 @@ public sealed class XlsxService
         var hasComputed = computed.Count > 0;
         var hasSelected = selected.Count > 0;
         var hasRowFilter = !string.IsNullOrWhiteSpace(source.RowFilterSql);
-        if (!hasComputed && !hasSelected && !hasRowFilter)
+        var hasCustomSql = !string.IsNullOrWhiteSpace(source.CustomSql);
+        if (!hasComputed && !hasSelected && !hasRowFilter && !hasCustomSql)
             return (rawView, new TableData { Name = source.Name, Columns = CloneColumns(extract.Columns) });
 
         var counter = 0;
@@ -245,6 +246,37 @@ public sealed class XlsxService
                 var next = NextView();
                 db.ExecuteScript($"CREATE VIEW {DuckDbSession.Q(next)} AS SELECT * FROM {DuckDbSession.Q(current)} WHERE {where}");
                 current = next;
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(source.CustomSql))
+        {
+            // CustomSql may contain arbitrary trusted-DuckDB SQL (including file functions). Copy
+            // the post-processed source into a local table, then permanently disable external
+            // access for this session before running the user script.
+            var local = NextView();
+            db.ExecuteScript($"CREATE TABLE {DuckDbSession.Q(local)} AS SELECT * FROM {DuckDbSession.Q(current)}");
+            db.ExecuteScript($"CREATE OR REPLACE VIEW \"__raw\" AS SELECT * FROM {DuckDbSession.Q(local)}");
+            db.DisableExternalAccess();
+            var script = SqlText.Substitute(source.CustomSql!, effective, types);
+            var statements = SqlGuard.ValidateScript(script, $"数据源「{source.Name}」");
+            for (var i = 0; i < statements.Count - 1; i++)
+                db.ExecuteScript(statements[i]);
+            var firstView = NextView();
+            db.ExecuteScript($"CREATE VIEW {DuckDbSession.Q(firstView)} AS {statements[^1]}");
+            var (customColumns, _) = db.Table($"SELECT * FROM {DuckDbSession.Q(firstView)} LIMIT 0");
+            var hasRow = customColumns.Any(column =>
+                string.Equals(column.Name, DuckDbSession.RowColumn, StringComparison.OrdinalIgnoreCase));
+            if (hasRow)
+            {
+                current = firstView;
+            }
+            else
+            {
+                var wrapped = NextView();
+                db.ExecuteScript(
+                    $"CREATE VIEW {DuckDbSession.Q(wrapped)} AS SELECT *, ROW_NUMBER() OVER () AS {DuckDbSession.Q(DuckDbSession.RowColumn)} FROM {DuckDbSession.Q(firstView)}");
+                current = wrapped;
             }
         }
 
