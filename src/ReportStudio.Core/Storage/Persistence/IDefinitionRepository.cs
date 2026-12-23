@@ -15,7 +15,8 @@ public enum DefinitionKind
     Project,
     Parameter,
     Schedule,
-    Alert
+    Alert,
+    DatabaseConnection
 }
 
 /// <summary>

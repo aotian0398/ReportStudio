@@ -169,6 +169,32 @@ public sealed class ParameterDefinition : IDefinition
     public DateTime UpdatedAt { get; set; } = DateTime.Now;
 }
 
+/// <summary>
+/// Reusable database connection (MySQL / PostgreSQL / SQLite) shared by multiple datasources.
+/// Datasources reference it by <see cref="DataSourceDefinition.ConnectionId"/>; the connection
+/// details are resolved at read time so editing one profile updates every referencing source.
+/// </summary>
+public sealed class DatabaseConnection : IDefinition
+{
+    public string Id { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string Project { get; set; } = ProjectDefaults.DefaultName;
+    public string? Folder { get; set; }
+
+    /// <summary>Database provider type: mysql | postgres | sqlite (or another registered database provider).</summary>
+    public string Type { get; set; } = "mysql";
+
+    /// <summary>SQLite database file path (relative to data dir or absolute), other providers may leave empty.</summary>
+    public string FilePath { get; set; } = "";
+
+    /// <summary>ADO.NET connection string for MySQL / PostgreSQL (SQLite may also use one).</summary>
+    public string? ConnectionString { get; set; }
+
+    public string? Description { get; set; }
+    public int Version { get; set; }
+    public DateTime UpdatedAt { get; set; } = DateTime.Now;
+}
+
 public sealed class DataSourceDefinition : IDefinition
 {
     public string Id { get; set; } = "";
@@ -199,6 +225,9 @@ public sealed class DataSourceDefinition : IDefinition
 
     /// <summary>When set, merged rows get a column with this name holding the source file name.</summary>
     public string? SourceFileNameColumn { get; set; }
+
+    /// <summary>Optional shared database connection profile id. When set it overrides the inline connection fields.</summary>
+    public string? ConnectionId { get; set; }
 
     /// <summary>ADO.NET connection string for MySQL. SQLite may also use one instead of <see cref="FilePath"/>.</summary>
     public string? ConnectionString { get; set; }
@@ -279,6 +308,16 @@ public sealed class DataSourceDefinition : IDefinition
 
     public int Version { get; set; }
     public DateTime UpdatedAt { get; set; } = DateTime.Now;
+
+    /// <summary>Returns a shallow copy with connection fields taken from a shared profile.</summary>
+    public DataSourceDefinition WithConnection(DatabaseConnection connection)
+    {
+        var copy = (DataSourceDefinition)MemberwiseClone();
+        copy.Type = connection.Type;
+        copy.FilePath = connection.FilePath ?? "";
+        copy.ConnectionString = connection.ConnectionString;
+        return copy;
+    }
 
     /// <summary>The provider that reads this source (see <c>DataSourceProviders</c>).</summary>
     [JsonIgnore]

@@ -37,7 +37,7 @@ public sealed class XlsxService
         _files = files;
         _store = store;
         _security = security;
-        _database = new DatabaseSourceReader(files);
+        _database = new DatabaseSourceReader(files, store);
         var extractDir = paths?.ExtractsDir;
         if (string.IsNullOrWhiteSpace(extractDir) && !string.IsNullOrWhiteSpace(files.CacheScope))
             extractDir = Path.Combine(files.CacheScope!, "data", "extracts");
@@ -72,6 +72,7 @@ public sealed class XlsxService
     /// </summary>
     public ColumnarTable ReadColumnar(DataSourceDefinition ds, IReadOnlyDictionary<string, string>? parameters = null)
     {
+        ds = _store?.ResolveDataSource(ds) ?? ds;
         var effective = _store?.EffectiveParameters(ds.Project, parameters) ?? parameters;
         if (ds.IsDatabase && CanDirectPushdownSource(ds))
         {
@@ -98,6 +99,7 @@ public sealed class XlsxService
         IReadOnlyDictionary<string, string>? parameters = null)
     {
         if (!_extracts.Enabled || !CanMaterializeDatabaseSource(source)) return null;
+        source = _store?.ResolveDataSource(source) ?? source;
         var key = DatabaseExtractKey(source, parameters, out var effective, out var types, out var optional,
             out var rowSecurity);
         if (key is null) return null;
@@ -146,6 +148,7 @@ public sealed class XlsxService
         IReadOnlyDictionary<string, string>? parameters = null)
     {
         if (!_extracts.Enabled || !CanMaterializeDatabaseSource(source)) return null;
+        source = _store?.ResolveDataSource(source) ?? source;
         var key = DatabaseExtractKey(source, parameters, out _, out _, out _, out _);
         if (key is null) return null;
         _extracts.Remove(key);
@@ -363,6 +366,7 @@ public sealed class XlsxService
     /// </summary>
     public TableData Read(DataSourceDefinition ds, IReadOnlyDictionary<string, string>? parameters = null)
     {
+        ds = _store?.ResolveDataSource(ds) ?? ds;
         var effective = _store?.EffectiveParameters(ds.Project, parameters) ?? parameters;
         return ReadInternal(ds, new HashSet<string>(StringComparer.OrdinalIgnoreCase), effective);
     }
@@ -771,6 +775,7 @@ public sealed class XlsxService
 
     private TableData ReadDatabase(DataSourceDefinition ds, IReadOnlyDictionary<string, string>? parameters)
     {
+        ds = _store?.ResolveDataSource(ds) ?? ds;
         // XlsxService is scoped to one request/render, so this cache only avoids
         // querying the same database source once per report job.
         // The role is part of the key: a member's row-security filtered dataset must never be

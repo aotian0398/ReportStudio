@@ -29,12 +29,22 @@ public sealed class DatabaseSourceReader
     private readonly IDataFileStore _files;
     private readonly List<IDataFileLease> _leases = new();
 
-    public DatabaseSourceReader(IDataFileStore files) => _files = files;
+    private readonly ReportStore? _store;
+
+    public DatabaseSourceReader(IDataFileStore files, ReportStore? store = null)
+    {
+        _files = files;
+        _store = store;
+    }
+
+    private DataSourceDefinition Resolve(DataSourceDefinition source) =>
+        _store?.ResolveDataSource(source) ?? source;
 
     public TableData Read(DataSourceDefinition source, IReadOnlyDictionary<string, string>? parameters = null,
         IReadOnlyDictionary<string, string>? types = null, IReadOnlySet<string>? optional = null,
         IReadOnlyList<string>? rowSecurity = null)
     {
+        source = Resolve(source);
         using var connection = CreateConnection(source);
         connection.Open();
         var sql = ResolveSql(source, parameters, types, optional, pushdown: true, rowSecurity);
@@ -72,6 +82,7 @@ public sealed class DatabaseSourceReader
     public ColumnarTable QueryColumnar(DataSourceDefinition source, string sql,
         IReadOnlyList<ColumnInfo>? schema = null, int batchSize = 65_536)
     {
+        source = Resolve(source);
         using var connection = CreateConnection(source);
         connection.Open();
         using var command = connection.CreateCommand();
@@ -115,6 +126,7 @@ public sealed class DatabaseSourceReader
     public DatabaseInspectResult Inspect(DataSourceDefinition source,
         IReadOnlyDictionary<string, string>? parameters = null)
     {
+        source = Resolve(source);
         using var connection = CreateConnection(source);
         connection.Open();
 
@@ -131,6 +143,7 @@ public sealed class DatabaseSourceReader
 
     public void Test(DataSourceDefinition source)
     {
+        source = Resolve(source);
         using var connection = CreateConnection(source);
         connection.Open();
     }
@@ -142,6 +155,7 @@ public sealed class DatabaseSourceReader
 
     private DbConnection CreateConnection(DataSourceDefinition source)
     {
+        source = Resolve(source);
         var connection = ProviderFor(source).CreateConnection(source, LeaseFile);
         // A leased file (or downloaded temp copy) lives exactly as long as the connection.
         connection.Disposed += (_, _) => ReleaseLeases();
@@ -276,6 +290,7 @@ public sealed class DatabaseSourceReader
         IReadOnlyDictionary<string, string>? types = null, IReadOnlySet<string>? optional = null,
         IReadOnlyList<string>? rowSecurity = null, string? tempDirectory = null, string? extraCondition = null)
     {
+        source = Resolve(source);
         using var connection = CreateConnection(source);
         connection.Open();
         var sql = ResolveSql(source, parameters, types, optional, pushdown: true, rowSecurity, extraCondition);
@@ -465,6 +480,7 @@ public sealed class DatabaseSourceReader
     /// </summary>
     public TableData Query(DataSourceDefinition source, string sql)
     {
+        source = Resolve(source);
         using var connection = CreateConnection(source);
         connection.Open();
         using var command = connection.CreateCommand();

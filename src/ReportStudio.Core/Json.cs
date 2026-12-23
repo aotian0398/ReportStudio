@@ -69,6 +69,7 @@ public sealed class ReportStore
     public List<ParameterDefinition> Parameters { get; private set; } = new();
     public List<ScheduleDefinition> Schedules { get; private set; } = new();
     public List<AlertDefinition> Alerts { get; private set; } = new();
+    public List<DatabaseConnection> DatabaseConnections { get; private set; } = new();
 
     /// <summary>Reloads every definition from the repository, replacing the in-memory lists.</summary>
     public void Reload()
@@ -86,6 +87,7 @@ public sealed class ReportStore
             Parameters = Materialize<ParameterDefinition>(documents, DefinitionKind.Parameter);
             Schedules = Materialize<ScheduleDefinition>(documents, DefinitionKind.Schedule);
             Alerts = Materialize<AlertDefinition>(documents, DefinitionKind.Alert);
+            DatabaseConnections = Materialize<DatabaseConnection>(documents, DefinitionKind.DatabaseConnection);
 
             // Existing data only carries a project *name*; register one project per name so the
             // sidebar can list them without rewriting any definition.
@@ -139,6 +141,24 @@ public sealed class ReportStore
 
     public bool DeleteDashboard(string id) => DeleteCore(DefinitionKind.Dashboard, Dashboards, id);
 
+    public DatabaseConnection Save(DatabaseConnection definition) =>
+        SaveCore(DefinitionKind.DatabaseConnection, definition, DatabaseConnections);
+
+    public bool DeleteConnection(string id) =>
+        DeleteCore(DefinitionKind.DatabaseConnection, DatabaseConnections, id);
+
+    /// <summary>Returns a datasource with its shared connection profile applied (or itself when none).</summary>
+    public DataSourceDefinition ResolveDataSource(DataSourceDefinition source)
+    {
+        if (string.IsNullOrWhiteSpace(source.ConnectionId)) return source;
+        var id = source.ConnectionId.Trim();
+        var connection = DatabaseConnections.FirstOrDefault(item =>
+            string.Equals(item.Id, id, StringComparison.OrdinalIgnoreCase));
+        if (connection is null)
+            throw new InvalidOperationException($"数据库连接不存在：{id}");
+        return source.WithConnection(connection);
+    }
+
     /// <summary>Trims a folder label; null / empty means 未分类.</summary>
     public static string? NormalizeFolder(string? folder)
     {
@@ -168,6 +188,7 @@ public sealed class ReportStore
             Collect("parameter", Parameters);
             Collect("schedule", Schedules);
             Collect("alert", Alerts);
+            Collect("connection", DatabaseConnections);
         }
         return result;
     }
@@ -198,6 +219,8 @@ public sealed class ReportStore
                     return Move(Schedules, id, target, Save);
                 case DefinitionKind.Alert:
                     return Move(Alerts, id, target, Save);
+                case DefinitionKind.DatabaseConnection:
+                    return Move(DatabaseConnections, id, target, Save);
                 default:
                     return false;
             }
@@ -235,6 +258,7 @@ public sealed class ReportStore
                 DefinitionKind.Parameter => Rename(Parameters, Save),
                 DefinitionKind.Schedule => Rename(Schedules, Save),
                 DefinitionKind.Alert => Rename(Alerts, Save),
+                DefinitionKind.DatabaseConnection => Rename(DatabaseConnections, Save),
                 _ => 0
             };
         }
@@ -414,7 +438,7 @@ public sealed class ReportStore
         string Id, string Name, string? Description, bool IsDefault, int Total,
         int Datasources, int Metrics, int Tables, int Templates, int Dashboards, int Parameters,
         int Schedules, int Alerts, PeriodCycleDefinition PeriodCycle, DateTime UpdatedAt,
-        int TableLayouts = 0);
+        int TableLayouts = 0, int Connections = 0);
 
     public List<ProjectSummary> ProjectSummaries()
     {
@@ -430,12 +454,13 @@ public sealed class ReportStore
             var parameters = Parameters.Count(item => SameProject(item.Project, project.Id));
             var schedules = Schedules.Count(item => SameProject(item.Project, project.Id));
             var alerts = Alerts.Count(item => SameProject(item.Project, project.Id));
+            var connections = DatabaseConnections.Count(item => SameProject(item.Project, project.Id));
             summaries.Add(new ProjectSummary(
                 project.Id, project.Name, project.Description,
                 string.Equals(project.Id, ProjectDefaults.DefaultName, StringComparison.OrdinalIgnoreCase),
-                datasources + metrics + tables + templates + dashboards + parameters + schedules + alerts + tableLayouts,
+                datasources + metrics + tables + templates + dashboards + parameters + schedules + alerts + tableLayouts + connections,
                 datasources, metrics, tables, templates, dashboards, parameters, schedules, alerts,
-                PeriodCycleDefinition.Normalize(project.PeriodCycle), project.UpdatedAt, tableLayouts));
+                PeriodCycleDefinition.Normalize(project.PeriodCycle), project.UpdatedAt, tableLayouts, connections));
         }
         return summaries
             .OrderByDescending(project => string.Equals(project.Id, ProjectDefaults.DefaultName, StringComparison.Ordinal))
@@ -561,6 +586,8 @@ public sealed class ReportStore
             Reassign(DefinitionKind.Schedule, item, to);
         foreach (var item in Alerts.Where(item => SameProject(item.Project, from)))
             Reassign(DefinitionKind.Alert, item, to);
+        foreach (var item in DatabaseConnections.Where(item => SameProject(item.Project, from)))
+            Reassign(DefinitionKind.DatabaseConnection, item, to);
     }
 
     private void Reassign<T>(DefinitionKind kind, T definition, string project) where T : class, IDefinition

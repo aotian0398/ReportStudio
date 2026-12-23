@@ -6,6 +6,8 @@
 
 ### Added
 
+- 共享数据库连接配置：新增 `DatabaseConnection`（`connections.json` / `DefinitionKind.DatabaseConnection`、`ReportStore.DatabaseConnections`、`/api/connections` CRUD）；`DataSourceDefinition.ConnectionId` 引用连接配置，读取时按配置解析类型与连接信息（`DatabaseSourceReader` / `XlsxService` 客户端缓存与抽取 key 随之变化）；API 校验数据源连接引用、保存连接时同步引用数据源类型、拒绝删除仍被引用的连接；数据源编辑页新增「数据库连接」下拉与「管理连接」弹窗（新增/编辑/测试/删除、SQLite 上传），列表显示连接名称；旧版内联连接字符串 / 文件路径保持兼容。
+
 - 报告设计器与预览/检测接口列式迁移：`DashboardEvaluator` 的表格卡片、热力图 / 序列图 / 散点图表格数据、交叉筛选与颜色规则改用 `BuildColumnar` + `TabularTable`（交叉筛选按需构造过滤行视图）；`TableEngine.TakeRowsPreservingSummary` 新增 `TabularTable` 重载；`/api/sources/columns` 与 `/api/tables/test` 改用 `BuildColumnar` / `ReadColumnar`，不再构造 `TableData` 行集。更新文档说明 `TableData` 保留为公开 API 兼容边界与度量/参数/模板扫描路径。
 
 - 模板/渲染消费者迁移：新增只读 `TabularTable` 视图统一包装 `TableData` / `ColumnarTable`；`ReportTableLayoutEngine` 改用 `TabularTable`；HTML / Word 模板表格标签、Word 表格循环与布局标签、PPTX 表格文本摘要与表格形状、表格布局预览/导出 API、快照 `RenderTrace` / `SnapshotFactory` 均改为接收列式 `BuildColumnar` / `ReadColumnar` 结果；布局 API 预览/导出也直接消费列式结果。新增列式快照/表格视图测试。

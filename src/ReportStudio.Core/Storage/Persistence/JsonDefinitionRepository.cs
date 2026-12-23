@@ -28,6 +28,7 @@ public sealed class JsonDefinitionRepository : IDefinitionRepository
         DefinitionKind.Parameter => "parameters.json",
         DefinitionKind.Schedule => "schedules.json",
         DefinitionKind.Alert => "alerts.json",
+        DefinitionKind.DatabaseConnection => "connections.json",
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, null)
     };
 

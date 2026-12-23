@@ -450,7 +450,17 @@ export default locale
 
 ## 数据库数据源
 
-在“数据源”页面新增数据源时，可以把类型切换为 **MySQL / MariaDB** 或 **SQLite**。
+在“数据源”页面新增数据源时，可以把类型切换为 **MySQL / MariaDB**、**PostgreSQL** 或 **SQLite**。
+
+### 共享数据库连接
+
+同一个数据库无需在每个数据源里重复填写连接信息：
+
+- 在数据源编辑窗口的「数据库连接」区域点击「管理连接」，保存可复用的连接配置（名称、类型、所属项目、SQLite 文件 / 连接字符串）
+- 新增或编辑数据源时从「选择已保存的连接」下拉选择；数据源只保存 `ConnectionId`，读取时按连接配置解析实际类型与连接信息
+- 修改连接配置会同步引用它的数据源（类型、清空内联连接字段），后续读取立即使用新端点；SQLite 路径同样遵循工作区路径限制
+- 仍被数据源引用的连接不能删除；原有未选择连接、直接填写连接字符串 / 文件路径的数据源保持兼容
+- API：`GET /api/connections`、`POST /api/connections`、`DELETE /api/connections/{id}`；连接配置保存在租户 `connections.json`
 
 ### MySQL / MariaDB
 

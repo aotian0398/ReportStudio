@@ -233,6 +233,28 @@
                   class="mb-2"
                 />
 
+                <div v-if="isDb && !isDerived && !isInline" class="span-2 rs-form-section">
+                  <div class="rs-form-section-title">{{ $t('数据库连接') }}</div>
+                  <div class="d-flex ga-2 align-center flex-wrap">
+                    <v-select
+                      v-model="form.connectionId"
+                      :items="connectionSelectOptions"
+                      item-title="title"
+                      item-value="value"
+                      :label="$t('选择已保存的连接（可选）')"
+                      variant="outlined"
+                      density="comfortable"
+                      hide-details
+                      class="flex-grow-1"
+                      @update:model-value="onConnectionChange"
+                    />
+                    <v-btn variant="outlined" prepend-icon="mdi-database-cog" @click="openConnections">{{ $t('管理连接') }}</v-btn>
+                  </div>
+                  <div class="text-caption rs-muted mt-1">
+                    {{ $t('同一数据库只需配置一次，多个数据源可共用；留空则在本数据源内直接填写连接信息。') }}
+                  </div>
+                </div>
+
                 <template v-if="form.type === 'excel'">
                   <v-text-field v-model.number="form.headerRow" :label="$t('表头行')" type="number" min="1" class="mb-2" />
 
@@ -537,6 +559,7 @@
                 </template>
 
                 <template v-else>
+                  <template v-if="!form.connectionId">
                   <div v-if="form.type === 'sqlite'" class="span-2">
                     <div class="text-body-2 mb-1">{{ $t('SQLite 数据库文件（相对 data 目录或绝对路径）') }}</div>
                     <div class="d-flex ga-2 align-center flex-wrap">
@@ -573,6 +596,11 @@
                     class="span-2 mb-2"
                     :placeholder="$t('留空时使用上方数据库文件路径')"
                   />
+                  </template>
+
+                  <v-alert v-if="form.connectionId && selectedConnection" type="info" variant="tonal" density="compact" class="span-2 mb-2">
+                    {{ $t('使用连接配置：{name}（{type}）', { name: selectedConnection.name, type: connectionTypeLabel(selectedConnection.type) }) }}
+                  </v-alert>
 
                   <div class="span-2 rs-form-section">
                     <div class="rs-form-section-title">{{ $t('数据库查询') }}</div>
@@ -990,6 +1018,103 @@
       </v-card>
     </v-dialog>
 
+    <v-dialog v-model="connectionDialog" max-width="980" persistent scrollable>
+      <v-card>
+        <v-card-title>
+          <div class="dialog-title-row">
+            <div>
+              {{ $t('管理数据库连接') }}
+              <div class="dialog-subtitle">{{ $t('一次配置连接字符串或 SQLite 文件，多个数据源可复用；修改连接会同步到引用它的数据源。') }}</div>
+            </div>
+            <v-btn variant="text" icon="mdi-close" size="small" @click="connectionDialog = false" />
+          </div>
+        </v-card-title>
+        <v-card-text>
+          <v-alert v-if="connectionError" type="error" variant="tonal" density="compact" class="mb-3">{{ connectionError }}</v-alert>
+          <v-alert v-if="connectionNotice" type="success" variant="tonal" density="compact" class="mb-3">{{ connectionNotice }}</v-alert>
+
+          <div class="d-flex align-center justify-space-between mb-2">
+            <div class="rs-form-section-title">{{ $t('已保存的连接') }}</div>
+            <v-btn size="small" variant="outlined" prepend-icon="mdi-plus" @click="newConnection">{{ $t('新增连接') }}</v-btn>
+          </div>
+          <v-alert v-if="!connections.length" type="info" variant="tonal" density="compact" class="mb-3">
+            {{ $t('还没有保存的连接配置。') }}
+          </v-alert>
+          <v-table v-else density="compact" class="mb-4">
+            <thead>
+              <tr>
+                <th>{{ $t('名称') }}</th>
+                <th style="width: 100px">{{ $t('类型') }}</th>
+                <th style="width: 100px">{{ $t('项目') }}</th>
+                <th>{{ $t('连接位置') }}</th>
+                <th style="width: 150px">{{ $t('操作') }}</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="conn in connections" :key="conn.id">
+                <td>
+                  <div>{{ conn.name }}</div>
+                  <div class="text-caption rs-muted"><span class="rs-code">{{ conn.id }}</span></div>
+                </td>
+                <td>{{ connectionTypeLabel(conn.type) }}</td>
+                <td>{{ conn.project || '默认项目' }}</td>
+                <td class="text-medium-emphasis">{{ connectionLocation(conn) }}</td>
+                <td>
+                  <div class="rs-row-actions">
+                    <v-btn size="small" variant="text" prepend-icon="mdi-pencil-outline" @click="editConnection(conn)">{{ $t('编辑') }}</v-btn>
+                    <v-btn size="small" variant="text" color="error" icon="mdi-delete-outline" :title="$t('删除')" @click="removeConnection(conn)" />
+                  </div>
+                </td>
+              </tr>
+            </tbody>
+          </v-table>
+
+          <v-divider class="mb-4" />
+          <div class="rs-form-section-title mb-2">
+            {{ connectionEditingVersion > 0 ? $t('编辑连接') : $t('新增连接') }}
+          </div>
+          <div class="rs-form-grid">
+            <v-text-field v-model="connectionForm.name" :label="$t('连接名称')" density="compact" variant="outlined" hide-details />
+            <v-text-field v-model="connectionForm.id" :label="$t('连接 ID（新建可留空）')" :disabled="connectionEditingVersion > 0" density="compact" variant="outlined" hide-details placeholder="conn_xxx" />
+            <v-select v-model="connectionForm.project" :items="projectChoices" :label="$t('所属项目')" density="compact" variant="outlined" hide-details />
+            <v-select v-model="connectionForm.type" :items="databaseTypeOptions" item-title="title" item-value="value" :label="$t('数据库类型')" density="compact" variant="outlined" hide-details />
+            <template v-if="connectionForm.type === 'sqlite'">
+              <div class="span-2">
+                <div class="d-flex ga-2 align-center flex-wrap">
+                  <v-text-field v-model="connectionForm.filePath" :label="$t('SQLite 数据库文件（相对 data 目录或绝对路径）')" density="compact" variant="outlined" hide-details class="flex-grow-1" placeholder="data/uploads/example.db" />
+                  <input ref="connectionFileInputRef" type="file" accept=".db,.sqlite,.sqlite3" style="display: none" @change="onConnectionFileSelected" />
+                  <v-btn variant="outlined" :loading="connectionUploading" prepend-icon="mdi-upload" @click="connectionFileInputRef?.click()">
+                    {{ connectionUploading ? $t('上传中…') : $t('上传 .db') }}
+                  </v-btn>
+                </div>
+              </div>
+            </template>
+            <v-textarea
+              v-model="connectionForm.connectionString"
+              :label="connectionForm.type === 'sqlite' ? $t('连接字符串（可选，高级；留空使用上方文件）') : $t('连接字符串')"
+              class="span-2"
+              rows="2"
+              density="compact"
+              variant="outlined"
+              hide-details
+              :placeholder="connectionForm.type === 'postgres'
+                ? 'Host=127.0.0.1;Port=5432;Database=mydb;Username=report;Password=***'
+                : connectionForm.type === 'mysql'
+                  ? 'Server=127.0.0.1;Port=3306;Database=mydb;User ID=root;Password=***;SslMode=None;AllowPublicKeyRetrieval=True'
+                  : ''"
+            />
+            <v-text-field v-model="connectionForm.description" :label="$t('说明（可选）')" class="span-2" density="compact" variant="outlined" hide-details />
+          </div>
+          <div class="d-flex ga-2 mt-3 flex-wrap">
+            <v-btn variant="outlined" prepend-icon="mdi-connection" :loading="connectionTesting" @click="testConnectionProfile">{{ $t('测试连接') }}</v-btn>
+            <v-spacer />
+            <v-btn variant="text" @click="connectionDialog = false">{{ $t('关闭') }}</v-btn>
+            <v-btn color="primary" prepend-icon="mdi-content-save-outline" :loading="connectionSaving" @click="saveConnection">{{ $t('保存连接') }}</v-btn>
+          </div>
+        </v-card-text>
+      </v-card>
+    </v-dialog>
+
     <FolderMoveDialog
       v-model="folderDialog"
       kind="datasource"
@@ -1015,6 +1140,18 @@ import { EXCEL_FOLDER_MAX_FILES, matchExcelFolderFiles } from '../lib/excelFolde
 import { dependentParameterNames, expandReferencedParameterNames, sortParametersForCascade } from '../lib/parameterDeps'
 import { useAuthStore } from '../stores/auth'
 
+type DatabaseConnection = {
+  id: string
+  name: string
+  project?: string
+  type: string
+  filePath?: string
+  connectionString?: string | null
+  description?: string | null
+  version?: number
+  updatedAt?: string
+}
+
 type DataSource = {
   id: string
   name: string
@@ -1025,6 +1162,7 @@ type DataSource = {
   extraFiles?: string[]
   filePattern?: string | null
   sourceFileNameColumn?: string | null
+  connectionId?: string | null
   connectionString?: string | null
   table?: string | null
   dbSql?: string | null
@@ -1112,6 +1250,7 @@ const form = ref<any>({
   filePath: '',
   extraFiles: [] as string[],
   sourceFileNameColumn: '',
+  connectionId: '',
   connectionString: '',
   table: '',
   dbSql: '',
@@ -1208,6 +1347,16 @@ const extraPathInput = ref('')
 const inspecting = ref(false)
 const testingConnection = ref(false)
 const fileInputRef = ref<HTMLInputElement | null>(null)
+const connections = ref<DatabaseConnection[]>([])
+const connectionDialog = ref(false)
+const connectionEditingVersion = ref(0)
+const connectionForm = ref<any>(emptyConnectionForm())
+const connectionError = ref('')
+const connectionNotice = ref('')
+const connectionSaving = ref(false)
+const connectionTesting = ref(false)
+const connectionUploading = ref(false)
+const connectionFileInputRef = ref<HTMLInputElement | null>(null)
 
 const isDerived = computed(() => form.value.type === 'derived')
 const isInline = computed(() => form.value.type === 'inline')
@@ -1263,6 +1412,56 @@ const inlineTypeOptions = computed(() => [
 const isSqlite = computed(() => form.value.type === 'sqlite')
 const isMySql = computed(() => form.value.type === 'mysql')
 const isPostgres = computed(() => form.value.type === 'postgres')
+const databaseTypeOptions = computed(() => {
+  const items = providers.value
+    .filter((provider) => provider.kind === 'database')
+    .map((provider) => ({ title: t(provider.displayName), value: provider.id }))
+  return items.length
+    ? items
+    : [
+        { title: t('MySQL / MariaDB'), value: 'mysql' },
+        { title: t('PostgreSQL'), value: 'postgres' },
+        { title: t('SQLite'), value: 'sqlite' },
+      ]
+})
+const connectionSelectOptions = computed(() => [
+  { title: t('自定义连接（直接填写）'), value: '' },
+  ...connections.value.map((connection) => ({
+    title: `${connection.name}（${connectionTypeLabel(connection.type)}${connection.project ? ' · ' + connection.project : ''}）`,
+    value: connection.id,
+  })),
+])
+const selectedConnection = computed(() =>
+  connections.value.find((connection) => connection.id === form.value.connectionId) || null,
+)
+const hasConnection = computed(() => !!selectedConnection.value)
+
+function emptyConnectionForm(project?: string) {
+  return {
+    id: '',
+    name: '',
+    project: project || '默认项目',
+    type: 'mysql',
+    filePath: '',
+    connectionString: '',
+    description: '',
+  }
+}
+
+function connectionTypeLabel(type: string) {
+  const provider = providers.value.find((item) => item.id === (type || '').toLowerCase())
+  if (provider) return t(provider.displayName)
+  if (type === 'mysql') return 'MySQL / MariaDB'
+  if (type === 'postgres') return 'PostgreSQL'
+  if (type === 'sqlite') return 'SQLite'
+  return type || t('数据库')
+}
+
+function connectionLocation(connection: DatabaseConnection) {
+  if (connection.type === 'sqlite' && !connection.connectionString)
+    return fileNameOnly(connection.filePath) || t('SQLite 数据库')
+  return t('连接字符串已配置')
+}
 
 /// Inputs offered for a derived source: every other datasource (cycles are rejected server-side).
 const derivedSourceOptions = computed(() =>
@@ -1588,11 +1787,14 @@ function sourceLocation(ds: DataSource): string {
 
 function sourceDetail(ds: DataSource): string {
   const type = sourceTypeOf(ds)
-  if (type === 'mysql') return ds.description || (ds.table ? t('表：{name}', { name: ds.table }) : t('MySQL 数据库'))
-  if (type === 'postgres') return ds.description || (ds.table ? t('表：{name}', { name: ds.table }) : t('PostgreSQL 数据库'))
+  const shared = ds.connectionId
+    ? t('连接：{name}', { name: connections.value.find((item) => item.id === ds.connectionId)?.name || ds.connectionId })
+    : ''
+  if (type === 'mysql') return [shared, ds.description || (ds.table ? t('表：{name}', { name: ds.table }) : t('MySQL 数据库'))].filter(Boolean).join(' · ')
+  if (type === 'postgres') return [shared, ds.description || (ds.table ? t('表：{name}', { name: ds.table }) : t('PostgreSQL 数据库'))].filter(Boolean).join(' · ')
   if (type === 'sqlite') {
     const target = ds.table ? t('表：{name}', { name: ds.table }) : ds.dbSql ? t('自定义查询 SQL') : ''
-    return [target, ds.description].filter(Boolean).join(' · ') || ds.filePath
+    return [shared, target, ds.description].filter(Boolean).join(' · ') || ds.filePath
   }
   if (type === 'derived') {
     return [ds.customSql ? t('SQL 派生') : t('未填写 SQL'), ds.description].filter(Boolean).join(' · ')
@@ -1610,6 +1812,7 @@ async function load() {
   try {
     const s = await apiFetch<any>('/api/state')
     datasources.value = s.datasources || []
+    connections.value = s.connections || []
     try {
       providers.value = await apiFetch<any[]>('/api/datasources/providers')
     } catch {
@@ -1626,6 +1829,7 @@ async function load() {
     setProjectNames([
       ...(s.projects || []).map((project: any) => project?.name ?? project),
       ...(s.datasources || []).map((source: any) => source.project || '默认项目'),
+      ...(s.connections || []).map((connection: any) => connection.project || '默认项目'),
     ])
   } catch (e: any) {
     error.value = e?.message || t('加载失败')
@@ -1654,6 +1858,7 @@ function openNew() {
     extraFiles: [],
     filePattern: '',
     sourceFileNameColumn: '',
+    connectionId: '',
     connectionString: '',
     table: '',
     dbSql: '',
@@ -1704,6 +1909,7 @@ function openEdit(ds: DataSource) {
     extraFiles: Array.isArray(ds.extraFiles) ? [...ds.extraFiles] : [],
     filePattern: ds.filePattern || '',
     sourceFileNameColumn: ds.sourceFileNameColumn || '',
+    connectionId: ds.connectionId || '',
     connectionString: ds.connectionString || '',
     table: ds.table || '',
     dbSql: ds.dbSql || '',
@@ -1756,9 +1962,21 @@ function openEdit(ds: DataSource) {
 function onTypeChange() {
   modalError.value = t('')
   modalInfo.value = ''
+  form.value.connectionId = ''
   sheets.value = []
   dbTables.value = []
   sourceColumns.value = []
+}
+
+function onConnectionChange(connectionId: string) {
+  const connection = connections.value.find((item) => item.id === connectionId)
+  if (!connection) return
+  form.value.type = connection.type
+  form.value.filePath = ''
+  form.value.connectionString = ''
+  dbTables.value = []
+  sourceColumns.value = []
+  modalInfo.value = ''
 }
 
 function baseDefinition(): any {
@@ -1771,6 +1989,7 @@ function baseDefinition(): any {
     extraFiles: (form.value.extraFiles || []).map((f: string) => f.trim()).filter(Boolean),
     filePattern: (form.value.filePattern || '').trim() || null,
     sourceFileNameColumn: (form.value.sourceFileNameColumn || '').trim() || null,
+    connectionId: isDb.value ? (form.value.connectionId || null) : null,
     connectionString: (form.value.connectionString || '').trim() || null,
     table: (form.value.table || '').trim() || null,
     dbSql: (form.value.dbSql || '').trim() || null,
@@ -2217,17 +2436,190 @@ async function previewFromForm() {
   }
 }
 
+async function refreshConnections() {
+  try {
+    connections.value = await apiFetch<DatabaseConnection[]>('/api/connections')
+  } catch {
+    // Keep the current list; the next state load refreshes it.
+  }
+}
+
+function openConnections() {
+  connectionError.value = ''
+  connectionNotice.value = ''
+  connectionEditingVersion.value = 0
+  connectionForm.value = emptyConnectionForm(form.value.project || '默认项目')
+  connectionDialog.value = true
+  void refreshConnections()
+}
+
+function newConnection() {
+  connectionError.value = ''
+  connectionNotice.value = ''
+  connectionEditingVersion.value = 0
+  connectionForm.value = emptyConnectionForm(form.value.project || '默认项目')
+}
+
+function editConnection(connection: DatabaseConnection) {
+  connectionError.value = ''
+  connectionNotice.value = ''
+  connectionEditingVersion.value = Number(connection.version) || 0
+  connectionForm.value = {
+    id: connection.id,
+    name: connection.name,
+    project: connection.project || '默认项目',
+    type: connection.type || 'mysql',
+    filePath: connection.filePath || '',
+    connectionString: connection.connectionString || '',
+    description: connection.description || '',
+  }
+}
+
+async function testConnectionProfile() {
+  connectionError.value = ''
+  connectionNotice.value = ''
+  if (!connectionForm.value.name?.trim()) {
+    connectionError.value = t('请填写连接名称')
+    return
+  }
+  if (!connectionForm.value.type) {
+    connectionError.value = t('请选择数据库类型')
+    return
+  }
+  if (connectionForm.value.type === 'sqlite' && !connectionForm.value.filePath?.trim() && !connectionForm.value.connectionString?.trim()) {
+    connectionError.value = t('请选择 SQLite 数据库文件或填写连接字符串')
+    return
+  }
+  if (connectionForm.value.type !== 'sqlite' && !connectionForm.value.connectionString?.trim()) {
+    connectionError.value = t('请填写连接字符串')
+    return
+  }
+  connectionTesting.value = true
+  try {
+    await apiFetch('/api/datasources/db/test', {
+      method: 'POST',
+      body: JSON.stringify({
+        definition: {
+          id: 'tmp_connection',
+          name: connectionForm.value.name.trim(),
+          project: connectionForm.value.project || '默认项目',
+          type: connectionForm.value.type,
+          filePath: (connectionForm.value.filePath || '').trim(),
+          connectionString: (connectionForm.value.connectionString || '').trim() || null,
+        },
+      }),
+    })
+    connectionNotice.value = t('连接测试成功。')
+  } catch (e: any) {
+    connectionError.value = e?.message || t('连接测试失败')
+  } finally {
+    connectionTesting.value = false
+  }
+}
+
+async function saveConnection() {
+  connectionError.value = ''
+  connectionNotice.value = ''
+  if (!connectionForm.value.name?.trim()) {
+    connectionError.value = t('请填写连接名称')
+    return
+  }
+  if (connectionForm.value.type === 'sqlite' && !connectionForm.value.filePath?.trim() && !connectionForm.value.connectionString?.trim()) {
+    connectionError.value = t('请选择 SQLite 数据库文件或填写连接字符串')
+    return
+  }
+  if (connectionForm.value.type !== 'sqlite' && !connectionForm.value.connectionString?.trim()) {
+    connectionError.value = t('请填写连接字符串')
+    return
+  }
+  connectionSaving.value = true
+  try {
+    const saved = await apiFetch<DatabaseConnection>('/api/connections', {
+      method: 'POST',
+      body: JSON.stringify({
+        id: connectionForm.value.id?.trim() || 'conn_' + Math.random().toString(36).slice(2, 10),
+        name: connectionForm.value.name.trim(),
+        project: (connectionForm.value.project || '默认项目').trim(),
+        type: connectionForm.value.type,
+        filePath: (connectionForm.value.filePath || '').trim(),
+        connectionString: (connectionForm.value.connectionString || '').trim() || null,
+        description: (connectionForm.value.description || '').trim() || null,
+        version: connectionEditingVersion.value,
+      }),
+    })
+    await refreshConnections()
+    form.value.connectionId = saved.id
+    form.value.type = saved.type
+    form.value.filePath = ''
+    form.value.connectionString = ''
+    connectionDialog.value = false
+    modalInfo.value = t('连接配置已保存')
+  } catch (e: any) {
+    connectionError.value = e?.message || t('保存连接失败')
+  } finally {
+    connectionSaving.value = false
+  }
+}
+
+async function removeConnection(connection: DatabaseConnection) {
+  if (!confirm(t('删除连接配置「{name}」？', { name: connection.name }))) return
+  connectionError.value = ''
+  connectionNotice.value = ''
+  try {
+    await apiFetch(`/api/connections/${encodeURIComponent(connection.id)}`, { method: 'DELETE' })
+    if (form.value.connectionId === connection.id) {
+      form.value.connectionId = ''
+      form.value.filePath = ''
+      form.value.connectionString = ''
+    }
+    await refreshConnections()
+    connectionNotice.value = t('连接配置已删除')
+  } catch (e: any) {
+    connectionError.value = e?.message || t('删除连接失败')
+  }
+}
+
+async function onConnectionFileSelected(e: Event) {
+  const input = e.target as HTMLInputElement
+  const file = input.files?.[0]
+  if (!file) return
+  connectionUploading.value = true
+  connectionError.value = ''
+  try {
+    const fd = new FormData()
+    fd.append('file', file)
+    const res = await fetch('/api/uploads', {
+      method: 'POST',
+      body: fd,
+      credentials: 'include',
+      headers: { 'Accept-Language': locale.value },
+    })
+    const text = await res.text()
+    let data: any = null
+    try { data = text ? JSON.parse(text) : null } catch { data = text }
+    if (!res.ok) throw new Error((data && (data.error || data.message)) || t('上传失败: {status}', { status: res.status }))
+    connectionForm.value.filePath = data.path
+    connectionForm.value.type = 'sqlite'
+    if (!connectionForm.value.name?.trim()) connectionForm.value.name = file.name.replace(/\.[^.]+$/, '')
+  } catch (e: any) {
+    connectionError.value = e?.message || t('上传失败')
+  } finally {
+    connectionUploading.value = false
+    input.value = ''
+  }
+}
+
 async function doInspect() {
   if (isDb.value) {
-    if (isMySql.value && !form.value.connectionString?.trim()) {
+    if (!hasConnection.value && isMySql.value && !form.value.connectionString?.trim()) {
       modalError.value = t('请先填写 MySQL 连接字符串')
       return
     }
-    if (isPostgres.value && !form.value.connectionString?.trim()) {
+    if (!hasConnection.value && isPostgres.value && !form.value.connectionString?.trim()) {
       modalError.value = t('请先填写 PostgreSQL 连接字符串')
       return
     }
-    if (isSqlite.value && !form.value.filePath?.trim() && !form.value.connectionString?.trim()) {
+    if (!hasConnection.value && isSqlite.value && !form.value.filePath?.trim() && !form.value.connectionString?.trim()) {
       modalError.value = t('请先选择 SQLite 数据库文件或填写连接字符串')
       return
     }
@@ -2281,15 +2673,15 @@ async function doInspect() {
 
 async function testConnection() {
   if (!isDb.value) return
-  if (isMySql.value && !form.value.connectionString?.trim()) {
+  if (!hasConnection.value && isMySql.value && !form.value.connectionString?.trim()) {
     modalError.value = t('请先填写 MySQL 连接字符串')
     return
   }
-  if (isPostgres.value && !form.value.connectionString?.trim()) {
+  if (!hasConnection.value && isPostgres.value && !form.value.connectionString?.trim()) {
     modalError.value = t('请先填写 PostgreSQL 连接字符串')
     return
   }
-  if (isSqlite.value && !form.value.filePath?.trim() && !form.value.connectionString?.trim()) {
+  if (!hasConnection.value && isSqlite.value && !form.value.filePath?.trim() && !form.value.connectionString?.trim()) {
     modalError.value = t('请先选择 SQLite 数据库文件或填写连接字符串')
     return
   }
@@ -2358,15 +2750,15 @@ async function save() {
       return
     }
   } else {
-    if (isMySql.value && !form.value.connectionString?.trim()) {
+    if (!hasConnection.value && isMySql.value && !form.value.connectionString?.trim()) {
       modalError.value = t('请填写 MySQL 连接字符串')
       return
     }
-    if (isPostgres.value && !form.value.connectionString?.trim()) {
+    if (!hasConnection.value && isPostgres.value && !form.value.connectionString?.trim()) {
       modalError.value = t('请填写 PostgreSQL 连接字符串')
       return
     }
-    if (isSqlite.value && !form.value.filePath?.trim() && !form.value.connectionString?.trim()) {
+    if (!hasConnection.value && isSqlite.value && !form.value.filePath?.trim() && !form.value.connectionString?.trim()) {
       modalError.value = t('请选择 SQLite 数据库文件或填写连接字符串')
       return
     }

@@ -144,6 +144,7 @@ public static class ApiEndpoints
             {
                 tenant = new { id = context.Tenant!.Id, name = context.Tenant.Name },
                 datasources = context.Store.DataSources,
+                connections = context.Store.DatabaseConnections,
                 metrics = context.Store.Metrics,
                 tables = context.Store.Tables,
                 tableLayouts = context.Store.TableLayouts,
@@ -356,6 +357,43 @@ public static class ApiEndpoints
         api.MapDelete("/parameters/{id}", (string id, ReportStore store) =>
             store.DeleteParameter(id) ? Results.NoContent() : Results.NotFound(new { error = "参数不存在" }));
 
+        // ------------------------------------------------------------ database connections
+
+        api.MapGet("/connections", (ReportStore store) => Results.Ok(store.DatabaseConnections));
+
+        api.MapPost("/connections", (DatabaseConnection input, ReportStore store, AppPaths paths) =>
+        {
+            var error = ValidateConnection(input, paths);
+            if (error is not null) return Results.BadRequest(new { error });
+            if (input.Version == 0 && store.DatabaseConnections.Any(item =>
+                    string.Equals(item.Id, input.Id, StringComparison.OrdinalIgnoreCase)))
+                return Results.BadRequest(new { error = "连接 ID 已存在，请更换 ID" });
+            try
+            {
+                var saved = store.Save(input);
+                UpdateReferencingSources(store, saved);
+                return Results.Ok(saved);
+            }
+            catch (InvalidOperationException ex)
+            {
+                return Results.BadRequest(new { error = ex.Message });
+            }
+        });
+
+        api.MapDelete("/connections/{id}", (string id, ReportStore store) =>
+        {
+            var users = store.DataSources.Count(source =>
+                string.Equals(source.ConnectionId, id, StringComparison.OrdinalIgnoreCase));
+            if (users > 0)
+                return Results.BadRequest(new
+                {
+                    error = $"仍有 {users} 个数据源引用该连接配置，请先修改或删除这些数据源。"
+                });
+            return store.DeleteConnection(id)
+                ? Results.Ok(new { removed = 1 })
+                : Results.NotFound(new { error = "连接配置不存在" });
+        });
+
         // ------------------------------------------------------------ data sources
 
         api.MapGet("/datasources", (ReportStore store) => Results.Ok(store.DataSources));
@@ -383,6 +421,7 @@ public static class ApiEndpoints
                 // everything, so file / database settings and post-processing are ignored.
                 input.FilePath = "";
                 input.ExtraFiles = new List<string>();
+                input.ConnectionId = null;
                 input.ConnectionString = null;
                 input.Table = null;
                 input.DbSql = null;
@@ -400,6 +439,7 @@ public static class ApiEndpoints
                 // standalone SQL script) are the whole definition.
                 input.FilePath = "";
                 input.ExtraFiles = new List<string>();
+                input.ConnectionId = null;
                 input.ConnectionString = null;
                 input.Table = null;
                 input.DbSql = null;
@@ -1332,6 +1372,22 @@ public static class ApiEndpoints
         var type = NormalizeSourceType(input.Type);
         input.Type = type;
 
+        input.ConnectionId = string.IsNullOrWhiteSpace(input.ConnectionId) ? null : input.ConnectionId!.Trim();
+        DatabaseConnection? sharedConnection = null;
+        if (input.ConnectionId is not null)
+        {
+            sharedConnection = store.DatabaseConnections.FirstOrDefault(item =>
+                string.Equals(item.Id, input.ConnectionId, StringComparison.OrdinalIgnoreCase));
+            if (sharedConnection is null) return $"数据库连接不存在：{input.ConnectionId}";
+            var connectionType = NormalizeSourceType(sharedConnection.Type);
+            if (!ReportStudio.Data.Providers.DataSourceProviders.IsDatabase(connectionType))
+                return "所选数据库连接配置类型无效";
+            input.Type = connectionType;
+            type = connectionType;
+            input.FilePath = "";
+            input.ConnectionString = null;
+        }
+
         input.RowSecurity = (input.RowSecurity ?? new List<RowSecurityRule>())
             .Where(rule => rule is not null)
             .Select(rule => new RowSecurityRule
@@ -1472,7 +1528,7 @@ public static class ApiEndpoints
 
         if (type == "sqlite")
         {
-            if (string.IsNullOrWhiteSpace(input.ConnectionString))
+            if (sharedConnection is null && string.IsNullOrWhiteSpace(input.ConnectionString))
             {
                 if (string.IsNullOrWhiteSpace(input.FilePath)) return "请选择 SQLite 数据库文件";
                 string dbPath;
@@ -1488,11 +1544,13 @@ public static class ApiEndpoints
         }
         else if (type == "mysql")
         {
-            if (string.IsNullOrWhiteSpace(input.ConnectionString)) return "请填写 MySQL 连接字符串";
+            if (sharedConnection is null && string.IsNullOrWhiteSpace(input.ConnectionString))
+                return "请填写 MySQL 连接字符串";
         }
         else if (type == "postgres")
         {
-            if (string.IsNullOrWhiteSpace(input.ConnectionString)) return "请填写 PostgreSQL 连接字符串";
+            if (sharedConnection is null && string.IsNullOrWhiteSpace(input.ConnectionString))
+                return "请填写 PostgreSQL 连接字符串";
         }
         else
         {
@@ -1521,6 +1579,62 @@ public static class ApiEndpoints
             catch (Exception ex) { return ex.Message; }
         }
         return null;
+    }
+
+    /// <summary>Validates a reusable database connection profile.</summary>
+    private static string? ValidateConnection(DatabaseConnection input, AppPaths paths)
+    {
+        input.Id = (input.Id ?? "").Trim();
+        if (input.Id.Length == 0) input.Id = "conn_" + Guid.NewGuid().ToString("N")[..8];
+        else if (!IdPattern.IsMatch(input.Id))
+            return "连接 ID 只能包含字母、数字、下划线和短横线（1-64 位）";
+        input.Name = (input.Name ?? "").Trim();
+        if (input.Name.Length == 0) return "请填写连接名称";
+        if (input.Name.Length > 80) return "连接名称最多 80 个字符";
+        input.Type = NormalizeSourceType(input.Type);
+        var provider = ReportStudio.Data.Providers.DataSourceProviders.FindDatabase(input.Type);
+        if (provider is null) return "连接类型必须是数据库（MySQL / PostgreSQL / SQLite 等）";
+        input.Project = ProjectDefaults.Normalize(input.Project);
+        input.FilePath = (input.FilePath ?? "").Trim();
+        input.ConnectionString = string.IsNullOrWhiteSpace(input.ConnectionString)
+            ? null
+            : input.ConnectionString!.Trim();
+        input.Description = string.IsNullOrWhiteSpace(input.Description) ? null : input.Description!.Trim();
+        if (input.Type == "sqlite")
+        {
+            if (input.ConnectionString is null)
+            {
+                if (input.FilePath.Length == 0) return "请选择 SQLite 数据库文件或填写连接字符串";
+                string dbPath;
+                try { dbPath = paths.Resolve(input.FilePath); }
+                catch (Exception ex) { return ex.Message; }
+                if (!File.Exists(dbPath)) return $"文件不存在：{input.FilePath}";
+                var ext = Path.GetExtension(dbPath);
+                if (!ext.Equals(".db", StringComparison.OrdinalIgnoreCase) &&
+                    !ext.Equals(".sqlite", StringComparison.OrdinalIgnoreCase) &&
+                    !ext.Equals(".sqlite3", StringComparison.OrdinalIgnoreCase))
+                    return "SQLite 数据库仅支持 .db / .sqlite / .sqlite3 文件";
+            }
+        }
+        else if (input.ConnectionString is null)
+        {
+            return $"请填写 {provider.DisplayName} 连接字符串";
+        }
+        return null;
+    }
+
+    /// <summary>Keeps referencing datasources in sync when a shared connection changes type/endpoint.</summary>
+    private static void UpdateReferencingSources(ReportStore store, DatabaseConnection connection)
+    {
+        foreach (var source in store.DataSources
+                     .Where(item => string.Equals(item.ConnectionId, connection.Id, StringComparison.OrdinalIgnoreCase))
+                     .ToList())
+        {
+            source.Type = connection.Type;
+            source.FilePath = "";
+            source.ConnectionString = null;
+            store.Save(source);
+        }
     }
 
     /// <summary>
