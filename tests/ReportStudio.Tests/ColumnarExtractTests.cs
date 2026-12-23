@@ -478,6 +478,55 @@ public class ColumnarExtractTests
     }
 
     [Fact]
+    public void Table_plan_describes_source_sql_extract_and_legacy_paths()
+    {
+        using var env = new TestEnv();
+        var source = Source(env);
+        env.Store.DataSources.Add(source);
+        env.Store.DataSources.Add(SourceMeta(env));
+        var xlsx = new XlsxService(env.Files, env.Store, null, env.Paths);
+        var engine = new TableEngine(env.Store, xlsx);
+
+        var direct = engine.DescribePlan(GroupedTable());
+        Assert.Equal("source-sql", direct.Mode);
+        Assert.Contains("GROUP BY", direct.Sql);
+        Assert.Contains("ds_columnar", direct.Sources);
+
+        var withExpression = GroupedTable();
+        withExpression.Columns.Add(new TableColumn
+        {
+            Name = "双倍数量", Kind = "expression", Expression = "[数量合计] * 2"
+        });
+        var extract = engine.DescribePlan(withExpression);
+        Assert.Equal("parquet-extract", extract.Mode);
+        Assert.Contains("ds_columnar", extract.Sources);
+
+        var joinTable = new TableDefinition
+        {
+            Id = "tbl_plan_join",
+            Name = "JOIN计划",
+            Project = "默认项目",
+            SourceId = "ds_columnar",
+            GroupBy = "ds_columnar.company",
+            Columns = { new TableColumn { Name = "数量合计", Kind = "agg", Agg = "sum", Field = "ds_columnar.qty" } },
+            Joins =
+            {
+                new TableJoin
+                {
+                    Kind = "datasource", SourceId = "ds_meta", Type = "left", Alias = "ds_meta",
+                    On = { new JoinField { Left = "ds_columnar.company", Right = "ds_meta.company" } }
+                }
+            }
+        };
+        var joinPlan = engine.DescribePlan(joinTable);
+        Assert.Equal("parquet-extract", joinPlan.Mode);
+        Assert.Equal(new[] { "ds_columnar", "ds_meta" }, joinPlan.Sources);
+
+        var sqlTable = new TableDefinition { Id = "tbl_plan_sql", Name = "SQL", Sql = "SELECT 1 AS x" };
+        Assert.Equal("legacy-memory", engine.DescribePlan(sqlTable).Mode);
+    }
+
+    [Fact]
     public void Extract_to_parquet_streams_source_rows_and_reports_schema()
     {
         using var env = new TestEnv();

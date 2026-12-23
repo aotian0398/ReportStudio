@@ -566,6 +566,15 @@ FROM (SELECT * FROM (SELECT * FROM "sales") AS __rs_src
 - `POST /api/extracts/prewarm` 按项目为支持的数据库来源创建缺失的默认参数抽取；抽取缓存页提供「预热全部」
 - `Extracts:PrewarmIntervalMinutes`（默认 0 关闭）启用后台定时刷新，`Extracts:PrewarmInitialDelaySeconds`（默认 30）控制首次延迟
 
+### 表格执行计划
+
+表格预览弹窗提供「执行计划」（`POST /api/tables/plan`，请求体为 `{ table, params }`），不执行重查询即可返回：
+
+- `mode`：`source-sql`（源库直接 SQL 下推）/ `parquet-extract`（Parquet 列式抽取 + 受控 DuckDB）/ `legacy-memory`（原有内存路径）
+- `summary`、`sources`（参与来源）
+- `sql`（源库直接下推 SQL）
+- `notes`（未直接下推的原因 / 首次访问生成抽取的说明）
+
 ### 读取与安全
 
 - 数据库数据会读入内存中的 DuckDB，之后的列选择、行过滤、度量和表格计算与 Excel 数据源完全一致。

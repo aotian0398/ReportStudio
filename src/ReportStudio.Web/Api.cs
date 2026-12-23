@@ -862,6 +862,18 @@ public static class ApiEndpoints
             }
         });
 
+        api.MapPost("/tables/plan", (TableTestRequest request, TableEngine engine) =>
+        {
+            try
+            {
+                return Results.Ok(engine.DescribePlan(request.Table, request.Params));
+            }
+            catch (Exception ex)
+            {
+                return Results.BadRequest(new { error = ReportStudio.Tables.TableEngine.DescribeError(ex) });
+            }
+        });
+
         api.MapPost("/tables/test", (TableTestRequest request, TableEngine engine) =>
         {
             try

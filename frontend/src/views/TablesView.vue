@@ -119,8 +119,20 @@
           <div v-else-if="previewData">
             <div class="d-flex align-center justify-between flex-wrap ga-2 mb-3">
               <span class="rs-count"> {{ $t('共') }} <b>{{ previewData.totalRows ?? 0 }}</b> {{ $t('行，当前显示前') }} <b>{{ (previewData.rows || []).length }}</b> {{ $t('行') }} </span>
-              <v-chip size="x-small" variant="tonal" color="primary">{{ (previewData.columns || []).length }} {{ $t('列') }}</v-chip>
+              <div class="d-flex ga-2 align-center">
+                <v-btn size="small" variant="tonal" prepend-icon="mdi-family-tree" :loading="planLoading" @click="loadPlan">{{ $t('执行计划') }}</v-btn>
+                <v-chip size="x-small" variant="tonal" color="primary">{{ (previewData.columns || []).length }} {{ $t('列') }}</v-chip>
+              </div>
             </div>
+            <v-alert v-if="previewPlan" type="info" variant="tonal" density="compact" class="mb-3">
+              <div><b>{{ $t('执行模式') }}：</b>{{ planModeLabel(previewPlan.mode) }}</div>
+              <div>{{ previewPlan.summary }}</div>
+              <div v-if="previewPlan.sources && previewPlan.sources.length"><b>{{ $t('来源') }}：</b>{{ previewPlan.sources.join('、') }}</div>
+              <ul v-if="previewPlan.notes && previewPlan.notes.length" style="margin: 4px 0 0; padding-left: 18px; font-size: 12px">
+                <li v-for="(note, ni) in previewPlan.notes" :key="ni">{{ note }}</li>
+              </ul>
+              <pre v-if="previewPlan.sql" style="white-space: pre-wrap; word-break: break-word; font-size: 11px; margin: 6px 0 0">{{ previewPlan.sql }}</pre>
+            </v-alert>
             <div class="preview-scroll">
               <v-table density="compact" class="preview-table">
                 <thead>
@@ -818,6 +830,8 @@ const previewLoading = ref(false)
 const previewError = ref('')
 const previewTitle = ref('')
 const previewData = ref<any>(null)
+const previewPlan = ref<any>(null)
+const planLoading = ref(false)
 
 const form = ref<any>({
   id: '',
@@ -1430,6 +1444,27 @@ async function exportPreview(format: 'xlsx' | 'csv') {
   }
 }
 
+function planModeLabel(mode: string) {
+  if (mode === 'source-sql') return tr('源库 SQL 下推')
+  if (mode === 'parquet-extract') return tr('Parquet 列式抽取')
+  return tr('内存回退')
+}
+
+async function loadPlan() {
+  if (!previewTable.value) return
+  planLoading.value = true
+  try {
+    previewPlan.value = await apiFetch<any>('/api/tables/plan', {
+      method: 'POST',
+      body: JSON.stringify({ table: previewTable.value, params: {} }),
+    })
+  } catch (e: any) {
+    previewPlan.value = { mode: 'legacy-memory', summary: e?.message || tr('执行计划查询失败'), notes: [] }
+  } finally {
+    planLoading.value = false
+  }
+}
+
 async function preview(t: any) {
   previewTable.value = t
   previewTitle.value = t && typeof t === 'object' ? t.name || t.id || tr('表格') : String(t || tr('表格'))
@@ -1437,6 +1472,7 @@ async function preview(t: any) {
   previewLoading.value = true
   previewError.value = ''
   previewData.value = null
+  previewPlan.value = null
   try {
     const res = await apiFetch<any>('/api/tables/test', {
       method: 'POST',

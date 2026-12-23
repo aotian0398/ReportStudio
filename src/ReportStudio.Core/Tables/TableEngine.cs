@@ -579,6 +579,118 @@ public sealed class TableEngine
         return false;
     }
 
+    /// <summary>
+    /// Describes the expected execution path without executing any heavy query. Used by the
+    /// table preview UI / diagnostics; it never creates extracts or reads source data.
+    /// </summary>
+    public TableExecutionPlan DescribePlan(TableDefinition definition,
+        IReadOnlyDictionary<string, string>? parameters = null, SnapshotContext? snapshots = null)
+    {
+        parameters = _store.EffectiveParameters(definition.Project, parameters);
+        var plan = new TableExecutionPlan();
+        if (definition.IsSql)
+        {
+            plan.Summary = "手写 SQL 表格：在 DuckDB 会话中执行，不进入结构化下推";
+            plan.Notes.Add("表格使用手写 SQL；SQL 仍受 SqlGuard 与会话外部访问限制。");
+            return plan;
+        }
+        if (IsTableKind(definition.SourceKind))
+        {
+            plan.Summary = "主来源为表格：沿用原有递归加载路径";
+            plan.Notes.Add("结构化下推目前只支持数据库数据源作为主来源。");
+            return plan;
+        }
+        var source = _store.DataSources.FirstOrDefault(item =>
+            string.Equals(item.Id, definition.SourceId, StringComparison.OrdinalIgnoreCase));
+        if (source is null)
+        {
+            plan.Summary = "数据源不存在或无法识别";
+            return plan;
+        }
+        plan.Sources.Add(source.Id);
+        var joins = (definition.Joins ?? new List<TableJoin>())
+            .Where(join => join is not null && !string.IsNullOrWhiteSpace(join.SourceId)).ToList();
+        foreach (var join in joins)
+            if (!string.IsNullOrWhiteSpace(join.SourceId)) plan.Sources.Add(join.SourceId.Trim());
+
+        if (!source.IsDatabase)
+        {
+            plan.Summary = "非数据库来源：沿用原有内存读取路径";
+            plan.Notes.Add("Excel / 派生 / 手填等来源不在 Parquet 抽取范围。");
+            return plan;
+        }
+
+        var types = _store.ParameterTypes(source.Project);
+        var optional = _store.OptionalParameterNames(source.Project);
+        if (string.IsNullOrWhiteSpace(source.CustomSql) && joins.Count == 0 &&
+            !DatabaseSourceReader.CanPushDownAllFilters(source, parameters, types, optional))
+            plan.Notes.Add("数据源行筛选无法全部下推，无法使用源库 SQL 下推。");
+        else if (string.IsNullOrWhiteSpace(source.CustomSql) && joins.Count == 0)
+        {
+            var built = DatabaseTablePushdown.TryBuild(source, definition, parameters,
+                types, optional, _store.ParameterTypes(definition.Project),
+                _store.OptionalParameterNames(definition.Project), _xlsx.RowSecurityClauses(source));
+            if (built is not null)
+            {
+                plan.Mode = "source-sql";
+                plan.Summary = "单数据库来源直接下推：WHERE / GROUP BY / 聚合 / ORDER BY / LIMIT 在源库执行";
+                plan.Sql = built.Sql;
+                return plan;
+            }
+            plan.Notes.Add("表格含关联 / 表达式列 / 快照对比，或当前筛选与聚合无法安全翻译成源库方言。");
+        }
+        else if (joins.Count > 0)
+        {
+            plan.Notes.Add("表格包含多来源 JOIN；每个数据库来源需要先生成 Parquet 抽取。");
+        }
+        if (joins.Count == 0 && !string.IsNullOrWhiteSpace(source.CustomSql))
+            plan.Notes.Add("数据源含自定义 SQL：首次访问物化后处理结果并禁用会话外部文件访问后执行。");
+
+        if (XlsxService.CanMaterializeDatabaseSource(source) &&
+            (joins.Count == 0 || (string.IsNullOrWhiteSpace(source.CustomSql) &&
+                joins.All(join => string.IsNullOrWhiteSpace(join.SourceId) ||
+                    _store.DataSources.FirstOrDefault(item =>
+                        string.Equals(item.Id, join.SourceId.Trim(), StringComparison.OrdinalIgnoreCase)) is { IsDatabase: true } joinSource &&
+                    string.IsNullOrWhiteSpace(joinSource.CustomSql)))))
+        {
+            if (joins.Count == 0 && !DatabaseSourceReader.CanPushDownAllFilters(source, parameters, types, optional))
+            {
+                plan.Summary = "沿用原有内存读取路径（源筛选无法全部下推）";
+                return plan;
+            }
+            var materializable = true;
+            if (joins.Count > 0)
+            {
+                foreach (var join in joins)
+                {
+                    if (IsTableKind(join.Kind)) { materializable = false; break; }
+                    var joinSource = _store.DataSources.FirstOrDefault(item =>
+                        string.Equals(item.Id, join.SourceId.Trim(), StringComparison.OrdinalIgnoreCase));
+                    if (joinSource is null || !joinSource.IsDatabase ||
+                        !DatabaseSourceReader.CanPushDownAllFilters(joinSource, parameters,
+                            _store.ParameterTypes(joinSource.Project), _store.OptionalParameterNames(joinSource.Project)))
+                    {
+                        materializable = false;
+                        break;
+                    }
+                }
+                if (!materializable)
+                {
+                    plan.Summary = "沿用原有内存读取路径（JOIN 来源或筛选不支持抽取）";
+                    return plan;
+                }
+            }
+            plan.Mode = "parquet-extract";
+            plan.Summary = "Parquet 列式抽取 + 受控 DuckDB：首次访问按来源生成 ZSTD Parquet，后续复用";
+            plan.Notes.Add("原始行不经过 C# TableData 全量加载；实际耗时取决于是否已存在抽取缓存。");
+            return plan;
+        }
+
+        plan.Summary = "沿用原有内存读取路径";
+        plan.Notes.Add("数据源当前配置不满足抽取条件。");
+        return plan;
+    }
+
     private TableData BuildStructured(TableDefinition definition, DuckDbSession db, IReadOnlyDictionary<string, string>? parameters,
         SnapshotContext? snapshots, HashSet<string> tablePath, out IReadOnlyDictionary<string, double>? hiddenTotals)
     {
