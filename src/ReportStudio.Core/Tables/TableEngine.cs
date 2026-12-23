@@ -539,6 +539,16 @@ public sealed class TableEngine
                     {
                         var columnar = _xlsx.QueryDatabaseColumnar(source, built.Sql, schema);
                         columnar.Name = definition.Name;
+                        // The regular path pins query-produced totals rows (合计 / total ...).
+                        // Preserve that behavior before exposing the columnar result.
+                        if (HasDetectedTotalRow(columnar))
+                        {
+                            var table = columnar.ToTableData();
+                            table.Name = definition.Name;
+                            ApplyDefaultNumberFormat(table, definition);
+                            PinDetectedTotalRows(table);
+                            return ColumnarTable.FromTableData(table);
+                        }
                         return columnar;
                     }
                     catch
@@ -549,6 +559,24 @@ public sealed class TableEngine
             }
         }
         return ColumnarTable.FromTableData(Build(definition, db, parameters, snapshots));
+    }
+
+    private static bool HasDetectedTotalRow(ColumnarTable table)
+    {
+        foreach (var batch in table.Batches)
+        {
+            for (var r = 0; r < batch.RowCount; r++)
+            {
+                var columns = Math.Min(4, batch.Columns.Count);
+                for (var c = 0; c < columns; c++)
+                {
+                    if (batch.Columns[c].GetValue(r) is not string text) continue;
+                    var normalized = new string(text.Where(ch => !char.IsWhiteSpace(ch)).ToArray()).ToLowerInvariant();
+                    if (DetectedTotalLabels.Contains(normalized)) return true;
+                }
+            }
+        }
+        return false;
     }
 
     private TableData BuildStructured(TableDefinition definition, DuckDbSession db, IReadOnlyDictionary<string, string>? parameters,

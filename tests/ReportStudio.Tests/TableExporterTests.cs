@@ -92,6 +92,33 @@ public sealed class TableExporterTests
     }
 
     [Fact]
+    public void Columnar_export_formats_values_and_keeps_summary_bold()
+    {
+        var table = SampleTable();
+        table.Rows.Add(new object?[] { "合计", 5d, new DateTime(2026, 1, 7), null });
+        table.SummaryRowIndex = 2;
+        table.SummaryRowBold = true;
+        var columnar = ColumnarTable.FromTableData(table);
+
+        var bytes = TableExporter.ToXlsx(columnar, "列式导出");
+        using var workbook = new XLWorkbook(new MemoryStream(bytes));
+        var sheet = workbook.Worksheet(1);
+        Assert.Equal("名称", sheet.Cell(1, 1).GetString());
+        Assert.Equal(2d, sheet.Cell(2, 2).GetDouble());
+        Assert.Equal("#,##0.00", sheet.Cell(2, 2).Style.NumberFormat.Format);
+        Assert.True(sheet.Cell(4, 1).Style.Font.Bold);
+        Assert.False(sheet.Cell(2, 1).Style.Font.Bold);
+
+        var csv = TableExporter.ToCsv(columnar);
+        Assert.Equal(new byte[] { 0xEF, 0xBB, 0xBF }, csv.Take(3).ToArray());
+        var text = Encoding.UTF8.GetString(csv);
+        Assert.StartsWith("\uFEFF名称,数量,日期,标记", text);
+        Assert.Contains("2.00", text);
+        Assert.Contains("2026-02-06", text);
+        Assert.Contains("合计,5.00,2026-01-07,", text);
+    }
+
+    [Fact]
     public void Worksheet_name_is_sanitised_and_shortened()
     {
         var bytes = TableExporter.ToXlsx(SampleTable(), "2026/10: 汇总 [草稿] 这个名称明显超过了三十一个字符的限制");

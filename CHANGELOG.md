@@ -6,6 +6,8 @@
 
 ### Added
 
+- 列式消费者迁移（导出）：`TableExporter` 新增 `ColumnarTable` 的 CSV / XLSX 导出重载，`TableExporter` 与 `ColumnarTable` 保留 warnings / summaryRowIndex / summaryRowBold；`/api/tables/export` 改用 `TableEngine.BuildColumnar`，`/api/datasources/export` 改用 `XlsxService.ReadColumnar`，直接消费列式批处理结果；直接下推列式结果包含合计标签时自动回退常规合计固定逻辑。新增列式导出与汇总行加粗测试。
+
 - DuckDB 运行限制与诊断：`DuckDb:MemoryLimitMb`、`QueryTimeoutSeconds`、`TempDirectory` 为所有会话设置内存上限 / 命令超时 / 溢写目录；`SlowQueryThresholdMs` + `SlowLogPath` 输出 JSON Lines 慢查询日志（含 SQL / 耗时 / 行数 / 错误）；`DuckDbRuntime` 维护最近查询环形诊断记录；`.duckdb-tmp` 溢写由清理任务回收。
 - 抽取预热：`POST /api/extracts/prewarm` 按项目为支持的数据库来源创建缺失的默认参数抽取；抽取缓存页新增「预热全部」按钮；后台 `ExtractPrewarmService` 由 `Extracts:PrewarmIntervalMinutes`（默认 0 关闭）启用定时刷新与 `Extracts:PrewarmInitialDelaySeconds` 初始延迟。
 

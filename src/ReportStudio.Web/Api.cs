@@ -580,13 +580,14 @@ public static class ApiEndpoints
             ApplyStoredRowSecurity(request.Definition, store, http, security);
             try
             {
-                if (!TryExportRows(xlsx.Read(request.Definition, request.Params), out var table, out var sizeError))
-                    return Results.BadRequest(new { error = sizeError! });
+                var columnar = xlsx.ReadColumnar(request.Definition, request.Params);
+                if (!TryExportRows(columnar, out var rowsError))
+                    return Results.BadRequest(new { error = rowsError! });
 
                 var displayName = string.IsNullOrWhiteSpace(request.Definition.Name) ? "datasource" : request.Definition.Name;
                 var bytes = format == "csv"
-                    ? TableExporter.ToCsv(table!)
-                    : TableExporter.ToXlsx(table!, displayName);
+                    ? TableExporter.ToCsv(columnar)
+                    : TableExporter.ToXlsx(columnar, displayName);
                 return Results.File(bytes, contentType, SafeFileName(displayName) + extension);
             }
             catch (Exception ex)
@@ -845,13 +846,14 @@ public static class ApiEndpoints
             try
             {
                 using var db = new DuckDbSession();
-                if (!TryExportRows(engine.Build(request.Table, db, request.Params), out var table, out var sizeError))
-                    return Results.BadRequest(new { error = sizeError! });
+                var columnar = engine.BuildColumnar(request.Table, db, request.Params);
+                if (!TryExportRows(columnar, out var rowsError))
+                    return Results.BadRequest(new { error = rowsError! });
 
                 var displayName = string.IsNullOrWhiteSpace(request.Table.Name) ? "table" : request.Table.Name;
                 var bytes = format == "csv"
-                    ? TableExporter.ToCsv(table!)
-                    : TableExporter.ToXlsx(table!, displayName);
+                    ? TableExporter.ToCsv(columnar)
+                    : TableExporter.ToXlsx(columnar, displayName);
                 return Results.File(bytes, contentType, SafeFileName(displayName) + extension);
             }
             catch (Exception ex)
@@ -1110,14 +1112,11 @@ public static class ApiEndpoints
     }
 
     /// <summary>Exports are built in memory; refuse huge results instead of exhausting the process.</summary>
-    private static bool TryExportRows(TableData table, out TableData? result, out string? error)
+    private static bool TryExportRows(ColumnarTable table, out string? error)
     {
-        result = table;
         error = null;
-        if (table.Rows.Count <= TableExporter.MaxRows) return true;
-
-        result = null;
-        error = $"数据量太大（{table.Rows.Count} 行），请先筛选后再导出（上限 {TableExporter.MaxRows} 行）";
+        if (table.RowCount <= TableExporter.MaxRows) return true;
+        error = $"数据量太大（{table.RowCount} 行），请先筛选后再导出（上限 {TableExporter.MaxRows} 行）";
         return false;
     }
 

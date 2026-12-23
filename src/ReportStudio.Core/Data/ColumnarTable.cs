@@ -14,6 +14,9 @@ public sealed class ColumnarTable
     public string Name { get; set; } = "";
     public List<ColumnInfo> Columns { get; set; } = new();
     public List<ColumnarBatch> Batches { get; set; } = new();
+    public List<string> Warnings { get; set; } = new();
+    public int SummaryRowIndex { get; set; } = -1;
+    public bool SummaryRowBold { get; set; }
 
     public int RowCount => Batches.Sum(batch => batch.RowCount);
 
@@ -40,7 +43,10 @@ public sealed class ColumnarTable
             Columns = Columns.Select(column => new ColumnInfo
             {
                 Name = column.Name, Type = column.Type, Format = column.Format
-            }).ToList()
+            }).ToList(),
+            Warnings = Warnings.ToList(),
+            SummaryRowIndex = SummaryRowIndex,
+            SummaryRowBold = SummaryRowBold
         };
         var remaining = maxRows ?? int.MaxValue;
         foreach (var batch in Batches)
@@ -67,6 +73,9 @@ public sealed class ColumnarTable
         {
             Name = column.Name, Type = column.Type, Format = column.Format
         }).ToList();
+        result.Warnings = table.Warnings.ToList();
+        result.SummaryRowIndex = table.SummaryRowIndex;
+        result.SummaryRowBold = table.SummaryRowBold;
         return result;
     }
 }

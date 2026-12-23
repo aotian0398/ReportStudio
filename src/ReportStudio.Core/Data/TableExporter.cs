@@ -120,6 +120,68 @@ public static class TableExporter
         }
     }
 
+    /// <summary>Exports a columnar result directly without first creating row object arrays.</summary>
+    public static byte[] ToXlsx(ColumnarTable table, string? sheetName = null)
+    {
+        using var workbook = new XLWorkbook();
+        var worksheet = workbook.Worksheets.Add(WorksheetName(sheetName ?? table.Name));
+        for (var c = 0; c < table.Columns.Count; c++)
+        {
+            var header = worksheet.Cell(1, c + 1);
+            header.Value = table.Columns[c].Name;
+            header.Style.Font.Bold = true;
+            header.Style.Fill.BackgroundColor = XLColor.FromHtml("#F1F5F9");
+        }
+
+        var r = 0;
+        foreach (var row in table.EnumerateRows())
+        {
+            var bold = r == table.SummaryRowIndex && table.SummaryRowBold;
+            for (var c = 0; c < table.Columns.Count; c++)
+            {
+                var value = c < row.Length ? row[c] : null;
+                var cell = worksheet.Cell(r + 2, c + 1);
+                WriteCell(cell, value, table.Columns[c]);
+                if (bold) cell.Style.Font.Bold = true;
+            }
+            r++;
+        }
+
+        if (table.Columns.Count > 0)
+        {
+            worksheet.SheetView.FreezeRows(1);
+            if (r > 0) worksheet.RangeUsed()?.SetAutoFilter();
+            worksheet.Columns(1, table.Columns.Count).AdjustToContents();
+        }
+
+        using var stream = new MemoryStream();
+        workbook.SaveAs(stream);
+        return stream.ToArray();
+    }
+
+    public static byte[] ToCsv(ColumnarTable table)
+    {
+        var text = new StringBuilder();
+        text.Append(string.Join(",", table.Columns.Select(column => CsvField(column.Name)))).Append("\r\n");
+        foreach (var row in table.EnumerateRows())
+        {
+            for (var c = 0; c < table.Columns.Count; c++)
+            {
+                if (c > 0) text.Append(',');
+                var value = c < row.Length ? row[c] : null;
+                text.Append(CsvField(TableFormatting.FormatCell(table.Columns[c], value)));
+            }
+            text.Append("\r\n");
+        }
+        var encoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: true);
+        var preamble = encoding.GetPreamble();
+        var body = encoding.GetBytes(text.ToString());
+        var bytes = new byte[preamble.Length + body.Length];
+        Buffer.BlockCopy(preamble, 0, bytes, 0, preamble.Length);
+        Buffer.BlockCopy(body, 0, bytes, preamble.Length, body.Length);
+        return bytes;
+    }
+
     private static string CsvField(string? value)
     {
         var text = value ?? "";
