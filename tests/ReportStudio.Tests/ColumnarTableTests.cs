@@ -92,7 +92,7 @@ public class ColumnarTableTests
         var tenant = "cancel-" + Guid.NewGuid().ToString("N");
         using var session = new DuckDbSession();
         using var scope = DuckDbRuntime.BeginTenant(tenant);
-        var task = Task.Run(() =>
+        var task = Task.Factory.StartNew(() =>
         {
             try
             {
@@ -103,7 +103,7 @@ public class ColumnarTableTests
             {
                 return "cancelled";
             }
-        });
+        }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
 
         long? id = null;
         for (var i = 0; i < 200 && id is null; i++)

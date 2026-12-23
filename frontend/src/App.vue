@@ -459,6 +459,7 @@ const allSections: NavSection[] = [
     title: '系统',
     items: [
       { title: '抽取缓存', to: '/extracts', icon: 'mdi-database-cog-outline' },
+      { title: '查询诊断', to: '/diagnostics', icon: 'mdi-progress-clock', owner: true },
       { title: '租户成员', to: '/tenant/members', icon: 'mdi-account-multiple-outline', owner: true },
       { title: '用户管理', to: '/admin/users', icon: 'mdi-account-cog-outline', admin: true },
       { title: '使用帮助', to: '/help', icon: 'mdi-help-circle-outline' },

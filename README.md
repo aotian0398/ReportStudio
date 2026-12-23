@@ -579,6 +579,7 @@ FROM (SELECT * FROM (SELECT * FROM "sales") AS __rs_src
 
 - `GET /api/diagnostics/queries`（仅租户所有者 / 平台管理员）：返回当前租户正在执行的 DuckDB 查询 `active`（id、SQL、开始时间、已耗时、是否已取消）、最近查询 `recent`（时间、SQL、耗时、行数、是否失败、错误）以及当前内存上限 / 超时 / 慢查询阈值；活动查询按请求所属租户隔离
 - `POST /api/diagnostics/queries/{id}/cancel`：显式取消当前租户的活动查询（调用底层 DuckDB 命令取消；权限同诊断查询）
+- 侧边栏「系统 → 查询诊断」（`/diagnostics`，仅租户所有者 / 平台管理员）展示当前内存上限 / 查询超时 / 慢查询阈值、正在执行的查询（可点击取消）与最近查询（耗时 / 行数 / 状态 / 错误），支持自动刷新
 - DuckDB 命令超时仍由 `DuckDb:QueryTimeoutSeconds` 控制；取消/超时后的失败会记录在最近查询与慢查询日志中
 
 ### 读取与安全

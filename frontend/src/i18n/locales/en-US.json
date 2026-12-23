@@ -1858,5 +1858,22 @@
   "源库 SQL 下推": "Source SQL pushdown",
   "Parquet 列式抽取": "Parquet columnar extract",
   "内存回退": "In-memory fallback",
-  "执行计划查询失败": "Failed to get execution plan"
+  "执行计划查询失败": "Failed to get execution plan",
+  "最近查询": "Recent queries",
+  "查询超时": "Query timeout",
+  "耗时": "Elapsed",
+  "自动刷新": "Auto refresh",
+  "还没有查询记录。": "No query history yet.",
+  "加载查询诊断失败": "Failed to load query diagnostics",
+  "查询诊断": "Query diagnostics",
+  "查看当前租户正在执行与最近执行的 DuckDB 查询，取消耗时过长的查询。仅租户所有者或平台管理员可访问。": "View running and recent DuckDB queries for the current tenant and cancel long-running queries. Accessible to tenant owners and platform admins only.",
+  "秒": "seconds",
+  "当前没有正在执行的 DuckDB 查询。": "No DuckDB queries are currently running.",
+  "已耗时": "Elapsed",
+  "未开启": "Off",
+  "慢查询阈值": "Slow query threshold",
+  "取消查询失败": "Failed to cancel query",
+  "正在执行的查询": "Running queries",
+  "不限制": "Unlimited",
+  "DuckDB 内存上限": "DuckDB memory limit"
 }
