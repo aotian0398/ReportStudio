@@ -12,6 +12,7 @@ public class ColumnarExtractTests
     private static string CreateSqlite(TestEnv env)
     {
         var path = env.PathOf("samples/columnar.db");
+        if (File.Exists(path)) return path;
         using var connection = new SqliteConnection($"Data Source={path}");
         connection.Open();
         using var command = connection.CreateCommand();
@@ -28,6 +29,11 @@ public class ColumnarExtractTests
                 (3, '闵行', '抢修', 30),
                 (4, '闵行', '计划', 40),
                 (5, '浦东', '抢修', 50);
+            CREATE TABLE company_meta (
+                company TEXT PRIMARY KEY,
+                manager TEXT NOT NULL
+            );
+            INSERT INTO company_meta VALUES ('浦东', '张经理'), ('闵行', '李经理');
             """;
         command.ExecuteNonQuery();
         return path;
@@ -50,6 +56,25 @@ public class ColumnarExtractTests
                 new DataSourceColumn { Name = "company", Type = "Text" },
                 new DataSourceColumn { Name = "category", Type = "Text" },
                 new DataSourceColumn { Name = "qty", Type = "Number" }
+            }
+        };
+    }
+
+    private static DataSourceDefinition SourceMeta(TestEnv env)
+    {
+        CreateSqlite(env);
+        return new DataSourceDefinition
+        {
+            Id = "ds_meta",
+            Name = "公司信息",
+            Project = "默认项目",
+            Type = "sqlite",
+            FilePath = "samples/columnar.db",
+            Table = "company_meta",
+            Columns =
+            {
+                new DataSourceColumn { Name = "company", Type = "Text" },
+                new DataSourceColumn { Name = "manager", Type = "Text" }
             }
         };
     }
@@ -232,17 +257,81 @@ public class ColumnarExtractTests
     }
 
     [Fact]
-    public void Source_with_post_processing_is_not_materialised()
+    public void Source_post_processing_is_materialised_and_applied_over_parquet()
     {
         using var env = new TestEnv();
         var source = Source(env);
-        source.ComputedColumns.Add(new ComputedColumn { Name = "qty_copy", Expression = "\"qty\"" });
+        source.ComputedColumns.Add(new ComputedColumn { Name = "qty_copy", Expression = "\"qty\" * 2" });
+        source.RowFilterSql = "\"company\" = '浦东'";
+        source.SelectedColumns = new List<string> { "company", "qty_copy" };
         env.Store.DataSources.Add(source);
         var xlsx = new XlsxService(env.Files, env.Store, null, env.Paths);
 
-        Assert.Null(xlsx.EnsureDatabaseExtract(source, null));
-        Assert.False(Directory.Exists(env.Paths.ExtractsDir) &&
-                     Directory.GetFiles(env.Paths.ExtractsDir, "*.parquet").Length > 0);
+        var info = xlsx.EnsureDatabaseExtract(source, null);
+        Assert.NotNull(info);
+        Assert.Equal(5, info!.RowCount);
+
+        var table = new TableDefinition
+        {
+            Id = "tbl_post_processed",
+            Name = "后处理抽取",
+            Project = "默认项目",
+            SourceId = "ds_columnar",
+            GroupBy = "company",
+            Columns =
+            {
+                new TableColumn { Name = "数量合计", Kind = "agg", Agg = "sum", Field = "qty_copy" }
+            }
+        };
+        using var db = new DuckDbSession();
+        var result = new TableEngine(env.Store, xlsx).Build(table, db, null);
+        var row = Assert.Single(result.Rows);
+        Assert.Equal("浦东", row[0]);
+        Assert.Equal(160d, Convert.ToDouble(row[1]));
+    }
+
+    [Fact]
+    public void Table_join_over_database_sources_uses_parquet_extracts()
+    {
+        using var env = new TestEnv();
+        env.Store.DataSources.Add(Source(env));
+        env.Store.DataSources.Add(SourceMeta(env));
+        var xlsx = new XlsxService(env.Files, env.Store, null, env.Paths);
+        var table = new TableDefinition
+        {
+            Id = "tbl_join_extract",
+            Name = "公司汇总带负责人",
+            Project = "默认项目",
+            SourceId = "ds_columnar",
+            GroupBy = "ds_columnar.company",
+            Columns =
+            {
+                new TableColumn { Name = "负责人", Kind = "agg", Agg = "max", Field = "ds_meta.manager" },
+                new TableColumn { Name = "数量合计", Kind = "agg", Agg = "sum", Field = "ds_columnar.qty" }
+            },
+            Joins =
+            {
+                new TableJoin
+                {
+                    Kind = "datasource",
+                    SourceId = "ds_meta",
+                    Type = "left",
+                    Alias = "ds_meta",
+                    On = { new JoinField { Left = "ds_columnar.company", Right = "ds_meta.company" } }
+                }
+            },
+            OrderBy = "数量合计",
+            Descending = true
+        };
+        using var db = new DuckDbSession();
+        var result = new TableEngine(env.Store, xlsx).Build(table, db, null);
+
+        Assert.Equal(2, result.Rows.Count);
+        Assert.Equal("张经理", Convert.ToString(result.Rows[0][1]));
+        Assert.Equal(80d, Convert.ToDouble(result.Rows[0][2]));
+        Assert.Equal("李经理", Convert.ToString(result.Rows[1][1]));
+        Assert.Equal(70d, Convert.ToDouble(result.Rows[1][2]));
+        Assert.Equal(2, Directory.GetFiles(env.Paths.ExtractsDir, "*.parquet").Length);
     }
 
     [Fact]

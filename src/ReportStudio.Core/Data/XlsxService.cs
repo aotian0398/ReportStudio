@@ -56,6 +56,33 @@ public sealed class XlsxService
     /// <summary>Runs an aggregate query on a database datasource (metric push-down path).</summary>
     public TableData QueryDatabase(DataSourceDefinition source, string sql) => _database.Query(source, sql);
 
+    /// <summary>Runs a database query and returns a columnar batch result.</summary>
+    public ColumnarTable QueryDatabaseColumnar(DataSourceDefinition source, string sql,
+        IReadOnlyList<ColumnInfo>? schema = null, int batchSize = 65_536) =>
+        _database.QueryColumnar(source, sql, schema, batchSize);
+
+    /// <summary>
+    /// Reads a datasource into columnar batches. For plain database sources with fully pushed
+    /// filters this streams directly from the source; everything else is bridged through the
+    /// legacy TableData path until those producers also become columnar.
+    /// </summary>
+    public ColumnarTable ReadColumnar(DataSourceDefinition ds, IReadOnlyDictionary<string, string>? parameters = null)
+    {
+        var effective = _store?.EffectiveParameters(ds.Project, parameters) ?? parameters;
+        if (ds.IsDatabase && CanDirectPushdownSource(ds))
+        {
+            var types = _store?.ParameterTypes(ds.Project);
+            var optional = _store?.OptionalParameterNames(ds.Project);
+            if (DatabaseSourceReader.CanPushDownAllFilters(ds, effective, types, optional))
+            {
+                var rowSecurity = Security.RowSecurity.Clauses(ds, Role);
+                var sql = DatabaseSourceReader.BuildReadSql(ds, effective, types, optional, rowSecurity);
+                return _database.QueryColumnar(ds, sql);
+            }
+        }
+        return ColumnarTable.FromTableData(Read(ds, parameters));
+    }
+
     /// <summary>
     /// Returns (creating on first use) a persistent Parquet extract for a database datasource.
     /// Rows are streamed from the source database into a temporary DuckDB database and written
@@ -93,16 +120,127 @@ public sealed class XlsxService
         var key = ColumnarExtractStore.HashKey(payload);
         return _extracts.GetOrCreate(key, tempPath =>
             _database.ExtractToParquet(source, tempPath, effective, types, optional, rowSecurity,
-                _extracts.TempDirectory));
+                _extracts.TempDirectory), source.Id, source.Name);
     }
 
+    /// <summary>Database source can be streamed into a Parquet extract (post-read transforms are replayed on the trusted DuckDB view).</summary>
     public static bool CanMaterializeDatabaseSource(DataSourceDefinition source) =>
-        source.IsDatabase
-        && string.IsNullOrWhiteSpace(source.CustomSql)
+        source.IsDatabase && string.IsNullOrWhiteSpace(source.CustomSql);
+
+    /// <summary>Only a source without any post-read transform can be queried directly by the table engine.</summary>
+    public static bool CanDirectPushdownSource(DataSourceDefinition source) =>
+        CanMaterializeDatabaseSource(source)
         && string.IsNullOrWhiteSpace(source.RowFilterSql)
         && (source.ComputedColumns ?? new List<ComputedColumn>())
             .All(column => string.IsNullOrWhiteSpace(column.Expression))
         && (source.SelectedColumns ?? new List<string>()).Count == 0;
+
+    /// <summary>
+    /// Creates the trusted DuckDB view for a Parquet extract and replays the datasource's
+    /// post-read transforms (computed columns, selected columns, RowFilterSql) in the same
+    /// order as <see cref="ReadDatabase"/>. The raw Parquet file remains unchanged and reusable.
+    /// </summary>
+    public (string ViewName, TableData Schema) BuildExtractSourceView(DuckDbSession db, DataSourceDefinition source,
+        ColumnarExtractInfo extract, IReadOnlyDictionary<string, string>? parameters = null)
+    {
+        var effective = _store?.EffectiveParameters(source.Project, parameters) ?? parameters;
+        var types = _store?.ParameterTypes(source.Project);
+        var optional = _store?.OptionalParameterNames(source.Project);
+        var rawView = db.EnsureParquetView("__raw_" + source.Id, extract.FilePath);
+        var computed = (source.ComputedColumns ?? new List<ComputedColumn>())
+            .Where(column => column is not null &&
+                             (!string.IsNullOrWhiteSpace(column.Name) || !string.IsNullOrWhiteSpace(column.Expression)))
+            .ToList();
+        var selected = (source.SelectedColumns ?? new List<string>())
+            .Where(name => !string.IsNullOrWhiteSpace(name)).Select(name => name.Trim()).ToList();
+        var hasComputed = computed.Count > 0;
+        var hasSelected = selected.Count > 0;
+        var hasRowFilter = !string.IsNullOrWhiteSpace(source.RowFilterSql);
+        if (!hasComputed && !hasSelected && !hasRowFilter)
+            return (rawView, new TableData { Name = source.Name, Columns = CloneColumns(extract.Columns) });
+
+        var counter = 0;
+        string NextView() => "__rs_src_" + (++counter);
+        var current = rawView;
+        var formats = extract.Columns.ToDictionary(column => column.Name ?? "", column => column.Format,
+            StringComparer.OrdinalIgnoreCase);
+
+        if (hasComputed)
+        {
+            var select = new List<string> { DuckDbSession.Q(DuckDbSession.RowColumn) };
+            select.AddRange(extract.Columns.Select(column => DuckDbSession.Q(column.Name)));
+            var seen = new HashSet<string>(extract.Columns.Select(column => column.Name ?? ""), StringComparer.OrdinalIgnoreCase);
+            foreach (var column in computed)
+            {
+                var name = (column.Name ?? "").Trim();
+                if (name.Length == 0)
+                    throw new InvalidOperationException($"数据源「{source.Name}」有计算列缺少列名。");
+                if (!seen.Add(name))
+                    throw new InvalidOperationException($"数据源「{source.Name}」的计算列「{name}」重复或与已有列重名。");
+                var expression = SqlGuard.ValidateExpression(
+                    SqlText.Substitute(column.Expression, effective, types), $"计算列「{name}」");
+                select.Add($"{expression} AS {DuckDbSession.Q(name)}");
+                formats[name] = string.IsNullOrWhiteSpace(column.Format) ? null : column.Format!.Trim();
+            }
+            var next = NextView();
+            db.ExecuteScript($"CREATE VIEW {DuckDbSession.Q(next)} AS SELECT {string.Join(", ", select)} FROM {DuckDbSession.Q(current)}");
+            current = next;
+        }
+
+        if (hasSelected)
+        {
+            var (available, _) = db.Table($"SELECT * FROM {DuckDbSession.Q(current)} LIMIT 0");
+            var availableNames = available.Select(column => column.Name).ToList();
+            var picked = new List<string>();
+            foreach (var wanted in selected)
+            {
+                var match = availableNames.FirstOrDefault(name =>
+                    string.Equals(name, wanted, StringComparison.OrdinalIgnoreCase));
+                if (match is not null) picked.Add(match);
+            }
+            if (picked.Count == 0)
+                throw new InvalidOperationException("所选列在数据源中均不存在。");
+            var select = new List<string>(
+                picked.Where(name => !string.Equals(name, DuckDbSession.RowColumn, StringComparison.OrdinalIgnoreCase))
+                    .Select(DuckDbSession.Q));
+            if (availableNames.Any(name => string.Equals(name, DuckDbSession.RowColumn, StringComparison.OrdinalIgnoreCase)))
+                select.Add(DuckDbSession.Q(DuckDbSession.RowColumn));
+            var next = NextView();
+            db.ExecuteScript($"CREATE VIEW {DuckDbSession.Q(next)} AS SELECT {string.Join(", ", select)} FROM {DuckDbSession.Q(current)}");
+            current = next;
+        }
+
+        if (hasRowFilter)
+        {
+            var where = SqlText.WhereFragment(source.RowFilterSql!, effective, types, optional);
+            if (!string.IsNullOrWhiteSpace(where))
+            {
+                var next = NextView();
+                db.ExecuteScript($"CREATE VIEW {DuckDbSession.Q(next)} AS SELECT * FROM {DuckDbSession.Q(current)} WHERE {where}");
+                current = next;
+            }
+        }
+
+        var (schemaColumns, _) = db.Table($"SELECT * FROM {DuckDbSession.Q(current)} LIMIT 0");
+        var schema = new TableData { Name = source.Name };
+        foreach (var column in schemaColumns)
+        {
+            if (string.Equals(column.Name, DuckDbSession.RowColumn, StringComparison.OrdinalIgnoreCase)) continue;
+            schema.Columns.Add(new ColumnInfo
+            {
+                Name = column.Name,
+                Type = column.Type,
+                Format = formats.GetValueOrDefault(column.Name)
+            });
+        }
+        return (current, schema);
+    }
+
+    private static List<ColumnInfo> CloneColumns(IEnumerable<ColumnInfo> columns) =>
+        columns.Select(column => new ColumnInfo
+        {
+            Name = column.Name, Type = column.Type, Format = column.Format
+        }).ToList();
 
     public WorkbookInfo Inspect(string reference)
     {

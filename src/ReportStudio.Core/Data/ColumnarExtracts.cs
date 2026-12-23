@@ -10,6 +10,8 @@ namespace ReportStudio.Data;
 public sealed class ColumnarExtractInfo
 {
     public string Key { get; set; } = "";
+    public string? SourceId { get; set; }
+    public string? SourceName { get; set; }
     public string FilePath { get; set; } = "";
     public int RowCount { get; set; }
     public long Bytes { get; set; }
@@ -64,7 +66,8 @@ public sealed class ColumnarExtractStore
     }
 
     /// <summary>Returns a cached extract, or streams one to a temporary Parquet file and publishes it.</summary>
-    public ColumnarExtractInfo GetOrCreate(string key, Func<string, (List<ColumnInfo> Columns, int RowCount)> write)
+    public ColumnarExtractInfo GetOrCreate(string key, Func<string, (List<ColumnInfo> Columns, int RowCount)> write,
+        string? sourceId = null, string? sourceName = null)
     {
         if (!Enabled) throw new InvalidOperationException("列式抽取目录未配置。");
         Directory.CreateDirectory(_directory!);
@@ -88,6 +91,8 @@ public sealed class ColumnarExtractStore
                 var info = new ColumnarExtractInfo
                 {
                     Key = key,
+                    SourceId = sourceId,
+                    SourceName = sourceName,
                     FilePath = finalParquet,
                     RowCount = rowCount,
                     Bytes = new FileInfo(finalParquet).Length,

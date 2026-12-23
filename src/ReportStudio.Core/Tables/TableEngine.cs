@@ -502,6 +502,55 @@ public sealed class TableEngine
 
     // ---------------------------------------------------------------- structured
 
+    /// <summary>
+    /// Columnar variant of <see cref="Build"/>. Simple direct-pushdown tables return columnar
+    /// batches directly without a TableData conversion; more complex definitions are converted
+    /// at this boundary until the remaining engine stages become columnar too.
+    /// </summary>
+    public ColumnarTable BuildColumnar(TableDefinition definition, DuckDbSession db,
+        IReadOnlyDictionary<string, string>? parameters, SnapshotContext? snapshots = null)
+    {
+        parameters = _store.EffectiveParameters(definition.Project, parameters);
+        if (!definition.IsSql && !IsTableKind(definition.SourceKind) && definition.SummaryRow is null &&
+            string.IsNullOrWhiteSpace(definition.CompareMode) &&
+            !(definition.Joins ?? new List<TableJoin>()).Any(join => join is not null && !string.IsNullOrWhiteSpace(join.SourceId)) &&
+            !(definition.Columns ?? new List<TableColumn>()).Any(column => column is not null && column.IsExpression))
+        {
+            var source = _store.DataSources.FirstOrDefault(item =>
+                string.Equals(item.Id, definition.SourceId, StringComparison.OrdinalIgnoreCase));
+            if (source is not null && source.IsDatabase)
+            {
+                var built = DatabaseTablePushdown.TryBuild(source, definition, parameters,
+                    _store.ParameterTypes(source.Project), _store.OptionalParameterNames(source.Project),
+                    _store.ParameterTypes(definition.Project), _store.OptionalParameterNames(definition.Project),
+                    _xlsx.RowSecurityClauses(source));
+                if (built is not null)
+                {
+                    var schema = built.Columns.Select(column =>
+                    {
+                        var format = column.Format;
+                        if (string.IsNullOrWhiteSpace(format) &&
+                            string.Equals(column.Type, "Number", StringComparison.OrdinalIgnoreCase) &&
+                            !string.IsNullOrWhiteSpace(definition.NumberFormat))
+                            format = definition.NumberFormat!.Trim();
+                        return new ColumnInfo { Name = column.Name, Type = column.Type, Format = format };
+                    }).ToList();
+                    try
+                    {
+                        var columnar = _xlsx.QueryDatabaseColumnar(source, built.Sql, schema);
+                        columnar.Name = definition.Name;
+                        return columnar;
+                    }
+                    catch
+                    {
+                        // Fall through to the regular path for dialect / validation errors.
+                    }
+                }
+            }
+        }
+        return ColumnarTable.FromTableData(Build(definition, db, parameters, snapshots));
+    }
+
     private TableData BuildStructured(TableDefinition definition, DuckDbSession db, IReadOnlyDictionary<string, string>? parameters,
         SnapshotContext? snapshots, HashSet<string> tablePath, out IReadOnlyDictionary<string, double>? hiddenTotals)
     {
@@ -536,17 +585,13 @@ public sealed class TableEngine
         if (built is null) return false;
         try
         {
-            var raw = _xlsx.QueryDatabase(source, built.Sql);
-            var table = new TableData { Name = definition.Name };
-            foreach (var column in built.Columns)
-                table.Columns.Add(new ColumnInfo { Name = column.Name, Type = column.Type, Format = column.Format });
-            foreach (var rawRow in raw.Rows)
+            var schema = built.Columns.Select(column => new ColumnInfo
             {
-                var row = new object?[built.Columns.Count];
-                for (var i = 0; i < built.Columns.Count; i++)
-                    row[i] = ConvertValue(i < rawRow.Length ? rawRow[i] : null, built.Columns[i].Type);
-                table.Rows.Add(row);
-            }
+                Name = column.Name, Type = column.Type, Format = column.Format
+            }).ToList();
+            var columnar = _xlsx.QueryDatabaseColumnar(source, built.Sql, schema);
+            var table = columnar.ToTableData();
+            table.Name = definition.Name;
             if (table.Rows.Count == 0)
                 table.Warnings.Add($"表格「{definition.Name}」没有匹配的数据行。");
             result = table;
@@ -573,35 +618,38 @@ public sealed class TableEngine
         result = null!;
         hiddenTotals = null;
         if (definition.IsSql || IsTableKind(definition.SourceKind)) return false;
-        if ((definition.Joins ?? new List<TableJoin>()).Any(join => join is not null && !string.IsNullOrWhiteSpace(join.SourceId)))
-            return false;
         var source = _store.DataSources.FirstOrDefault(item =>
             string.Equals(item.Id, definition.SourceId, StringComparison.OrdinalIgnoreCase));
         if (source is null || !source.IsDatabase) return false;
 
-        ColumnarExtractInfo? extract;
-        try
-        {
-            extract = _xlsx.EnsureDatabaseExtract(source, parameters);
-        }
-        catch
-        {
-            return false;
-        }
-        if (extract is null) return false;
-
         DuckDbSession? trusted = null;
         try
         {
-            var tempDirectory = Path.Combine(Path.GetDirectoryName(extract.FilePath) ?? Path.GetTempPath(), ".duckdb-tmp");
+            var primaryExtract = _xlsx.EnsureDatabaseExtract(source, parameters);
+            if (primaryExtract is null) return false;
+            var tempDirectory = Path.Combine(Path.GetDirectoryName(primaryExtract.FilePath) ?? Path.GetTempPath(), ".duckdb-tmp");
             trusted = new DuckDbSession(allowExternalAccess: true, tempDirectory: tempDirectory);
-            var viewName = trusted.EnsureParquetView(source.Id, extract.FilePath);
-            var schema = new TableData { Name = source.Name };
-            foreach (var column in extract.Columns)
-                schema.Columns.Add(new ColumnInfo { Name = column.Name, Type = column.Type, Format = column.Format });
-            var loaded = new LoadedSource(source.Id, viewName, $"数据源「{source.Name}」", schema);
+            var scope = new List<LoadedSource>();
+            var (primaryView, primarySchema) = _xlsx.BuildExtractSourceView(trusted, source, primaryExtract, parameters);
+            scope.Add(new LoadedSource(source.Id, primaryView, $"数据源「{source.Name}」", primarySchema));
+
+            foreach (var join in definition.Joins ?? new List<TableJoin>())
+            {
+                if (join is null || string.IsNullOrWhiteSpace(join.SourceId)) continue;
+                if (IsTableKind(join.Kind)) return false;
+                var joinSource = _store.DataSources.FirstOrDefault(item =>
+                    string.Equals(item.Id, join.SourceId.Trim(), StringComparison.OrdinalIgnoreCase));
+                if (joinSource is null || !joinSource.IsDatabase) return false;
+                var alias = string.IsNullOrWhiteSpace(join.Alias) ? joinSource.Id : join.Alias!.Trim();
+                if (scope.Any(item => string.Equals(item.Alias, alias, StringComparison.OrdinalIgnoreCase))) return false;
+                var extract = _xlsx.EnsureDatabaseExtract(joinSource, parameters);
+                if (extract is null) return false;
+                var (viewName, schema) = _xlsx.BuildExtractSourceView(trusted, joinSource, extract, parameters);
+                scope.Add(new LoadedSource(alias, viewName, $"数据源「{joinSource.Name}」", schema));
+            }
+
             result = BuildStructuredCore(definition, trusted, parameters, snapshots, tablePath,
-                out hiddenTotals, loaded);
+                out hiddenTotals, scope);
             return true;
         }
         catch
@@ -618,10 +666,10 @@ public sealed class TableEngine
 
     private TableData BuildStructuredCore(TableDefinition definition, DuckDbSession db, IReadOnlyDictionary<string, string>? parameters,
         SnapshotContext? snapshots, HashSet<string> tablePath, out IReadOnlyDictionary<string, double>? hiddenTotals,
-        LoadedSource? primaryOverride = null)
+        List<LoadedSource>? scopeOverride = null)
     {
         hiddenTotals = null;
-        var (scope, joinWarnings) = LoadScope(definition, db, parameters, snapshots, tablePath, primaryOverride);
+        var (scope, joinWarnings) = LoadScope(definition, db, parameters, snapshots, tablePath, scopeOverride);
         var columns = definition.Columns ?? new List<TableColumn>();
         if (columns.Count == 0)
             throw new InvalidOperationException($"表格「{definition.Name}」没有配置列。");
@@ -936,10 +984,10 @@ public sealed class TableEngine
 
     private (List<LoadedSource> Scope, List<string> Warnings) LoadScope(TableDefinition definition, DuckDbSession db,
         IReadOnlyDictionary<string, string>? parameters, SnapshotContext? snapshots, HashSet<string> tablePath,
-        LoadedSource? primaryOverride = null)
+        List<LoadedSource>? scopeOverride = null)
     {
         var warnings = new List<string>();
-        if (primaryOverride is not null) return (new List<LoadedSource> { primaryOverride }, warnings);
+        if (scopeOverride is not null) return (scopeOverride, warnings);
         var baseSource = ResolveSource(definition.SourceKind, definition.SourceId, definition.Name);
         var scope = new List<LoadedSource>
         {

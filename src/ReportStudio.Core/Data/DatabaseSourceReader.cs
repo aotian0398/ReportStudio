@@ -64,6 +64,54 @@ public sealed class DatabaseSourceReader
         return table;
     }
 
+    /// <summary>
+    /// Streams a query result into columnar batches (typed arrays + dictionary-encoded text)
+    /// instead of materialising one object array per row. Used by table pushdown and callers
+    /// that want a memory-bounded result.
+    /// </summary>
+    public ColumnarTable QueryColumnar(DataSourceDefinition source, string sql,
+        IReadOnlyList<ColumnInfo>? schema = null, int batchSize = 65_536)
+    {
+        using var connection = CreateConnection(source);
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        command.CommandTimeout = 60;
+        using var reader = command.ExecuteReader(CommandBehavior.SequentialAccess);
+
+        List<ColumnInfo> columns;
+        if (schema is not null && schema.Count == reader.FieldCount)
+        {
+            columns = schema.Select(column => new ColumnInfo
+            {
+                Name = column.Name, Type = column.Type, Format = column.Format
+            }).ToList();
+        }
+        else
+        {
+            columns = new List<ColumnInfo>();
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            for (var i = 0; i < reader.FieldCount; i++)
+            {
+                columns.Add(new ColumnInfo
+                {
+                    Name = MakeUnique(reader.GetName(i), seen),
+                    Type = MapType(reader.GetFieldType(i))
+                });
+            }
+        }
+
+        var builder = new ColumnarTableBuilder(columns, batchSize);
+        var row = new object?[columns.Count];
+        while (reader.Read())
+        {
+            for (var i = 0; i < columns.Count; i++)
+                row[i] = reader.IsDBNull(i) ? null : ConvertValue(reader.GetValue(i), columns[i].Type);
+            builder.AddRow(row);
+        }
+        return builder.Build(source.Name);
+    }
+
     public DatabaseInspectResult Inspect(DataSourceDefinition source,
         IReadOnlyDictionary<string, string>? parameters = null)
     {

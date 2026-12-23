@@ -186,6 +186,7 @@ app.MapTenantApi();
 app.MapDashboardApi();
 app.MapScheduleApi();
 app.MapTableLayoutApi();
+app.MapExtractApi();
 app.MapFolderApi();
 app.MapAlertApi();
 app.MapGet("/api/health", (IJobQueue queue, RenderWorker worker) =>

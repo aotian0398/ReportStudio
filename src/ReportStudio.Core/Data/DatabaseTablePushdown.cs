@@ -36,7 +36,7 @@ internal static class DatabaseTablePushdown
         IReadOnlySet<string>? tableOptional,
         IReadOnlyList<string>? rowSecurity)
     {
-        if (!XlsxService.CanMaterializeDatabaseSource(source)) return null;
+        if (!XlsxService.CanDirectPushdownSource(source)) return null;
         if (definition.IsSql || (definition.Joins ?? new List<TableJoin>()).Any(join => join is not null && !string.IsNullOrWhiteSpace(join.SourceId)))
             return null;
         if (definition.CompareMode is not null && !string.IsNullOrWhiteSpace(definition.CompareMode)) return null;

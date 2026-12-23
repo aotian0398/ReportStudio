@@ -6,6 +6,11 @@
 
 ### Added
 
+- 列式批处理模型：新增 `ColumnarTable` / `ColumnarBatch`，按批（默认约 64K 行）使用类型化列数组，文本列字典编码 + 整型编码；新增 `ColumnarTableBuilder`、`ColumnarTable.FromTableData` / `ToTableData`、`DatabaseSourceReader.QueryColumnar`、`XlsxService.ReadColumnar`、`TableEngine.BuildColumnar`；源库直接下推的表格结果改由列式批处理接收后再转换为兼容 `TableData`。
+- Parquet 抽取覆盖扩展：支持多数据库来源的表格 JOIN（每个来源各自抽取 Parquet 后在受控 DuckDB 视图上 JOIN）；原数据源的计算列、列选择与 `RowFilterSql` 在受控 DuckDB 视图上按原顺序重放，原始 Parquet 仍可复用；自定义 SQL / Excel / 派生源继续走原路径。
+- 抽取缓存管理 API：`GET /api/extracts` 返回当前租户抽取的 key、来源、行数、字节数、创建时间和列信息；`DELETE /api/extracts/{key}` 删除指定缓存；元数据写入来源 ID / 名称。
+- 测试补充：列式分批/字典编码/往返转换、直接下推列式结果、后处理抽取重放、多源 JOIN Parquet 抽取；677 个后端测试通过。
+
 - 列式抽取与表格引擎下推：新增持久化 Parquet 抽取（`<tenant>/data/extracts/`，ZSTD 压缩），数据库源先流式读入临时 DuckDB（不再构造 C# 全量 `TableData` 行集）再写出 Parquet，并以数据源定义 / 参数 / 参数类型 / 行级安全条件作为缓存键复用；后台按 `Retention:ExtractDays`（默认 30 天）与 `Retention:TempHours` 清理抽取和临时文件。
 - 表格引擎下推：单个数据库来源、无关联 / 表达式 / 快照对比的结构化表格直接生成源库 `WHERE / GROUP BY / 聚合 / ORDER BY / LIMIT`（支持参数化筛选、可选参数、列条件聚合）；带表达式列或快照对比的表格自动改用受控内部 DuckDB 会话直接查询 Parquet 抽取，用户 SQL 仍在禁用外部访问的会话中执行；方言或条件不支持时自动回退原路径。新增列式抽取/下推/回退/行级安全测试与 benchmark 场景（200,000 行 SQLite 33.6 MB → Parquet 约 2.7 MB，抽取复用表达式表格约 29 ms）。
 
