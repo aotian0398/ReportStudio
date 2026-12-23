@@ -9,6 +9,8 @@ public sealed class AppPaths
     public string ReportsDir { get; }
     public string TempDir { get; }
     public string ImagesDir { get; }
+    /// <summary>Persistent Parquet extracts (columnar cache) for this tenant.</summary>
+    public string ExtractsDir { get; }
 
     public AppPaths(string dataDir)
     {
@@ -19,7 +21,8 @@ public sealed class AppPaths
         ReportsDir = Path.Combine(DataDir, "reports");
         TempDir = Path.Combine(DataDir, "tmp");
         ImagesDir = Path.Combine(DataDir, "images");
-        foreach (var dir in new[] { DataDir, TemplatesDir, UploadsDir, ReportsDir, TempDir, ImagesDir })
+        ExtractsDir = Path.Combine(DataDir, "extracts");
+        foreach (var dir in new[] { DataDir, TemplatesDir, UploadsDir, ReportsDir, TempDir, ImagesDir, ExtractsDir })
             Directory.CreateDirectory(dir);
     }
 

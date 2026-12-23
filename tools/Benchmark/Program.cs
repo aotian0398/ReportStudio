@@ -156,7 +156,10 @@ internal static class Program
         var sourceFallback = NewSource("ds_bench_fallback", dbPath, columns);
         sourceFallback.ComputedColumns.Add(new ComputedColumn { Name = "amount_copy", Expression = "\"amount\"" });
 
-        store.DataSources.AddRange(new[] { sourceFull, sourceFiltered, sourcePreagg, sourceFallback });
+        var sourceExtract = NewSource("ds_bench_extract", dbPath, columns);
+        sourceExtract.Filters.Add(new FilterDefinition { Field = "company", Operator = "=", Value = "{{p:company}}" });
+
+        store.DataSources.AddRange(new[] { sourceFull, sourceFiltered, sourcePreagg, sourceFallback, sourceExtract });
         store.Parameters.Add(new ParameterDefinition
         {
             Id = "p_bench_company", Name = "company", Project = Project, Type = "text", DefaultValue = Companies[0]
@@ -257,7 +260,98 @@ internal static class Program
             return $"{(result.Series?.Categories.Count ?? 0)} 个分类";
         }));
 
-        // 7) Report designer dashboard evaluation + offline HTML.
+        // 7) Table engine pushdown: GROUP BY directly in the source database.
+        var tablePushDefinition = new TableDefinition
+        {
+            Id = "tbl_bench_push",
+            Name = "公司汇总下推",
+            Project = Project,
+            SourceId = sourceFull.Id,
+            GroupBy = "company",
+            OrderBy = "金额合计",
+            Descending = true,
+            Filters = { new FilterDefinition { Field = "amount", Operator = ">=", Value = "{{p:minAmount}}" } },
+            Columns =
+            {
+                new TableColumn { Name = "金额合计", Kind = "agg", Agg = "sum", Field = "amount" },
+                new TableColumn { Name = "笔数", Kind = "agg", Agg = "count" }
+            }
+        };
+        TableData? pushedTable = null;
+        results.Add(Measure("⑦ 表格引擎下推（GROUP BY 公司 + 过滤 + 参数）", options, () =>
+        {
+            using var db = new DuckDbSession();
+            var xlsx = new XlsxService(files, store, null, paths);
+            pushedTable = new TableEngine(store, xlsx).Build(tablePushDefinition, db, parameters);
+            return $"{pushedTable.Rows.Count} 行 / 源库聚合";
+        }));
+
+        // 8) Same table over a source with a computed column, forcing the regular path.
+        var tableFallbackDefinition = new TableDefinition
+        {
+            Id = "tbl_bench_fallback",
+            Name = "公司汇总回退",
+            Project = Project,
+            SourceId = sourceFallback.Id,
+            GroupBy = "company",
+            OrderBy = "金额合计",
+            Descending = true,
+            Filters = { new FilterDefinition { Field = "amount", Operator = ">=", Value = "{{p:minAmount}}" } },
+            Columns =
+            {
+                new TableColumn { Name = "金额合计", Kind = "agg", Agg = "sum", Field = "amount" },
+                new TableColumn { Name = "笔数", Kind = "agg", Agg = "count" }
+            }
+        };
+        TableData? fallbackTable = null;
+        results.Add(Measure("⑧ 表格引擎回退（全量读取 + DuckDB 聚合）", options, () =>
+        {
+            using var db = new DuckDbSession();
+            var xlsx = new XlsxService(files, store, null, paths);
+            fallbackTable = new TableEngine(store, xlsx).Build(tableFallbackDefinition, db, parameters);
+            return $"{fallbackTable.Rows.Count} 行 / 内存聚合";
+        }));
+
+        // 9) Cold streaming extraction to a persistent ZSTD Parquet extract.
+        var coldSource = NewSource("ds_bench_cold_" + Guid.NewGuid().ToString("N")[..8], dbPath, columns);
+        store.DataSources.Add(coldSource);
+        ColumnarExtractInfo? coldExtract = null;
+        var coldOptions = new Options { Iterations = 1, Warmup = 0 };
+        results.Add(Measure("⑨ Parquet 列式抽取冷启动（流式写入）", coldOptions, () =>
+        {
+            var xlsx = new XlsxService(files, store, null, paths);
+            coldExtract = xlsx.EnsureDatabaseExtract(coldSource, parameters);
+            if (coldExtract is null) throw new InvalidOperationException("Parquet 抽取未启用或来源不满足条件");
+            return $"{coldExtract.RowCount:N0} 行 / {coldExtract.Bytes / 1024.0 / 1024.0:F1} MB";
+        }));
+
+        // 10) Warm extract-backed table with an expression column.
+        var tableExtractDefinition = new TableDefinition
+        {
+            Id = "tbl_bench_extract",
+            Name = "Parquet 抽取表格",
+            Project = Project,
+            SourceId = sourceExtract.Id,
+            GroupBy = "category",
+            OrderBy = "金额合计",
+            Descending = true,
+            Columns =
+            {
+                new TableColumn { Name = "金额合计", Kind = "agg", Agg = "sum", Field = "amount" },
+                new TableColumn { Name = "笔数", Kind = "agg", Agg = "count" },
+                new TableColumn { Name = "双倍金额", Kind = "expression", Expression = "[金额合计] * 2" }
+            }
+        };
+        TableData? extractTable = null;
+        results.Add(Measure("⑩ Parquet 抽取复用 + 表达式表格", options, () =>
+        {
+            using var db = new DuckDbSession();
+            var xlsx = new XlsxService(files, store, null, paths);
+            extractTable = new TableEngine(store, xlsx).Build(tableExtractDefinition, db, parameters);
+            return $"{extractTable.Rows.Count} 行 / 表达式列在 DuckDB 计算";
+        }));
+
+        // 11) Report designer dashboard evaluation + offline HTML.
         var dashboard = new DashboardDefinition
         {
             Id = "dash_bench", Name = "Benchmark 报告设计器", Project = Project, Width = 1280, Height = 800,
@@ -275,10 +369,10 @@ internal static class Program
                 }
             }
         };
-        results.Add(Measure("⑦ 报告设计器求值 + HTML 渲染（3 卡片）", options, () =>
+        results.Add(Measure("⑪ 报告设计器求值 + HTML 渲染（3 卡片）", options, () =>
         {
             using var db = new DuckDbSession();
-            var xlsx = new XlsxService(files, store);
+            var xlsx = new XlsxService(files, store, null, paths);
             var evaluator = new DashboardEvaluator(store, new MetricEngine(store, xlsx), new TableEngine(store, xlsx));
             var cards = evaluator.Evaluate(dashboard, dashboard.Canvases[0], db, bypassCache: true);
             var html = DashboardHtmlRenderer.Render(dashboard, dashboard.Canvases,
@@ -288,10 +382,10 @@ internal static class Program
         }));
 
         // 8) Complex report table layout resolution.
-        var preaggTable = new XlsxService(files, store).Read(sourcePreagg, parameters);
+        var preaggTable = new XlsxService(files, store, null, paths).Read(sourcePreagg, parameters);
         var layout = BuildLayout();
         TableLayoutResolved? resolved = null;
-        results.Add(Measure("⑧ 中式复杂布局解析（多级表头/合并/小计/合计）", options, () =>
+        results.Add(Measure("⑫ 中式复杂布局解析（多级表头/合并/小计/合计）", options, () =>
         {
             var fullData = preaggTable.Rows.Where((_, index) => index != preaggTable.SummaryRowIndex).ToList();
             resolved = new ReportTableLayoutEngine().Resolve(layout, preaggTable, preaggTable.Rows,
@@ -300,17 +394,17 @@ internal static class Program
         }));
 
         // 9) HTML / XLSX / DOCX exports of that layout.
-        results.Add(Measure("⑨ 布局 HTML 渲染", options, () =>
+        results.Add(Measure("⑬ 布局 HTML 渲染", options, () =>
         {
             var html = ReportTableHtmlRenderer.Render(resolved!);
             return $"{html.Length:N0} 字符";
         }));
-        results.Add(Measure("⑩ 布局导出 XLSX（含合并单元格）", options, () =>
+        results.Add(Measure("⑭ 布局导出 XLSX（含合并单元格）", options, () =>
         {
             var bytes = TableLayoutExporter.ToXlsx(resolved!, "Benchmark");
             return $"{bytes.Length / 1024.0:N0} KB";
         }));
-        results.Add(Measure("⑪ 布局导出 DOCX（含合并单元格）", options, () =>
+        results.Add(Measure("⑮ 布局导出 DOCX（含合并单元格）", options, () =>
         {
             var bytes = TableLayoutExporter.ToDocx(resolved!, "Benchmark 布局");
             return $"{bytes.Length / 1024.0:N0} KB";
@@ -329,6 +423,13 @@ internal static class Program
             problems.Add("布局解析没有产生合计行");
         if (resolved is null || !resolved.Rows.Any(row => row.Kind == "footer"))
             problems.Add("布局解析没有产生表尾行");
+        if (pushedTable is not null && fallbackTable is not null &&
+            !SameTableResult(pushedTable, fallbackTable))
+            problems.Add("表格引擎下推结果与回退路径不一致");
+        if (extractTable is null || extractTable.Rows.Count == 0)
+            problems.Add("Parquet 抽取表格没有返回数据");
+        if (coldExtract is null || coldExtract.RowCount != options.Rows)
+            problems.Add("Parquet 冷抽取行数不正确");
 
         var pushSql = DatabaseSourceReader.DescribePushDown(sourceFiltered, parameters,
             store.ParameterTypes(Project), store.OptionalParameterNames(Project));
@@ -375,6 +476,40 @@ internal static class Program
         }
         Console.WriteLine("正确性校验：通过");
         return 0;
+    }
+
+    private static bool SameTableResult(TableData left, TableData right)
+    {
+        if (left.Rows.Count != right.Rows.Count || left.Columns.Count != right.Columns.Count) return false;
+        var rightByKey = new Dictionary<string, object?[]>(StringComparer.OrdinalIgnoreCase);
+        foreach (var row in right.Rows)
+        {
+            var key = row.Length > 0 ? Convert.ToString(row[0], CultureInfo.InvariantCulture) ?? "" : "";
+            rightByKey[key] = row;
+        }
+        foreach (var row in left.Rows)
+        {
+            var key = row.Length > 0 ? Convert.ToString(row[0], CultureInfo.InvariantCulture) ?? "" : "";
+            if (!rightByKey.TryGetValue(key, out var other)) return false;
+            for (var c = 1; c < left.Columns.Count; c++)
+            {
+                var a = c < row.Length ? row[c] : null;
+                var b = c < other.Length ? other[c] : null;
+                if (a is null && b is null) continue;
+                if (a is null || b is null) return false;
+                if (double.TryParse(Convert.ToString(a, CultureInfo.InvariantCulture), NumberStyles.Any, CultureInfo.InvariantCulture, out var da) &&
+                    double.TryParse(Convert.ToString(b, CultureInfo.InvariantCulture), NumberStyles.Any, CultureInfo.InvariantCulture, out var db))
+                {
+                    if (Math.Abs(da - db) > 0.01) return false;
+                }
+                else if (!string.Equals(Convert.ToString(a, CultureInfo.InvariantCulture),
+                             Convert.ToString(b, CultureInfo.InvariantCulture), StringComparison.Ordinal))
+                {
+                    return false;
+                }
+            }
+        }
+        return true;
     }
 
     private static BenchResult Measure(string name, Options options, Func<string> action)
@@ -472,6 +607,7 @@ internal static class Program
         {
             sb.AppendLine("- 全量读取、行筛选下推、预聚合下推、指标聚合下推与回退路径、指标分组下推、报告设计器与布局解析/导出均成功执行");
             sb.AppendLine("- 参数化指标聚合下推结果与回退路径结果一致");
+            sb.AppendLine("- 表格引擎下推结果与回退路径一致；Parquet 冷抽取行数与数据行数一致，抽取复用表格返回数据");
             sb.AppendLine("- 复杂布局解析包含合计行与表尾行，合并表头/纵向合并/小计由布局引擎测试覆盖");
         }
         else

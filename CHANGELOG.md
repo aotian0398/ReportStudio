@@ -6,6 +6,9 @@
 
 ### Added
 
+- 列式抽取与表格引擎下推：新增持久化 Parquet 抽取（`<tenant>/data/extracts/`，ZSTD 压缩），数据库源先流式读入临时 DuckDB（不再构造 C# 全量 `TableData` 行集）再写出 Parquet，并以数据源定义 / 参数 / 参数类型 / 行级安全条件作为缓存键复用；后台按 `Retention:ExtractDays`（默认 30 天）与 `Retention:TempHours` 清理抽取和临时文件。
+- 表格引擎下推：单个数据库来源、无关联 / 表达式 / 快照对比的结构化表格直接生成源库 `WHERE / GROUP BY / 聚合 / ORDER BY / LIMIT`（支持参数化筛选、可选参数、列条件聚合）；带表达式列或快照对比的表格自动改用受控内部 DuckDB 会话直接查询 Parquet 抽取，用户 SQL 仍在禁用外部访问的会话中执行；方言或条件不支持时自动回退原路径。新增列式抽取/下推/回退/行级安全测试与 benchmark 场景（200,000 行 SQLite 33.6 MB → Parquet 约 2.7 MB，抽取复用表达式表格约 29 ms）。
+
 - Benchmark 工具与合成测试数据：新增 `tools/Benchmark`（生成固定随机种子的 SQLite 订单数据，支持 `--rows / --iterations / --warmup / --rebuild / --generate-only`），覆盖全量读取、参数化行筛选下推、预聚合下推、参数化指标聚合下推与回退对账、分组指标下推、报告设计器求值与 HTML、复杂布局解析及 HTML/XLSX/DOCX 导出；输出 Markdown/JSON 报告与正确性校验，并附带 `benchmark/README.md` 与 200,000 行样例结果 `benchmark/RESULTS.md`。
 
 - SQL 数据源下推参数支持：数据库查询 SQL（`DbSql`）、行筛选、行级安全条件与预聚合在生成下推 SQL 时统一替换 `{{p:参数}}`（按类型渲染、多选枚举展开为 `IN (…)`），并在简单指标聚合下推中使用项目参数默认值、校验查询 SQL；文本列单个参数的 `contains / notcontains / startswith` LIKE 条件也会下推。

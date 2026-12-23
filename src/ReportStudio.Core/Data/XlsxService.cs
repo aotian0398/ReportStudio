@@ -15,6 +15,7 @@ public sealed class XlsxService
     private readonly ConcurrentDictionary<string, TableData> _databaseCache = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, byte> _loadedFiles = new(StringComparer.OrdinalIgnoreCase);
     private readonly DatabaseSourceReader _database;
+    private readonly ColumnarExtractStore _extracts;
 
     private sealed record CacheEntry(string Signature, TableData Table, DateTime At);
 
@@ -30,13 +31,20 @@ public sealed class XlsxService
     private readonly Security.RowSecurityContext? _security;
 
     public XlsxService(IDataFileStore files, ReportStore? store = null,
-        Security.RowSecurityContext? security = null)
+        Security.RowSecurityContext? security = null, AppPaths? paths = null)
     {
         _files = files;
         _store = store;
         _security = security;
         _database = new DatabaseSourceReader(files);
+        var extractDir = paths?.ExtractsDir;
+        if (string.IsNullOrWhiteSpace(extractDir) && !string.IsNullOrWhiteSpace(files.CacheScope))
+            extractDir = Path.Combine(files.CacheScope!, "data", "extracts");
+        _extracts = new ColumnarExtractStore(extractDir);
     }
+
+    /// <summary>Whether persistent Parquet extracts can be written in this deployment.</summary>
+    public bool ColumnarExtractsEnabled => _extracts.Enabled;
 
     /// <summary>Row-security role of the current caller (null for API keys / scheduled renders).</summary>
     private string? Role => _security?.Role;
@@ -47,6 +55,54 @@ public sealed class XlsxService
 
     /// <summary>Runs an aggregate query on a database datasource (metric push-down path).</summary>
     public TableData QueryDatabase(DataSourceDefinition source, string sql) => _database.Query(source, sql);
+
+    /// <summary>
+    /// Returns (creating on first use) a persistent Parquet extract for a database datasource.
+    /// Rows are streamed from the source database into a temporary DuckDB database and written
+    /// with ZSTD compression; nothing is materialised as C# rows. Returns null when the source
+    /// needs post-read processing or the extract directory is unavailable, so callers can fall
+    /// back to the regular read path.
+    /// </summary>
+    public ColumnarExtractInfo? EnsureDatabaseExtract(DataSourceDefinition source,
+        IReadOnlyDictionary<string, string>? parameters = null)
+    {
+        if (!_extracts.Enabled || !CanMaterializeDatabaseSource(source)) return null;
+        var effective = _store?.EffectiveParameters(source.Project, parameters) ?? parameters;
+        var types = _store?.ParameterTypes(source.Project);
+        var optional = _store?.OptionalParameterNames(source.Project);
+        if (!DatabaseSourceReader.CanPushDownAllFilters(source, effective, types, optional)) return null;
+        var rowSecurity = Security.RowSecurity.Clauses(source, Role);
+
+        var paramList = (effective ?? new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase))
+            .OrderBy(pair => pair.Key, StringComparer.OrdinalIgnoreCase)
+            .Select(pair => new[] { pair.Key, pair.Value }).ToList();
+        var typeList = (types ?? new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase))
+            .OrderBy(pair => pair.Key, StringComparer.OrdinalIgnoreCase)
+            .Select(pair => new[] { pair.Key, pair.Value }).ToList();
+        var optionalList = (optional ?? new HashSet<string>(StringComparer.OrdinalIgnoreCase))
+            .OrderBy(name => name, StringComparer.OrdinalIgnoreCase).ToList();
+        var payload = JsonSerializer.Serialize(new
+        {
+            v = 1,
+            source,
+            parameters = paramList,
+            types = typeList,
+            optional = optionalList,
+            rowSecurity
+        });
+        var key = ColumnarExtractStore.HashKey(payload);
+        return _extracts.GetOrCreate(key, tempPath =>
+            _database.ExtractToParquet(source, tempPath, effective, types, optional, rowSecurity,
+                _extracts.TempDirectory));
+    }
+
+    public static bool CanMaterializeDatabaseSource(DataSourceDefinition source) =>
+        source.IsDatabase
+        && string.IsNullOrWhiteSpace(source.CustomSql)
+        && string.IsNullOrWhiteSpace(source.RowFilterSql)
+        && (source.ComputedColumns ?? new List<ComputedColumn>())
+            .All(column => string.IsNullOrWhiteSpace(column.Expression))
+        && (source.SelectedColumns ?? new List<string>()).Count == 0;
 
     public WorkbookInfo Inspect(string reference)
     {

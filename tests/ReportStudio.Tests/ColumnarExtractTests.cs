@@ -1,0 +1,288 @@
+using Microsoft.Data.Sqlite;
+using ReportStudio.Data;
+using ReportStudio.Models;
+using ReportStudio.Security;
+using ReportStudio.Tables;
+using Xunit;
+
+namespace ReportStudio.Tests;
+
+public class ColumnarExtractTests
+{
+    private static string CreateSqlite(TestEnv env)
+    {
+        var path = env.PathOf("samples/columnar.db");
+        using var connection = new SqliteConnection($"Data Source={path}");
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            CREATE TABLE sales (
+                id INTEGER PRIMARY KEY,
+                company TEXT NOT NULL,
+                category TEXT NOT NULL,
+                qty REAL NOT NULL
+            );
+            INSERT INTO sales VALUES
+                (1, '浦东', '抢修', 10),
+                (2, '浦东', '计划', 20),
+                (3, '闵行', '抢修', 30),
+                (4, '闵行', '计划', 40),
+                (5, '浦东', '抢修', 50);
+            """;
+        command.ExecuteNonQuery();
+        return path;
+    }
+
+    private static DataSourceDefinition Source(TestEnv env, string id = "ds_columnar")
+    {
+        CreateSqlite(env);
+        return new DataSourceDefinition
+        {
+            Id = id,
+            Name = "列式测试",
+            Project = "默认项目",
+            Type = "sqlite",
+            FilePath = "samples/columnar.db",
+            Table = "sales",
+            Columns =
+            {
+                new DataSourceColumn { Name = "id", Type = "Number" },
+                new DataSourceColumn { Name = "company", Type = "Text" },
+                new DataSourceColumn { Name = "category", Type = "Text" },
+                new DataSourceColumn { Name = "qty", Type = "Number" }
+            }
+        };
+    }
+
+    private static TableDefinition GroupedTable(string id = "tbl_columnar", string sourceId = "ds_columnar") => new()
+    {
+        Id = id,
+        Name = "按公司汇总",
+        Project = "默认项目",
+        SourceId = sourceId,
+        GroupBy = "company",
+        OrderBy = "数量合计",
+        Descending = true,
+        Columns =
+        {
+            new TableColumn { Name = "数量合计", Kind = "agg", Agg = "sum", Field = "qty" },
+            new TableColumn { Name = "笔数", Kind = "agg", Agg = "count" }
+        }
+    };
+
+    [Fact]
+    public void Structured_grouped_table_is_pushed_down_to_the_source_database()
+    {
+        using var env = new TestEnv();
+        env.Store.DataSources.Add(Source(env));
+        var xlsx = new XlsxService(env.Files, env.Store, null, env.Paths);
+        var table = new TableEngine(env.Store, xlsx).Build(GroupedTable(), new DuckDbSession(), null);
+
+        Assert.Equal(new[] { "company", "数量合计", "笔数" }, table.Columns.Select(column => column.Name));
+        Assert.Equal(2, table.Rows.Count);
+        Assert.Equal("浦东", Convert.ToString(table.Rows[0][0]));
+        Assert.Equal(80d, Convert.ToDouble(table.Rows[0][1]));
+        Assert.Equal(3d, Convert.ToDouble(table.Rows[0][2]));
+        Assert.Equal("闵行", Convert.ToString(table.Rows[1][0]));
+        Assert.Equal(70d, Convert.ToDouble(table.Rows[1][1]));
+        Assert.Equal(2d, Convert.ToDouble(table.Rows[1][2]));
+
+        // Direct source pushdown must not create a Parquet extract.
+        Assert.False(Directory.Exists(env.Paths.ExtractsDir) &&
+                     Directory.GetFiles(env.Paths.ExtractsDir, "*.parquet").Length > 0);
+    }
+
+    [Fact]
+    public void Extract_backed_table_runs_expression_columns_and_reuses_parquet()
+    {
+        using var env = new TestEnv();
+        var source = Source(env);
+        source.Filters.Add(new FilterDefinition { Field = "company", Operator = "=", Value = "{{p:company}}" });
+        env.Store.DataSources.Add(source);
+        var tableDefinition = GroupedTable();
+        tableDefinition.Columns.Add(new TableColumn
+        {
+            Name = "双倍数量", Kind = "expression", Expression = "[数量合计] * 2"
+        });
+        var xlsx = new XlsxService(env.Files, env.Store, null, env.Paths);
+        var engine = new TableEngine(env.Store, xlsx);
+        var parameters = new Dictionary<string, string> { ["company"] = "浦东" };
+
+        TableData first;
+        using (var db = new DuckDbSession())
+            first = engine.Build(tableDefinition, db, parameters);
+
+        Assert.Equal(new[] { "company", "数量合计", "笔数", "双倍数量" },
+            first.Columns.Select(column => column.Name));
+        var row = Assert.Single(first.Rows);
+        Assert.Equal("浦东", row[0]);
+        Assert.Equal(80d, Convert.ToDouble(row[1]));
+        Assert.Equal(3d, Convert.ToDouble(row[2]));
+        Assert.Equal(160d, Convert.ToDouble(row[3]));
+
+        var parquetFiles = Directory.GetFiles(env.Paths.ExtractsDir, "*.parquet");
+        var parquet = Assert.Single(parquetFiles);
+        Assert.True(new FileInfo(parquet).Length > 0);
+        Assert.Single(Directory.GetFiles(env.Paths.ExtractsDir, "*.json"));
+        var info = xlsx.EnsureDatabaseExtract(source, parameters);
+        Assert.NotNull(info);
+        Assert.Equal(3, info!.RowCount);
+        var firstWrite = File.GetLastWriteTimeUtc(parquet);
+
+        // The second build reuses the extract rather than querying/writing it again.
+        using (var db = new DuckDbSession())
+            engine.Build(tableDefinition, db, parameters);
+        Assert.Equal(firstWrite, File.GetLastWriteTimeUtc(parquet));
+    }
+
+    [Fact]
+    public void Direct_grouped_pushdown_applies_parameterized_table_and_column_filters()
+    {
+        using var env = new TestEnv();
+        env.Store.DataSources.Add(Source(env));
+        env.Store.Parameters.Add(new ParameterDefinition
+        {
+            Id = "p_company", Name = "company", Project = "默认项目", Type = "text", Optional = true
+        });
+        var xlsx = new XlsxService(env.Files, env.Store, null, env.Paths);
+        var engine = new TableEngine(env.Store, xlsx);
+        var table = GroupedTable();
+        table.Filters.Add(new FilterDefinition { Field = "company", Operator = "=", Value = "{{p:company}}" });
+        table.Columns.Add(new TableColumn
+        {
+            Name = "抢修数量",
+            Kind = "agg",
+            Agg = "sum",
+            Field = "qty",
+            Filters = { new FilterDefinition { Field = "category", Operator = "=", Value = "抢修" } }
+        });
+
+        using (var db = new DuckDbSession())
+        {
+            var all = engine.Build(table, db, null);
+            Assert.Equal(2, all.Rows.Count);
+            var p = all.Rows.Single(row => Convert.ToString(row[0]) == "浦东");
+            Assert.Equal(60d, Convert.ToDouble(p[3]));
+        }
+        using (var db = new DuckDbSession())
+        {
+            var minHang = engine.Build(table, db, new Dictionary<string, string> { ["company"] = "闵行" });
+            var row = Assert.Single(minHang.Rows);
+            Assert.Equal("闵行", Convert.ToString(row[0]));
+            Assert.Equal(30d, Convert.ToDouble(row[3]));
+        }
+        Assert.False(Directory.Exists(env.Paths.ExtractsDir) &&
+                     Directory.GetFiles(env.Paths.ExtractsDir, "*.parquet").Length > 0);
+    }
+
+    [Fact]
+    public void Extract_backed_detail_table_supports_ordering_and_expression()
+    {
+        using var env = new TestEnv();
+        env.Store.DataSources.Add(Source(env));
+        var xlsx = new XlsxService(env.Files, env.Store, null, env.Paths);
+        var definition = new TableDefinition
+        {
+            Id = "tbl_extract_detail",
+            Name = "明细表达式",
+            Project = "默认项目",
+            SourceId = "ds_columnar",
+            OrderBy = "company",
+            Columns =
+            {
+                new TableColumn { Name = "company", Kind = "field", Field = "company" },
+                new TableColumn { Name = "qty", Kind = "field", Field = "qty" },
+                new TableColumn { Name = "double_qty", Kind = "expression", Expression = "[qty] * 2" }
+            }
+        };
+        using var db = new DuckDbSession();
+        var table = new TableEngine(env.Store, xlsx).Build(definition, db, null);
+
+        Assert.Equal(5, table.Rows.Count);
+        Assert.Equal(20d, Convert.ToDouble(table.Rows[0][2]));
+        Assert.True(xlsx.EnsureDatabaseExtract(env.Store.DataSources.First(d => d.Id == "ds_columnar"), null) is not null);
+        Assert.Single(Directory.GetFiles(env.Paths.ExtractsDir, "*.parquet"));
+    }
+
+    [Fact]
+    public void Extract_respects_row_security_in_key_and_contents()
+    {
+        using var env = new TestEnv();
+        var source = Source(env);
+        source.RowSecurity.Add(new RowSecurityRule
+        {
+            Roles = new List<string>(),
+            Clause = "\"company\" = '浦东'"
+        });
+        env.Store.DataSources.Add(source);
+        var xlsx = new XlsxService(env.Files, env.Store,
+            new RowSecurityContext { Role = "Member" }, env.Paths);
+        var tableDefinition = GroupedTable();
+        tableDefinition.Columns.Add(new TableColumn
+        {
+            Name = "双倍数量", Kind = "expression", Expression = "[数量合计] * 2"
+        });
+
+        using var db = new DuckDbSession();
+        var table = new TableEngine(env.Store, xlsx).Build(tableDefinition, db, null);
+
+        var row = Assert.Single(table.Rows);
+        Assert.Equal("浦东", row[0]);
+        Assert.Equal(80d, Convert.ToDouble(row[1]));
+    }
+
+    [Fact]
+    public void Source_with_post_processing_is_not_materialised()
+    {
+        using var env = new TestEnv();
+        var source = Source(env);
+        source.ComputedColumns.Add(new ComputedColumn { Name = "qty_copy", Expression = "\"qty\"" });
+        env.Store.DataSources.Add(source);
+        var xlsx = new XlsxService(env.Files, env.Store, null, env.Paths);
+
+        Assert.Null(xlsx.EnsureDatabaseExtract(source, null));
+        Assert.False(Directory.Exists(env.Paths.ExtractsDir) &&
+                     Directory.GetFiles(env.Paths.ExtractsDir, "*.parquet").Length > 0);
+    }
+
+    [Fact]
+    public void Empty_source_extracts_to_readable_parquet()
+    {
+        using var env = new TestEnv();
+        var source = Source(env);
+        source.Filters.Add(new FilterDefinition { Field = "company", Operator = "=", Value = "不存在" });
+        env.Store.DataSources.Add(source);
+        var xlsx = new XlsxService(env.Files, env.Store, null, env.Paths);
+        var info = xlsx.EnsureDatabaseExtract(source, null);
+        Assert.NotNull(info);
+        Assert.Equal(0, info!.RowCount);
+
+        var definition = GroupedTable();
+        definition.Columns.Add(new TableColumn
+        {
+            Name = "表达式", Kind = "expression", Expression = "[数量合计] * 2"
+        });
+        using var db = new DuckDbSession();
+        var table = new TableEngine(env.Store, xlsx).Build(definition, db, null);
+        Assert.Empty(table.Rows);
+        Assert.Contains(table.Warnings, warning => warning.Contains("没有匹配的数据行"));
+    }
+
+    [Fact]
+    public void Extract_to_parquet_streams_source_rows_and_reports_schema()
+    {
+        using var env = new TestEnv();
+        var source = Source(env);
+        Directory.CreateDirectory(env.Paths.ExtractsDir);
+        var path = Path.Combine(env.Paths.ExtractsDir, "manual.parquet");
+
+        var (columns, rowCount) = new DatabaseSourceReader(env.Files).ExtractToParquet(
+            source, path, null, null, null, new List<string> { "\"company\" = '浦东'" });
+
+        Assert.Equal(3, rowCount);
+        Assert.Equal(new[] { "id", "company", "category", "qty" }, columns.Select(column => column.Name));
+        Assert.Equal(new[] { "Number", "Text", "Text", "Number" }, columns.Select(column => column.Type));
+        Assert.True(File.Exists(path));
+        Assert.True(new FileInfo(path).Length > 0);
+    }
+}

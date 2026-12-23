@@ -16,15 +16,61 @@ public sealed class DuckDbSession : IDisposable
 
     private readonly DuckDBConnection _connection;
     private readonly Dictionary<string, string> _tables = new(StringComparer.OrdinalIgnoreCase);
+    private readonly bool _externalAccess;
     private int _seq;
 
-    public DuckDbSession()
+    public DuckDbSession() : this(allowExternalAccess: false)
     {
+    }
+
+    /// <summary>
+    /// Creates a session. Only trusted internal code may enable external access (for example
+    /// to scan a persisted Parquet extract); user-supplied SQL must stay on the default,
+    /// external-access-disabled session.
+    /// </summary>
+    internal DuckDbSession(bool allowExternalAccess, string? tempDirectory = null, int memoryLimitMb = 0)
+    {
+        _externalAccess = allowExternalAccess;
         _connection = new DuckDBConnection("DataSource=:memory:");
         _connection.Open();
         Execute("SET TimeZone='UTC'");
-        // User-supplied SQL runs in this session; keep DuckDB away from the filesystem.
-        try { Execute("SET enable_external_access=false"); } catch { /* older DuckDB */ }
+        if (!allowExternalAccess)
+        {
+            // User-supplied SQL runs in this session; keep DuckDB away from the filesystem.
+            try { Execute("SET enable_external_access=false"); } catch { /* older DuckDB */ }
+        }
+        if (memoryLimitMb > 0)
+        {
+            try { Execute($"SET memory_limit='{memoryLimitMb}MB'"); } catch { /* older DuckDB */ }
+        }
+        if (!string.IsNullOrWhiteSpace(tempDirectory))
+        {
+            try
+            {
+                Directory.CreateDirectory(tempDirectory);
+                Execute($"SET temp_directory='{tempDirectory.Replace("'", "''").Replace("\\", "/")}'");
+            }
+            catch { /* older DuckDB */ }
+        }
+    }
+
+    /// <summary>
+    /// Registers a trusted Parquet extract as a view. Only allowed on an internal session that
+    /// was created with external access enabled; caller controls the path (it must come from
+    /// the managed extract store, never from user SQL).
+    /// </summary>
+    public string EnsureParquetView(string key, string parquetPath)
+    {
+        if (!_externalAccess)
+            throw new InvalidOperationException("当前会话不允许读取外部文件。");
+        if (_tables.TryGetValue(key, out var existing)) return existing;
+        var name = "ext_" + Sanitize(key) + "_" + (++_seq);
+        var path = parquetPath.Replace('\\', '/').Replace("'", "''");
+        Execute($"CREATE VIEW {Q(name)} AS SELECT *, ROW_NUMBER() OVER () AS {Q(RowColumn)} FROM read_parquet('{path}')");
+        _tables[key] = name;
+        if (!string.Equals(key, name, StringComparison.OrdinalIgnoreCase))
+            Execute($"CREATE OR REPLACE VIEW {Q(key)} AS SELECT * FROM {Q(name)}");
+        return name;
     }
 
     public string EnsureTable(string key, TableData table)
@@ -49,7 +95,7 @@ public sealed class DuckDbSession : IDisposable
                 for (var i = 0; i < table.Columns.Count; i++)
                 {
                     var value = i < row.Length ? row[i] : null;
-                    Append(appenderRow, value, table.Columns[i].Type);
+                    AppendValue(appenderRow, value, table.Columns[i].Type);
                 }
                 appenderRow.EndRow();
             }
@@ -64,7 +110,7 @@ public sealed class DuckDbSession : IDisposable
         return name;
     }
 
-    private static void Append(IDuckDBAppenderRow appender, object? value, string type)
+    internal static void AppendValue(IDuckDBAppenderRow appender, object? value, string type)
     {
         if (value is null || value is DBNull)
         {
@@ -222,7 +268,7 @@ public sealed class DuckDbSession : IDisposable
 
     public static string Q(string identifier) => "\"" + identifier.Replace("\"", "\"\"") + "\"";
 
-    private static string SqlType(string type) => type switch
+    internal static string SqlType(string type) => type switch
     {
         "Number" => "DOUBLE",
         "Date" => "TIMESTAMP",

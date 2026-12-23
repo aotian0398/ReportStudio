@@ -39,6 +39,7 @@ public sealed class CleanupService : BackgroundService
         var uploadDays = _config.GetValue("Retention:UploadDays", 7);
         var jobDays = _config.GetValue("Retention:JobDays", 30);
         var tempHours = _config.GetValue("Retention:TempHours", 24);
+        var extractDays = _config.GetValue("Retention:ExtractDays", 30);
         var snapshotKeep = _config.GetValue("Snapshots:KeepPerTemplate", 60);
         var snapshotMonths = _config.GetValue("Snapshots:KeepMonths", 24);
 
@@ -54,15 +55,45 @@ public sealed class CleanupService : BackgroundService
             var uploads = RetentionPolicy.Purge(blobs, BlobArea.Upload, now.AddDays(-uploadDays), keepUploads);
 
             var temp = RetentionPolicy.Purge(blobs, BlobArea.Temp, now.AddHours(-tempHours)).Removed;
+            var paths = _registry.PathsFor(tenant.Id);
+            var extracts = PurgeDirectory(paths.ExtractsDir, now.AddDays(-extractDays), recursive: false);
+            var extractTemp = PurgeDirectory(Path.Combine(paths.ExtractsDir, ".tmp"), now.AddHours(-tempHours), recursive: false);
             var jobs = _registry.JobsFor(tenant.Id).RemoveOlderThan(now.AddDays(-jobDays));
             var snapshots = _registry.SnapshotsFor(tenant.Id).Trim(snapshotKeep, snapshotMonths);
 
-            if (reports + uploads.Removed + temp + jobs + snapshots > 0)
+            if (reports + uploads.Removed + temp + extracts + extractTemp + jobs + snapshots > 0)
             {
                 _logger.LogInformation(
-                    "Cleaned tenant {TenantId}: {Reports} reports, {Uploads} uploads ({KeptUploads} kept as datasource inputs), {Temp} temp files, {Jobs} jobs, {Snapshots} snapshots",
-                    tenant.Id, reports, uploads.Removed, uploads.Kept, temp, jobs, snapshots);
+                    "Cleaned tenant {TenantId}: {Reports} reports, {Uploads} uploads ({KeptUploads} kept as datasource inputs), {Temp} temp files, {Extracts} extract files, {ExtractTemp} extract temp files, {Jobs} jobs, {Snapshots} snapshots",
+                    tenant.Id, reports, uploads.Removed, uploads.Kept, temp, extracts, extractTemp, jobs, snapshots);
             }
         }
+    }
+
+    private static int PurgeDirectory(string directory, DateTime cutoff, bool recursive)
+    {
+        if (!Directory.Exists(directory)) return 0;
+        var removed = 0;
+        try
+        {
+            foreach (var file in Directory.EnumerateFiles(directory, "*", recursive ? SearchOption.AllDirectories : SearchOption.TopDirectoryOnly))
+            {
+                try
+                {
+                    if (File.GetLastWriteTimeUtc(file) >= cutoff.ToUniversalTime()) continue;
+                    File.Delete(file);
+                    removed++;
+                }
+                catch
+                {
+                    // Files in use stay until the next sweep.
+                }
+            }
+        }
+        catch
+        {
+            // A disappearing directory must not fail the whole cleanup sweep.
+        }
+        return removed;
     }
 }

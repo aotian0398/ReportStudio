@@ -2,8 +2,10 @@ using System.Data;
 using System.Data.Common;
 using System.Globalization;
 using System.Text.RegularExpressions;
+using DuckDB.NET.Data;
 using ReportStudio.Data.Providers;
 using ReportStudio.Models;
+using ColumnInfo = ReportStudio.Models.ColumnInfo;
 using ReportStudio.Storage;
 
 namespace ReportStudio.Data;
@@ -112,7 +114,7 @@ public sealed class DatabaseSourceReader
         _leases.Clear();
     }
 
-    private string ResolveSql(DataSourceDefinition source, IReadOnlyDictionary<string, string>? parameters = null,
+    private static string ResolveSql(DataSourceDefinition source, IReadOnlyDictionary<string, string>? parameters = null,
         IReadOnlyDictionary<string, string>? types = null, IReadOnlySet<string>? optional = null,
         bool pushdown = false, IReadOnlyList<string>? rowSecurity = null)
     {
@@ -141,6 +143,170 @@ public sealed class DatabaseSourceReader
         if (string.IsNullOrWhiteSpace(source.Table))
             throw new InvalidOperationException("请选择数据库表，或填写查询 SQL。");
         return $"SELECT * FROM {QuoteTable(source, source.Table!)}";
+    }
+
+    /// <summary>
+    /// The exact SQL a normal read executes, including source filters, row security, optional
+    /// pre-aggregation, parameter substitution and MaxRows. Used by table-engine pushdown.
+    /// </summary>
+    internal static string BuildReadSql(DataSourceDefinition source,
+        IReadOnlyDictionary<string, string>? parameters = null,
+        IReadOnlyDictionary<string, string>? types = null, IReadOnlySet<string>? optional = null,
+        IReadOnlyList<string>? rowSecurity = null) =>
+        ResolveSql(source, parameters, types, optional, pushdown: true, rowSecurity);
+
+    /// <summary>
+    /// True when every configured visual filter can be translated for this dialect. Post-read
+    /// processing (computed columns, custom SQL, row filters, selected columns) is not considered.
+    /// </summary>
+    public static bool CanPushDownAllFilters(DataSourceDefinition source,
+        IReadOnlyDictionary<string, string>? parameters = null,
+        IReadOnlyDictionary<string, string>? types = null, IReadOnlySet<string>? optional = null)
+    {
+        var filters = source.Filters ?? new List<FilterDefinition>();
+        if (filters.Count == 0) return true;
+        var known = (source.Columns ?? new List<DataSourceColumn>())
+            .Where(column => !string.IsNullOrWhiteSpace(column.Name))
+            .GroupBy(column => column.Name.Trim(), StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(group => group.Key, group => group.First().Type, StringComparer.OrdinalIgnoreCase);
+        if (known.Count == 0) return false;
+
+        var candidates = new HashSet<string>(optional ?? Enumerable.Empty<string>(), StringComparer.OrdinalIgnoreCase);
+        if (types is not null)
+            foreach (var pair in types)
+                if (string.Equals((pair.Value ?? "").Trim(), "enum", StringComparison.OrdinalIgnoreCase))
+                    candidates.Add(pair.Key);
+        var dropped = candidates
+            .Where(name => SqlText.IsUnsetOrAll(name, parameters, types, optional))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var filter in filters)
+        {
+            var field = (filter.Field ?? "").Trim();
+            if (field.Length == 0) continue;
+            if (!known.TryGetValue(field, out var type)) return false;
+            var raw = filter.Value ?? "";
+            if (SqlText.References(raw).Any(name => dropped.Contains(name))) continue;
+            var op = (filter.Operator ?? "=").Trim().ToLowerInvariant();
+            switch (op)
+            {
+                case "isnull":
+                case "notnull":
+                case "=":
+                case "!=":
+                case "<>":
+                case ">":
+                case ">=":
+                case "<":
+                case "<=":
+                    break;
+                case "in":
+                case "notin":
+                    if (InCondition(QuoteIdent(source, field), op, raw) is null) return false;
+                    break;
+                case "contains":
+                case "notcontains":
+                case "startswith":
+                    if (!string.Equals(type, "Text", StringComparison.OrdinalIgnoreCase)) return false;
+                    if (!TryLikeValue(raw, parameters, types, out _)) return false;
+                    break;
+                default:
+                    return false;
+            }
+        }
+        return true;
+    }
+
+    /// <summary>
+    /// Streams the source query result straight into a temporary DuckDB database and writes a
+    /// ZSTD-compressed Parquet file, without materialising rows in C#. The source result includes
+    /// all pushed-down filters, row security, parameters and optional pre-aggregation; callers
+    /// must ensure the datasource has no post-read processing.
+    /// </summary>
+    public (List<ColumnInfo> Columns, int RowCount) ExtractToParquet(DataSourceDefinition source, string outputPath,
+        IReadOnlyDictionary<string, string>? parameters = null,
+        IReadOnlyDictionary<string, string>? types = null, IReadOnlySet<string>? optional = null,
+        IReadOnlyList<string>? rowSecurity = null, string? tempDirectory = null)
+    {
+        using var connection = CreateConnection(source);
+        connection.Open();
+        var sql = ResolveSql(source, parameters, types, optional, pushdown: true, rowSecurity);
+        using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        command.CommandTimeout = 60;
+        using var reader = command.ExecuteReader(CommandBehavior.SequentialAccess);
+
+        var columns = new List<ColumnInfo>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        for (var i = 0; i < reader.FieldCount; i++)
+        {
+            columns.Add(new ColumnInfo
+            {
+                Name = MakeUnique(reader.GetName(i), seen),
+                Type = MapType(reader.GetFieldType(i))
+            });
+        }
+
+        var stageDirectory = string.IsNullOrWhiteSpace(tempDirectory)
+            ? Path.GetDirectoryName(outputPath)!
+            : tempDirectory;
+        Directory.CreateDirectory(stageDirectory);
+        var stagePath = Path.Combine(stageDirectory, $".extract-stage-{Guid.NewGuid():N}.duckdb");
+        var rowCount = 0;
+        try
+        {
+            using (var stage = new DuckDBConnection($"DataSource={stagePath}"))
+            {
+                stage.Open();
+                Execute(stage, "SET TimeZone='UTC'");
+                try { Execute(stage, $"SET temp_directory='{stageDirectory.Replace("'", "''").Replace("\\", "/")}'"); } catch { }
+                var columnSql = string.Join(", ",
+                    columns.Select(column => $"{DuckDbSession.Q(column.Name)} {DuckDbSession.SqlType(column.Type)}"));
+                Execute(stage, $"CREATE TABLE __rs_extract ({columnSql})");
+
+                using (var appender = stage.CreateAppender("__rs_extract"))
+                {
+                    while (reader.Read())
+                    {
+                        var row = appender.CreateRow();
+                        for (var i = 0; i < columns.Count; i++)
+                        {
+                            if (reader.IsDBNull(i))
+                            {
+                                row.AppendNullValue();
+                                continue;
+                            }
+                            var value = ConvertValue(reader.GetValue(i), columns[i].Type);
+                            DuckDbSession.AppendValue(row, value, columns[i].Type);
+                        }
+                        row.EndRow();
+                        rowCount++;
+                    }
+                }
+
+                var escaped = outputPath.Replace("\\", "/").Replace("'", "''");
+                Execute(stage, $"COPY __rs_extract TO '{escaped}' (FORMAT PARQUET, COMPRESSION ZSTD)");
+            }
+        }
+        finally
+        {
+            if (File.Exists(stagePath)) TryDelete(stagePath);
+            if (File.Exists(stagePath + ".wal")) TryDelete(stagePath + ".wal");
+            if (Directory.Exists(stagePath + ".tmp")) Directory.Delete(stagePath + ".tmp", recursive: true);
+        }
+        return (columns, rowCount);
+    }
+
+    private static void Execute(DuckDBConnection connection, string sql)
+    {
+        using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        command.ExecuteNonQuery();
+    }
+
+    private static void TryDelete(string path)
+    {
+        try { File.Delete(path); } catch { /* temp cleanup is best effort */ }
     }
 
     /// <summary>
@@ -479,7 +645,7 @@ public sealed class DatabaseSourceReader
         return "Text";
     }
 
-    private static object? ConvertValue(object? value, string type)
+    internal static object? ConvertValue(object? value, string type)
     {
         if (value is null || value is DBNull) return null;
         try

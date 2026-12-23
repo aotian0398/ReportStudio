@@ -203,6 +203,8 @@ Adding a database type means implementing `IDatabaseProvider` and `ISqlDialect` 
 
 **Pushdown.** For database sources, row filters, row-level security rules and optional pre-aggregation (`GROUP BY`) are translated into SQL, so only the rows that are needed leave the database. `{{p:name}}` parameters are supported in the database query SQL, filters, row-security clauses and metric filters, and are rendered with their declared types when the pushed-down SQL is built (simple metric pushdown also merges project parameter defaults); parameterized text LIKE filters with a single placeholder are pushed down too. Simple metrics (`sum`, `count`, `countDistinct`, `avg`, `min`, `max`) are aggregated inside the database; anything more complex falls back to in-memory aggregation with the same results.
 
+**Table pushdown and columnar extracts.** Structured tables over a single database source are also pushed down: simple tables (no joins / expression columns / snapshot compare) generate source-database `WHERE` / `GROUP BY` / aggregate / `ORDER BY` / `LIMIT` SQL; tables that need DuckDB expression evaluation (or snapshot compare) first create a persistent **ZSTD Parquet extract** by streaming the source query into a temporary DuckDB database (no full C# row materialisation), then execute the existing table SQL over `read_parquet` in an internal trusted DuckDB session. Extract files live under `<tenant>/data/extracts/` and are keyed by datasource definition, parameters, parameter types and row-security clauses; user SQL stays in the external-access-disabled session, and retention removes extracts after `Retention:ExtractDays` (default 30). Sources with custom SQL, row filters, computed columns, column selection, joins, Excel or derived data still use the regular path.
+
 ## Template tags (Word)
 
 | Tag | Where | Purpose |
@@ -329,7 +331,7 @@ Key settings in `src/ReportStudio.Web/appsettings.json`. Any of them can be over
   "Auth": { "AdminToken": "" },      // token for /api/admin — or sign in as a platform administrator
   "Files": { "UrlTtlMinutes": 60 },
   "Limits": { "RequestsPerMinute": 300, "JobsPerMinute": 30 },
-  "Retention": { "ReportDays": 30, "UploadDays": 7, "JobDays": 30, "TempHours": 24 },
+  "Retention": { "ReportDays": 30, "UploadDays": 7, "JobDays": 30, "TempHours": 24, "ExtractDays": 30 },
   "Schedules": { "WorkerEnabled": true, "PollSeconds": 30 },
   "Alerts": { "WorkerEnabled": true, "PollSeconds": 30 },
   "Notify": { "Enabled": true, "Smtp": { "Host": "", "Port": 587 } },

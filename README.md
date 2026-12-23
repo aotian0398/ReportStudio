@@ -546,6 +546,16 @@ FROM (SELECT * FROM (SELECT * FROM "sales") AS __rs_src
   预聚合，或指标配置了自定义排序、用了 `concat` 等非简单聚合——行为与结果不变，只是慢一些；
 - 结果与回退路径一致（有对比测试覆盖）。
 
+### 列式抽取与表格引擎下推（大表）
+
+对大表，除了指标下推，表格定义（`TableDefinition`）也会尽量下推到列式/数据库侧：
+
+- **源库直接下推**：单个数据库来源、无多表关联、无表达式列、无快照对比的结构化表格，直接生成源库 SQL（`WHERE` / `GROUP BY` / 聚合函数 / `ORDER BY` / `LIMIT`）。表格筛选与聚合列条件支持 `{{p:参数}}`、多选 `IN`、可选参数「全部」；输出列格式仍由表格列配置决定；结果或方言不支持时自动回退。
+- **Parquet 持久化列式抽取**：带表达式列 / 快照对比等无法直接下推的表格，首次访问会从源数据库**流式读取**（逐行写入临时 DuckDB 数据库，不再构造 C# `TableData` 全量行集），再以 **ZSTD 压制成 Parquet**，保存在 `<tenant>/data/extracts/`；随后用受控的内部 DuckDB 会话直接 `read_parquet` 执行原有表格 SQL（含表达式、汇总行、快照对比）。缓存键包含数据源定义、参数、参数类型、行级安全条件；抽取复用，不重复查源库。
+- **保留与清理**：抽取缓存按 `Retention:ExtractDays`（默认 30 天）和 `Retention:TempHours`（临时 staging）由后台清理；可用 `benchmark` 的 Parquet 场景观察压缩效果（20 万行合成数据从 33.6 MB SQLite 压缩到约 2.7 MB Parquet）。
+- **安全边界**：用户自带 SQL 仍在禁用外部访问的 DuckDB 会话中执行；只有内部受控会话能读取受管抽取目录中的 Parquet 文件。抽取只适用于没有后处理（计算列、行过滤 SQL、自定义 SQL、列选择）的数据库源；其他数据源与多表关联仍走原有流程。
+- **当前限制**：单数据库来源才走抽取/表格下推；Excel、派生数据源、多表关联、含后处理的数据源仍按原路径加载；`TableData` 仍是调用层结果结构，后续再逐步改为列式批处理模型。
+
 ### 读取与安全
 
 - 数据库数据会读入内存中的 DuckDB，之后的列选择、行过滤、度量和表格计算与 Excel 数据源完全一致。
@@ -1486,7 +1496,7 @@ ORDER BY 月份
 - **异步渲染**：`POST /api/jobs` 入队，后台 worker 渲染，支持 `docx / pdf / html / pptx`；PDF 转换串行执行（Word 或 LibreOffice）。
 - **签名下载**：文件的 URL 带 HMAC 签名和过期时间（`Files:UrlTtlMinutes`，默认 60 分钟），不能猜测或长期分享。
 - **限流**：每租户每分钟 300 次请求、30 个渲染任务（`Limits:*`）。
-- **保留策略**：每小时清理一次超过 `Retention:ReportDays`（30）的报告、`Retention:UploadDays`（7）的上传、`Retention:TempHours`（24）的临时文件与旧任务记录。
+- **保留策略**：每小时清理一次超过 `Retention:ReportDays`（30）的报告、`Retention:UploadDays`（7）的上传、`Retention:TempHours`（24）的临时文件、`Retention:ExtractDays`（30）的 Parquet 列式抽取文件与旧任务记录。
 - **上传文件不会被误删**：上传的 xlsx / sqlite 是数据源的输入文件，只要还被 `datasources.json` 里的 `filePath`、`extraFiles` 或 SQLite 连接字符串引用，无论多旧都会保留；只清理没有任何数据源引用的孤儿上传。
 - **上传校验**：xlsx / xlsm / docx / pptx 校验 zip 文件头，SQLite 校验数据库文件头，避免把任意文件当数据或模板处理。
 
@@ -1505,7 +1515,7 @@ ORDER BY 月份
   "Limits": { "RequestsPerMinute": 300, "JobsPerMinute": 30 },
   "Queue": { "Enabled": true, "CheckSeconds": 60, "AlertQueued": 20, "AlertOldestSeconds": 600 },
   "Shutdown": { "JobGraceSeconds": 25 },
-  "Retention": { "ReportDays": 30, "UploadDays": 7, "JobDays": 30, "TempHours": 24 }
+  "Retention": { "ReportDays": 30, "UploadDays": 7, "JobDays": 30, "TempHours": 24, "ExtractDays": 30 }
 }
 ```
 

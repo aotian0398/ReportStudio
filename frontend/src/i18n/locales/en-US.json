@@ -1821,5 +1821,8 @@
   "都会在下推 SQL 中按参数类型替换；简单指标的聚合下推也会使用项目参数默认值，并校验查询 SQL。": "in query SQL, row filters, row-security clauses and pre-aggregation are substituted with their declared types when building pushed-down SQL; simple metric pushdown also applies project parameter defaults and validates the query SQL.",
   "，可选参数留空则整条条件丢弃；单个参数值的": ", optional parameters left empty drop the whole condition; a single-parameter",
   "也会下推。": "is pushed down too.",
-  "无法安全翻译的条件（数字列 contains、混合表达式 LIKE、未知列名）不会下推，仍在读取后过滤。": "Conditions that cannot be translated safely (contains on numeric columns, mixed-expression LIKE, unknown columns) are not pushed down and are still filtered after reading."
+  "无法安全翻译的条件（数字列 contains、混合表达式 LIKE、未知列名）不会下推，仍在读取后过滤。": "Conditions that cannot be translated safely (contains on numeric columns, mixed-expression LIKE, unknown columns) are not pushed down and are still filtered after reading.",
+  "大表表格优化": "Large-table optimization",
+  "：单数据库来源的结构化表格（无关联 / 表达式 / 快照对比）会直接生成源库的": ": Structured tables over one database source (no joins / expressions / snapshot compare) generate source-database ",
+  "；带表达式或快照对比的表格会先生成 Parquet 列式抽取（ZSTD）并用 DuckDB 读取，避免把原始行完整加载进应用内存。数据源含计算列 / 行过滤 SQL / 自定义 SQL / 列选择或存在多表关联时自动走原有流程。": "; tables with expressions or snapshot compare first create a persistent ZSTD Parquet extract and read it with DuckDB, avoiding loading the raw rows into application memory. Sources with computed columns, row-filter SQL, custom SQL, column selection, or with table joins automatically use the regular path."
 }

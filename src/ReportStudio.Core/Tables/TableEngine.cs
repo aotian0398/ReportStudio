@@ -506,7 +506,122 @@ public sealed class TableEngine
         SnapshotContext? snapshots, HashSet<string> tablePath, out IReadOnlyDictionary<string, double>? hiddenTotals)
     {
         hiddenTotals = null;
-        var (scope, joinWarnings) = LoadScope(definition, db, parameters, snapshots, tablePath);
+        if (TryPushdownStructured(definition, parameters, out var pushed, out hiddenTotals))
+            return pushed;
+        if (TryExtractBackedStructured(definition, parameters, snapshots, tablePath, out pushed, out hiddenTotals))
+            return pushed;
+        return BuildStructuredCore(definition, db, parameters, snapshots, tablePath, out hiddenTotals);
+    }
+
+    /// <summary>
+    /// Structured table over one database source with no expression columns, no joins and no
+    /// snapshot compare: build the filter / GROUP BY / aggregate / ORDER BY / LIMIT directly
+    /// for the source database so it never materialises the raw rows in C# or DuckDB.
+    /// </summary>
+    private bool TryPushdownStructured(TableDefinition definition, IReadOnlyDictionary<string, string>? parameters,
+        out TableData result, out IReadOnlyDictionary<string, double>? hiddenTotals)
+    {
+        result = null!;
+        hiddenTotals = null;
+        if (definition.IsSql || IsTableKind(definition.SourceKind)) return false;
+        if ((definition.Joins ?? new List<TableJoin>()).Any(join => join is not null && !string.IsNullOrWhiteSpace(join.SourceId)))
+            return false;
+        var source = _store.DataSources.FirstOrDefault(item =>
+            string.Equals(item.Id, definition.SourceId, StringComparison.OrdinalIgnoreCase));
+        if (source is null || !source.IsDatabase) return false;
+        var built = DatabaseTablePushdown.TryBuild(source, definition, parameters,
+            _store.ParameterTypes(source.Project), _store.OptionalParameterNames(source.Project),
+            _store.ParameterTypes(definition.Project), _store.OptionalParameterNames(definition.Project),
+            _xlsx.RowSecurityClauses(source));
+        if (built is null) return false;
+        try
+        {
+            var raw = _xlsx.QueryDatabase(source, built.Sql);
+            var table = new TableData { Name = definition.Name };
+            foreach (var column in built.Columns)
+                table.Columns.Add(new ColumnInfo { Name = column.Name, Type = column.Type, Format = column.Format });
+            foreach (var rawRow in raw.Rows)
+            {
+                var row = new object?[built.Columns.Count];
+                for (var i = 0; i < built.Columns.Count; i++)
+                    row[i] = ConvertValue(i < rawRow.Length ? rawRow[i] : null, built.Columns[i].Type);
+                table.Rows.Add(row);
+            }
+            if (table.Rows.Count == 0)
+                table.Warnings.Add($"表格「{definition.Name}」没有匹配的数据行。");
+            result = table;
+            return true;
+        }
+        catch
+        {
+            // Dialect nuance or an unexpected schema mismatch: use the regular path so the
+            // user still gets the correct result (or the real validation error).
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Structured table over one database source that cannot be answered directly (for example
+    /// because it uses expression columns or snapshot comparison): create/reuse a persistent
+    /// Parquet extract and run the existing DuckDB table pipeline over read_parquet, so the raw
+    /// source rows still never pass through a C# TableData object.
+    /// </summary>
+    private bool TryExtractBackedStructured(TableDefinition definition, IReadOnlyDictionary<string, string>? parameters,
+        SnapshotContext? snapshots, HashSet<string> tablePath, out TableData result,
+        out IReadOnlyDictionary<string, double>? hiddenTotals)
+    {
+        result = null!;
+        hiddenTotals = null;
+        if (definition.IsSql || IsTableKind(definition.SourceKind)) return false;
+        if ((definition.Joins ?? new List<TableJoin>()).Any(join => join is not null && !string.IsNullOrWhiteSpace(join.SourceId)))
+            return false;
+        var source = _store.DataSources.FirstOrDefault(item =>
+            string.Equals(item.Id, definition.SourceId, StringComparison.OrdinalIgnoreCase));
+        if (source is null || !source.IsDatabase) return false;
+
+        ColumnarExtractInfo? extract;
+        try
+        {
+            extract = _xlsx.EnsureDatabaseExtract(source, parameters);
+        }
+        catch
+        {
+            return false;
+        }
+        if (extract is null) return false;
+
+        DuckDbSession? trusted = null;
+        try
+        {
+            var tempDirectory = Path.Combine(Path.GetDirectoryName(extract.FilePath) ?? Path.GetTempPath(), ".duckdb-tmp");
+            trusted = new DuckDbSession(allowExternalAccess: true, tempDirectory: tempDirectory);
+            var viewName = trusted.EnsureParquetView(source.Id, extract.FilePath);
+            var schema = new TableData { Name = source.Name };
+            foreach (var column in extract.Columns)
+                schema.Columns.Add(new ColumnInfo { Name = column.Name, Type = column.Type, Format = column.Format });
+            var loaded = new LoadedSource(source.Id, viewName, $"数据源「{source.Name}」", schema);
+            result = BuildStructuredCore(definition, trusted, parameters, snapshots, tablePath,
+                out hiddenTotals, loaded);
+            return true;
+        }
+        catch
+        {
+            result = null!;
+            hiddenTotals = null;
+            return false;
+        }
+        finally
+        {
+            trusted?.Dispose();
+        }
+    }
+
+    private TableData BuildStructuredCore(TableDefinition definition, DuckDbSession db, IReadOnlyDictionary<string, string>? parameters,
+        SnapshotContext? snapshots, HashSet<string> tablePath, out IReadOnlyDictionary<string, double>? hiddenTotals,
+        LoadedSource? primaryOverride = null)
+    {
+        hiddenTotals = null;
+        var (scope, joinWarnings) = LoadScope(definition, db, parameters, snapshots, tablePath, primaryOverride);
         var columns = definition.Columns ?? new List<TableColumn>();
         if (columns.Count == 0)
             throw new InvalidOperationException($"表格「{definition.Name}」没有配置列。");
@@ -820,9 +935,11 @@ public sealed class TableEngine
     // ---------------------------------------------------------------- scope (joins)
 
     private (List<LoadedSource> Scope, List<string> Warnings) LoadScope(TableDefinition definition, DuckDbSession db,
-        IReadOnlyDictionary<string, string>? parameters, SnapshotContext? snapshots, HashSet<string> tablePath)
+        IReadOnlyDictionary<string, string>? parameters, SnapshotContext? snapshots, HashSet<string> tablePath,
+        LoadedSource? primaryOverride = null)
     {
         var warnings = new List<string>();
+        if (primaryOverride is not null) return (new List<LoadedSource> { primaryOverride }, warnings);
         var baseSource = ResolveSource(definition.SourceKind, definition.SourceId, definition.Name);
         var scope = new List<LoadedSource>
         {
