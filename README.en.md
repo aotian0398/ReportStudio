@@ -366,6 +366,7 @@ ReportStudio/
   tests/ReportStudio.Tests/  xUnit tests; they run in temp directories and need no database or Word
   tools/TemplateSeed/        Regenerates the sample Word template (needs Word)
   tools/StorageMigrate/      Migrates tenant metadata from JSON to PostgreSQL
+  tools/Benchmark/           Generates synthetic SQLite data and benchmarks pushdown / complex layouts / exports (see benchmark/README.md)
   samples/                   Sample workbook and template
   docs/articles/             Implementation notes (Chinese; two of them are also available in English)
 ```
@@ -384,6 +385,9 @@ ReportStudio/
 ```bash
 dotnet build      # build everything
 dotnet test       # run the test suite
+
+# Generate synthetic SQLite data and run the benchmark (default 200k rows; output under benchmark/out)
+dotnet run --project tools/Benchmark/ReportStudio.Benchmark.csproj -c Release -- --rows 200000 --iterations 3
 ```
 
 Set `RS_TEST_PG` to a PostgreSQL connection string to also run the storage and queue tests against a real database. Point it at a scratch database, not a production one.

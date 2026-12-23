@@ -1778,6 +1778,7 @@ ReportStudio/
   tests/ReportStudio.Tests/   xUnit 测试（格式、表达式、xlsx、数据库源、度量值、表格、docx、图表、租户、签名、快照与对比）
   tools/TemplateSeed/  用 Word COM 生成示例模板
   tools/StorageMigrate/ 租户元数据迁移到 PostgreSQL、检查目标库（--check / --exec）
+  tools/Benchmark/      生成合成 SQLite 测试数据并运行 SQL 下推 / 复杂布局 / 导出 benchmark（详见 benchmark/README.md）
   samples/              示例 xlsx / docx
   data/                 运行时数据（按租户分区）
 ```
@@ -1946,6 +1947,9 @@ dotnet run --project tools\TemplateSeed -- "samples\巡检报告模板.docx"
 
 # 租户元数据迁移到 PostgreSQL（详见「存储后端」）
 dotnet run --project tools\StorageMigrate -- --data data --connection "Host=127.0.0.1;Port=5432;Database=report_studio;Username=postgres;Password=***" --create-db
+
+# 生成合成测试数据并运行 benchmark（默认 20 万行；结果写入 benchmark/out）
+dotnet run --project tools/Benchmark/ReportStudio.Benchmark.csproj -c Release -- --rows 200000 --iterations 3
 
 # 前端开发（Vite，默认代理到 http://localhost:5188）
 cd frontend

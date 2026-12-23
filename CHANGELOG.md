@@ -6,6 +6,8 @@
 
 ### Added
 
+- Benchmark 工具与合成测试数据：新增 `tools/Benchmark`（生成固定随机种子的 SQLite 订单数据，支持 `--rows / --iterations / --warmup / --rebuild / --generate-only`），覆盖全量读取、参数化行筛选下推、预聚合下推、参数化指标聚合下推与回退对账、分组指标下推、报告设计器求值与 HTML、复杂布局解析及 HTML/XLSX/DOCX 导出；输出 Markdown/JSON 报告与正确性校验，并附带 `benchmark/README.md` 与 200,000 行样例结果 `benchmark/RESULTS.md`。
+
 - SQL 数据源下推参数支持：数据库查询 SQL（`DbSql`）、行筛选、行级安全条件与预聚合在生成下推 SQL 时统一替换 `{{p:参数}}`（按类型渲染、多选枚举展开为 `IN (…)`），并在简单指标聚合下推中使用项目参数默认值、校验查询 SQL；文本列单个参数的 `contains / notcontains / startswith` LIKE 条件也会下推。
 - 数据源编辑页「查询 SQL」增加参数下拉插入；「读取列 / 读取表」与 `/api/sources/columns` 透传参数值并应用项目参数默认值。
 

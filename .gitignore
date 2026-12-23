@@ -42,3 +42,6 @@ Thumbs.db
 .hallmark/
 ReportStudio说明文档.pdf
 ReportStudio说明文档.md
+
+# local benchmark data and generated reports
+/benchmark/out/
