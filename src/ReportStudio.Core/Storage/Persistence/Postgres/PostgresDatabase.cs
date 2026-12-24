@@ -137,6 +137,16 @@ public sealed class PostgresDatabase
         create unique index if not exists platform_user_email_key
             on platform_user (lower(email));
 
+        -- Per-account AI assistant conversation (one current conversation per tenant + user).
+        create table if not exists agent_conversation (
+            tenant_id  text        not null,
+            user_id    text        not null,
+            session_id text        not null,
+            updated_at timestamptz not null,
+            body       jsonb       not null,
+            primary key (tenant_id, user_id)
+        );
+
         create table if not exists definition (
             tenant_id  text        not null,
             kind       text        not null,

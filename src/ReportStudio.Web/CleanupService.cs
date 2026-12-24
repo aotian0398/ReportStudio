@@ -42,6 +42,8 @@ public sealed class CleanupService : BackgroundService
         var extractDays = _config.GetValue("Retention:ExtractDays", 30);
         var snapshotKeep = _config.GetValue("Snapshots:KeepPerTemplate", 60);
         var snapshotMonths = _config.GetValue("Snapshots:KeepMonths", 24);
+        var sharedDefinitions = (_config["Storage:Provider"] ?? "json").Trim().ToLowerInvariant()
+            is "postgres" or "postgresql";
 
         var now = DateTime.Now;
         foreach (var tenant in _registry.Tenants)
@@ -50,9 +52,28 @@ public sealed class CleanupService : BackgroundService
             var reports = RetentionPolicy.Purge(blobs, BlobArea.Report, now.AddDays(-reportDays)).Removed;
 
             // Uploads are datasource inputs: only orphaned ones may be deleted.
-            var keepUploads = RetentionPolicy.ReferencedUploads(
-                _registry.StoreFor(tenant.Id), _registry.DataFilesFor(tenant.Id));
-            var uploads = RetentionPolicy.Purge(blobs, BlobArea.Upload, now.AddDays(-uploadDays), keepUploads);
+            // With PostgreSQL another instance may have just created the datasource that
+            // references a file, so refresh the definitions before deciding what is an orphan.
+            // If the refresh fails the cached list may be stale: leave uploads untouched this sweep.
+            var store = _registry.StoreFor(tenant.Id);
+            var definitionsFresh = true;
+            if (sharedDefinitions)
+            {
+                try { store.Reload(); }
+                catch (Exception ex)
+                {
+                    definitionsFresh = false;
+                    _logger.LogWarning(ex,
+                        "Skipping upload cleanup for tenant {TenantId}: definitions could not be refreshed", tenant.Id);
+                }
+            }
+
+            var uploads = new PurgeResult(0, 0);
+            if (definitionsFresh)
+            {
+                var keepUploads = RetentionPolicy.ReferencedUploads(store, _registry.DataFilesFor(tenant.Id));
+                uploads = RetentionPolicy.Purge(blobs, BlobArea.Upload, now.AddDays(-uploadDays), keepUploads);
+            }
 
             var temp = RetentionPolicy.Purge(blobs, BlobArea.Temp, now.AddHours(-tempHours)).Removed;
             var paths = _registry.PathsFor(tenant.Id);

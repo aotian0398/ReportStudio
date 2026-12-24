@@ -449,6 +449,7 @@ const allSections: NavSection[] = [
     title: '工作台',
     items: [
       { title: '概览', to: '/', icon: 'mdi-view-dashboard-outline' },
+      { title: 'AI 助手', to: '/agent', icon: 'mdi-robot-outline' },
       { title: '报告设计器', to: '/dashboards', icon: 'mdi-monitor-dashboard' },
       { title: '生成报告', to: '/generate', icon: 'mdi-play-circle-outline' },
       { title: '定时任务', to: '/schedules', icon: 'mdi-clock-outline' },

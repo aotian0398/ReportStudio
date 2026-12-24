@@ -109,6 +109,49 @@ public sealed class RetentionTests : IDisposable
     }
 
     [Fact]
+    public void SqliteFileFromSharedConnectionProfile_IsKept()
+    {
+        var db = CreateFile("data/uploads/shared.sqlite", old: true);
+        _store.DatabaseConnections.Add(new DatabaseConnection
+        {
+            Id = "conn_shared",
+            Name = "共享 SQLite 连接",
+            Type = "sqlite",
+            FilePath = "data/uploads/shared.sqlite"
+        });
+        _store.DataSources.Add(new DataSourceDefinition
+        {
+            Id = "ds_shared_sqlite",
+            Name = "使用共享连接的数据源",
+            Type = "sqlite",
+            ConnectionId = "conn_shared"
+        });
+
+        var result = Sweep();
+
+        Assert.Equal(0, result.Removed);
+        Assert.True(File.Exists(db));
+    }
+
+    [Fact]
+    public void SharedConnectionProfileFile_IsKeptEvenBeforeADatasourceUsesIt()
+    {
+        var db = CreateFile("data/uploads/profile-only.sqlite", old: true);
+        _store.DatabaseConnections.Add(new DatabaseConnection
+        {
+            Id = "conn_only",
+            Name = "只有连接配置",
+            Type = "sqlite",
+            ConnectionString = "Data Source=data/uploads/profile-only.sqlite"
+        });
+
+        var result = Sweep();
+
+        Assert.Equal(0, result.Removed);
+        Assert.True(File.Exists(db));
+    }
+
+    [Fact]
     public void PathOutsideTenantRoot_IsIgnoredInsteadOfThrowing()
     {
         AddSource("ds_outside", "../../outside.xlsx");

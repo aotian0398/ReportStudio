@@ -3,6 +3,7 @@ using System.Text;
 using ReportStudio.Seed;
 using ReportStudio.Storage;
 using ReportStudio.Storage.Persistence;
+using ReportStudio.Agent;
 
 namespace ReportStudio.Tenancy;
 
@@ -129,6 +130,9 @@ public sealed class TenantRegistry
 
     /// <summary>Datasource input files (uploads / samples / database files) of one tenant.</summary>
     public IDataFileStore DataFilesFor(string tenantId) => _storage.CreateDataFiles(tenantId);
+
+    /// <summary>Per-account AI assistant conversation history of one tenant.</summary>
+    public IAgentConversationStore AgentConversationsFor(string tenantId) => _storage.CreateAgentConversations(tenantId);
 
     public SnapshotStore SnapshotsFor(string tenantId)
     {

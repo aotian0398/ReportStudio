@@ -49,6 +49,7 @@ The report above was generated from the bundled sample template (DOCX → PDF �
 | Report designer | Multiple canvases, 6 card types, 13 chart types, parameter input cards, cross-chart filtering (multi-select, across canvases), paper presets, rulers and guides, offline HTML / PDF / PNG export |
 | Automation | Schedules (daily / weekly / monthly: generate a report and deliver it by email or WeCom), metric threshold alerts (including period comparisons) |
 | Enterprise | Multi-tenancy, projects and folders, project-level parameters, row-level security, platform users and API keys, rate limiting, job and snapshot history |
+| AI assistant (optional) | Natural-language modeling drafts (metric/table/datasource/dashboard, validated by the real engine), report/dashboard analysis, metric-change explanations, chart advice, HTML/DOCX template drafts, and read-only SQL ad-hoc questions — all tools run inside the caller's tenant and row-security scope |
 | Interface | Vue 3 + Vuetify, light / dark / system themes, accent colours, optional "liquid glass" skin |
 
 ## Core concepts
@@ -326,6 +327,19 @@ Server resources are embedded from `src/ReportStudio.Core/Localization/messages.
 - **Downloads** use HMAC-signed links that expire (after 60 minutes by default).
 - **Rate limits** are 300 requests and 30 render jobs per tenant per minute by default.
 - **Retention** removes reports after 30 days, uploads after 7 days and temporary files after 24 hours (cleaned hourly). Uploads that are still referenced by a data source are kept.
+
+## AI assistant (optional agent layer)
+
+The `/agent` page is an optional tool-calling layer on top of the deterministic engines. Configure any OpenAI-compatible `/chat/completions` provider with `Agent:BaseUrl`, `Agent:ApiKey` and `Agent:Model` (or `Agent__BaseUrl`, `Agent__ApiKey`, `Agent__Model`); leaving the model empty keeps the assistant unavailable with a setup hint, not an error at startup.
+
+- Tools read the workspace, preview data sources/tables, evaluate metrics, run one read-only DuckDB `SELECT`/`WITH` over explicitly listed data sources, validate draft definitions, and create HTML/DOCX template drafts.
+- Every tool executes in the current request's tenant and row-security scope. `run_query` and previews return only rows the caller may see; connection strings and handwritten-table rows are never passed as definition details to the model. Data previews and query results needed for a request are sent to the configured model provider.
+- Drafts (metric, table, datasource, dashboard, HTML/DOCX template) are returned as review cards; nothing is persisted until the user clicks **Confirm and save** / **Save as template**, which calls the existing API endpoints.
+- **Custom headers and session id.** `Agent:Headers` adds static HTTP headers to every model request (config JSON object, or `Agent__Headers__<Name>` env vars; CR/LF are rejected). The browser generates one `ses_…` id per conversation and sends it on every model call as `Agent:SessionHeaderName` (default `x-opencode-session`, required by OpenCode Go; set empty to disable). API callers may pass `sessionId` in the chat body; the response echoes the id. Clearing the chat rotates the id.
+- **Saved conversation per account.** Each signed-in account has one conversation per tenant, persisted automatically after every successful exchange (messages, tool steps, draft/query cards). Opening the assistant reloads it with its `sessionId`. `Agent:MaxStoredTurns` (default 20, env `Agent__MaxStoredTurns` / `AGENT_MAX_STORED_TURNS`) keeps only the newest question/answer turns; 0 disables history. Clearing the chat deletes it. History is stored under the tenant's `data/agent/history/<userId>.json` (JSON backend) or in the `agent_conversation` table (PostgreSQL); API-key callers without a signed-in account do not read or write history, and stateless calls without `sessionId` are not saved.
+- `GET /api/agent/status` reports availability; `GET/DELETE /api/agent/history` reads/clears the current account's history in this tenant; `POST /api/agent/chat` takes `{ prompt, history?, project?, sessionId? }` and returns `{ reply, steps, artifacts, sessionId, ... }`. A per-tenant limit (`Limits:AgentPerMinute`, default 10) applies.
+
+OpenCode Go example: `Agent:BaseUrl = https://opencode.ai/inference/go/openai/v1`, `Agent:ApiKey = oc_sk_…`, `Agent:Model = kimi-k3` (the client appends `/chat/completions`). The default session header needs no extra setup.
 
 ## Configuration
 

@@ -1,5 +1,6 @@
 using ReportStudio.Storage.Persistence;
 using ReportStudio.Tenancy;
+using ReportStudio.Agent;
 
 namespace ReportStudio.Storage;
 
@@ -19,6 +20,9 @@ public interface ITenantStorage
 
     /// <summary>Reads datasource input files (uploads, samples, database files).</summary>
     IDataFileStore CreateDataFiles(string tenantId);
+
+    /// <summary>Per-account AI assistant conversation history for one tenant.</summary>
+    IAgentConversationStore CreateAgentConversations(string tenantId);
 }
 
 /// <summary>Definitions, job history and snapshots as JSON files (single-instance default).</summary>
@@ -38,4 +42,8 @@ public sealed class JsonTenantStorage : ITenantStorage
 
     public IDataFileStore CreateDataFiles(string tenantId) =>
         new LocalDataFileStore(AppPaths.ForTenant(_dataRoot, tenantId));
+
+    public IAgentConversationStore CreateAgentConversations(string tenantId) =>
+        new JsonAgentConversationStore(
+            Path.Combine(AppPaths.ForTenant(_dataRoot, tenantId).DataDir, "agent", "history"));
 }

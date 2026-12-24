@@ -1,6 +1,7 @@
 using ReportStudio.Storage;
 using ReportStudio.Storage.Persistence;
 using ReportStudio.Tenancy;
+using ReportStudio.Agent;
 
 namespace ReportStudio.Storage.Persistence.Postgres;
 
@@ -31,4 +32,7 @@ public sealed class PostgresTenantStorage : ITenantStorage
 
     public IDataFileStore CreateDataFiles(string tenantId) =>
         new LocalDataFileStore(AppPaths.ForTenant(_dataRoot, tenantId));
+
+    public IAgentConversationStore CreateAgentConversations(string tenantId) =>
+        new PostgresAgentConversationStore(_db, tenantId);
 }

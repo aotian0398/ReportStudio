@@ -21,6 +21,16 @@ services:
       Notify__Smtp__User: ${SMTP_USER:-}
       Notify__Smtp__Password: ${SMTP_PASSWORD:-}
       Notify__Smtp__From: ${SMTP_FROM:-}
+      Agent__Enabled: ${AGENT_ENABLED:-true}
+      Agent__BaseUrl: ${AGENT_BASE_URL:-https://api.openai.com/v1}
+      Agent__ApiKey: ${AGENT_API_KEY:-}
+      Agent__Model: ${AGENT_MODEL:-}
+      Agent__MaxSteps: ${AGENT_MAX_STEPS:-6}
+      Agent__TimeoutSeconds: ${AGENT_TIMEOUT_SECONDS:-90}
+      Agent__Temperature: ${AGENT_TEMPERATURE:-0.2}
+      Agent__MaxStoredTurns: ${AGENT_MAX_STORED_TURNS:-20}
+      Agent__SessionHeaderName: ${AGENT_SESSION_HEADER:-x-opencode-session}
+      Limits__AgentPerMinute: ${LIMITS_AGENT_PER_MINUTE:-10}
       Pdf__LibreOfficePath: ${PDF_LIBREOFFICE_PATH:-}
       Pdf__ChromiumPath: ${PDF_CHROMIUM_PATH:-}
       TZ: ${TZ:-Asia/Shanghai}

@@ -1,0 +1,62 @@
+namespace ReportStudio.Agent;
+
+/// <summary>
+/// Configuration for the optional AI assistant layer (<c>Agent</c> section / <c>Agent__*</c>
+/// environment variables). The assistant is a thin tool-calling layer on top of the existing
+/// deterministic engines: it never computes numbers itself and all tools run in the caller's
+/// tenant + row-security scope.
+/// </summary>
+public sealed class AgentOptions
+{
+    public bool Enabled { get; set; } = true;
+
+    /// <summary>OpenAI-compatible base URL (e.g. https://api.openai.com/v1 or a local Ollama/vLLM server).</summary>
+    public string BaseUrl { get; set; } = "https://api.openai.com/v1";
+
+    /// <summary>Bearer key for the provider. Optional for local providers that do not require one.</summary>
+    public string ApiKey { get; set; } = "";
+
+    /// <summary>Model id; empty means the assistant is not configured.</summary>
+    public string Model { get; set; } = "";
+
+    /// <summary>Maximum model calls (tool rounds) per user turn.</summary>
+    public int MaxSteps { get; set; } = 6;
+
+    /// <summary>Per-request timeout for one model call.</summary>
+    public int TimeoutSeconds { get; set; } = 90;
+
+    /// <summary>Optional max output tokens (0 = provider default).</summary>
+    public int MaxTokens { get; set; } = 0;
+
+    /// <summary>Sampling temperature; negative omits the parameter.</summary>
+    public double Temperature { get; set; } = 0.2;
+
+    /// <summary>How many previous user/assistant turns are sent back as context.</summary>
+    public int MaxHistoryMessages { get; set; } = 12;
+
+    /// <summary>
+    /// How many user/assistant turns are kept in the per-account saved conversation history
+    /// (shown when the page is opened again). 0 disables history persistence.
+    /// </summary>
+    public int MaxStoredTurns { get; set; } = 20;
+
+    /// <summary>Extra workspace-specific instructions appended to the system prompt.</summary>
+    public string Instructions { get; set; } = "";
+
+    /// <summary>
+    /// Extra HTTP headers sent with every model request (for gateways, routing tags, etc.).
+    /// Configure in appsettings as <c>Agent:Headers</c> or with environment variables such as
+    /// <c>Agent__Headers__X-Custom-Header</c>. Values must not contain CR/LF.
+    /// </summary>
+    public Dictionary<string, string> Headers { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Header that carries the per-conversation session id. The default is
+    /// <c>x-opencode-session</c> as required by OpenCode Go; set to another name for other
+    /// gateways, or to an empty string to disable session headers entirely.
+    /// </summary>
+    public string SessionHeaderName { get; set; } = "x-opencode-session";
+
+    public bool IsConfigured =>
+        Enabled && !string.IsNullOrWhiteSpace(BaseUrl) && !string.IsNullOrWhiteSpace(Model);
+}

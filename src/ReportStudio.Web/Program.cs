@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.RateLimiting;
 using ReportStudio;
+using ReportStudio.Agent;
 using ReportStudio.Data;
 using ReportStudio.Docx;
 using ReportStudio.Metrics;
@@ -120,6 +121,22 @@ builder.Services.AddScoped<HtmlTemplateRenderer>();
 builder.Services.AddScoped<PptxRenderer>();
 builder.Services.AddScoped<ReportRunner>();
 
+// ---------------------------------------------------------------- AI assistant (optional)
+
+// The assistant is OpenAI-compatible and off until a model is configured. Registered clients are
+// scoped so every tool runs with the caller's TenantContext + RowSecurityContext.
+var agentOptions = new AgentOptions();
+builder.Configuration.GetSection("Agent").Bind(agentOptions);
+builder.Services.AddSingleton(agentOptions);
+builder.Services.AddHttpClient("agent", client =>
+{
+    client.Timeout = TimeSpan.FromSeconds(Math.Clamp(agentOptions.TimeoutSeconds, 10, 600));
+});
+builder.Services.AddScoped<IChatCompletionClient>(sp => new OpenAiCompatibleChatClient(
+    sp.GetRequiredService<IHttpClientFactory>().CreateClient("agent"), agentOptions));
+builder.Services.AddScoped<AgentToolCatalog>();
+builder.Services.AddScoped<AgentRunner>();
+
 // ---------------------------------------------------------------- json / limits
 
 builder.Services.ConfigureHttpJsonOptions(options =>
@@ -136,6 +153,7 @@ builder.WebHost.ConfigureKestrel(options => options.Limits.MaxRequestBodySize = 
 
 var apiPerMinute = builder.Configuration.GetValue("Limits:RequestsPerMinute", 300);
 var jobPerMinute = builder.Configuration.GetValue("Limits:JobsPerMinute", 30);
+var agentPerMinute = builder.Configuration.GetValue("Limits:AgentPerMinute", 10);
 
 builder.Services.AddRateLimiter(options =>
 {
@@ -162,6 +180,17 @@ builder.Services.AddRateLimiter(options =>
             PermitLimit = jobPerMinute,
             Window = TimeSpan.FromMinutes(1),
             QueueLimit = 0
+        });
+    });
+    options.AddPolicy("agent", context =>
+    {
+        var tenant = context.Items[TenantAuthMiddleware.TenantItemKey] as string ?? "anonymous";
+        return RateLimitPartition.GetFixedWindowLimiter("agent:" + tenant, _ => new FixedWindowRateLimiterOptions
+        {
+            PermitLimit = Math.Max(1, agentPerMinute),
+            Window = TimeSpan.FromMinutes(1),
+            QueueLimit = 0,
+            QueueProcessingOrder = QueueProcessingOrder.OldestFirst
         });
     });
 });
@@ -205,6 +234,7 @@ app.MapExtractApi();
 app.MapDiagnosticsApi();
 app.MapFolderApi();
 app.MapAlertApi();
+app.MapAgentApi();
 app.MapGet("/api/health", (IJobQueue queue, RenderWorker worker) =>
 {
     IReadOnlyDictionary<string, long>? counts = null;

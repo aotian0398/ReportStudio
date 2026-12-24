@@ -19,12 +19,14 @@ import HelpView from '../views/HelpView.vue'
 import DashboardsView from '../views/DashboardsView.vue'
 import DashboardDesignerView from '../views/DashboardDesignerView.vue'
 import TenantMembersView from '../views/TenantMembersView.vue'
+import AgentView from '../views/AgentView.vue'
 import { useAuthStore } from '../stores/auth'
 
 const router = createRouter({
   history: createWebHistory(),
   routes: [
     { path: '/', name: 'home', component: OverviewView, meta: { title: '概览', requiresAuth: true } },
+    { path: '/agent', name: 'agent', component: AgentView, meta: { title: 'AI 助手', requiresAuth: true } },
     { path: '/login', name: 'login', component: LoginView, meta: { title: '登录' } },
     { path: '/register', name: 'register', component: RegisterView, meta: { title: '注册' } },
     {
