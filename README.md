@@ -12,6 +12,7 @@
 - 把「上周 / 上月 / 去年同期」做成**可重复的快照比对**；
 - 把交付物做成**模板**（Word / PPTX / HTML），保留版式，只换数字；
 - 再按天 / 周 / 月**自动生成并推送**，指标越界时**告警**。
+- 内置**AI 助手**：用自然语言建模、解读指标与看板、生成 HTML/DOCX 模板初稿，或直接提问取数；数字仍由确定性引擎计算。
 
 和通用 BI 的差别：不做「探索式报告设计器」的军备竞赛，专注**口径治理、可审计、格式保真、周期交付**。
 
@@ -57,6 +58,60 @@
 | AI 助手（可选） | 自然语言建模（指标/表格/数据源/看板草稿 + 真实引擎校验）、报告/看板解读、指标变化解释、图表建议、HTML/DOCX 模板初稿、只读 SQL 临时取数；工具调用沿用当前租户与行级安全 |
 | 界面     | Vue 3 + Vuetify，浅色/深色/跟随系统、主题色换肤、**液态玻璃皮肤**                                                                                            |
 
+## AI 助手（Agent 层）
+
+可选的 AI 助手（侧栏「AI 助手」，路由 `/agent`）是一个**工具调用层**，不是新的计算引擎：模型只负责理解问题与调用工具，
+数字、过滤和校验全部交给 ReportStudio 现有的确定性服务完成。支持任意兼容 OpenAI `chat/completions` 的模型服务
+（OpenAI、兼容网关、Ollama、vLLM、DeepSeek、通义千问等网关均可，无需额外 SDK）。
+
+能做什么：
+
+- **自然语言建模**：先列出/读取工作区定义、预览数据源列，使用 `test_definition` 在真实引擎上校验草稿，再用 `draft_definition` 生成指标 / 表格 / 数据源 / 看板 JSON 草稿卡片；点击「确认并保存」才会写入既有接口（更新定义时带 `version` 做冲突检查）。助手不会自动保存任何定义。
+- **报告 / 看板助手**：读取模板、看板与卡片绑定，调用 `evaluate_metric` / `preview_table` 取得真实结果，生成分析摘要、指标变化解释、图表类型和模板结构建议。
+- **模板初稿**：`create_template_draft` 产出 HTML 或 DOCX 模板初稿卡片；HTML 使用 `{{metric.id}}` / `{{table.id}}` / `{{params.name}}` / `{{layout.id}}`，DOCX 由 Markdown 大纲生成真实 Word 文档（支持 `{{m:id}}`、`{{p:name}}`、`{{#t:tableId}}…` 表格循环标签）。可下载，也可一键保存为模板。
+- **临时取数问答**：针对「上周哪个站点不合格最多？」这类问题，`run_query` 仅在全新 DuckDB 会话中加载指定数据源，执行模型生成的只读 `SELECT` / `WITH`（外部文件访问已关闭、行数有上限），结果作为表格卡片返回；数字仍来自引擎。
+
+配置（`appsettings.json` 的 `Agent` 节，或环境变量；容器部署可写入 `.env`）：
+
+| 配置 | 环境变量 | 默认 | 说明 |
+| --- | --- | --- | --- |
+| `Agent:Enabled` | `AGENT_ENABLED` | `true` | 关闭后 `/api/agent/chat` 返回 503 |
+| `Agent:BaseUrl` | `AGENT_BASE_URL` | `https://api.openai.com/v1` | OpenAI 兼容的 API 根地址；本地模型如 `http://localhost:11434/v1` |
+| `Agent:ApiKey` | `AGENT_API_KEY` | 空 | Bearer Key；本地免鉴权服务可留空。不会写入仓库 |
+| `Agent:Model` | `AGENT_MODEL` | 空 | 模型 ID；为空表示未配置，页面会提示配置方式 |
+| `Agent:MaxSteps` | `AGENT_MAX_STEPS` | `6` | 每轮对话最多模型/工具轮数 |
+| `Agent:TimeoutSeconds` | `AGENT_TIMEOUT_SECONDS` | `90` | 单次模型请求超时（秒） |
+| `Agent:MaxTokens` | `AGENT_MAX_TOKENS` | `0` | 最大输出 token，0 = 服务商默认 |
+| `Agent:Temperature` | `AGENT_TEMPERATURE` | `0.2` | 采样温度；负数表示不发送该字段 |
+| `Agent:MaxHistoryMessages` | `AGENT_MAX_HISTORY_MESSAGES` | `12` | 浏览器回传的历史消息条数上限 |
+| `Agent:MaxStoredTurns` | `AGENT_MAX_STORED_TURNS` | `20` | 每个账号在每个租户保留的 AI 对话轮数（一问一答为一轮）；设为 `0` 关闭历史保存 |
+| `Agent:Instructions` | `AGENT_INSTRUCTIONS` | 空 | 追加到系统提示词的工作区专属说明 |
+| `Agent:SessionHeaderName` | `AGENT_SESSION_HEADER` | `x-opencode-session` | 携带会话 ID 的请求头名；设为空可关闭。OpenCode Go 需要该请求头 |
+| `Agent:Headers` | `Agent__Headers__<Name>`（逐项） | `{}` | 每次模型请求额外发送的静态请求头（JSON 对象，如 `{"X-Gateway-Tenant":"eng"}`）；值不能包含 CR/LF |
+| `Limits:AgentPerMinute` | `LIMITS_AGENT_PER_MINUTE` | `10` | 每租户每分钟 AI 对话请求上限 |
+
+**自定义请求头 / 会话 ID**：`Agent:Headers` 里的请求头会加在每个模型请求上（适合网关路由、额外鉴权等；同名时 `Authorization` 仍由 `Agent:ApiKey` 生成 Bearer，或可在 `Headers` 中显式覆盖）。页面首次发问会生成一个 `ses_…` 会话 ID，同一对话的所有模型调用（包括工具调用的多轮）都携带同一个 `Agent:SessionHeaderName`（默认 `x-opencode-session`），清空对话会重新生成。直接调用 `/api/agent/chat` 时可在请求体中传 `sessionId`；不传则服务端为这一轮生成一个。`SessionId` 只允许 1–128 个字母、数字或 `_ - . :` 字符。
+
+**账号对话历史**：每个登录账号在当前租户的 AI 对话会自动保存（用户消息、最终回答、工具步骤和草稿/查询结果卡片），再次打开「AI 助手」时直接加载，并恢复原来的 `sessionId`。只保留最近 `Agent:MaxStoredTurns` 轮（默认 20；超出时丢弃最旧的完整问答；设为 0 则不保存也不加载）。不同租户、不同账号互相隔离；API Key 调用没有账号，不读写历史（除非用登录 Cookie，并且请求带 `sessionId` 才会保存）。JSON 模式保存到租户目录的 `data/agent/history/{userId}.json`，PostgreSQL 模式保存到 `agent_conversation` 表（启动时自动建表）。清空对话会同时删除服务端历史；`GET /api/agent/history` 读取历史，`DELETE /api/agent/history` 清空历史。
+
+**OpenCode Go 示例**（配置环境变量后重启；`Agent:BaseUrl` 不含 `/chat/completions`，客户端会自行拼接）：
+
+```powershell
+$env:Agent__BaseUrl = 'https://opencode.ai/inference/go/openai/v1'
+$env:Agent__ApiKey  = 'oc_sk_...'
+$env:Agent__Model   = 'kimi-k3'
+# Agent__SessionHeaderName 默认就是 x-opencode-session，无需额外设置
+# 如需静态网关请求头：$env:Agent__Headers__X-Gateway-Tenant = 'eng'
+```
+
+安全与边界：
+
+- 助手的每个工具都在当前 HTTP 请求的租户与 **行级安全上下文** 中运行；自定义角色默认拒绝，`run_query` / 预览 / 计算只会看到当前用户可见的行。
+- `list_definitions` / `get_definition` 不会把数据库连接字符串、手填表格原始行发给模型；但完成任务所需的字段结构、定义元数据、数据预览和查询结果会发送给你配置的模型服务，请据此选择服务商。
+- 模型产出的数字只有在工具结果中出现时才应被当作事实；草稿不会自动保存，最终保存走原有人工接口与权限规则。
+- `draft_definition` / `create_template_draft` 只生成响应中的卡片，不写入存储或任务队列；`run_query` 只允许单条 `SELECT`/`WITH`，访问不到工作区外文件。
+- `GET /api/agent/status` 返回是否已配置及模型名；`GET/DELETE /api/agent/history` 读取/清空当前登录账号在本租户的历史；`POST /api/agent/chat` 接收 `{ prompt, history?, project?, sessionId? }` 并返回最终回答、工具步骤（`steps`）、草稿/查询卡片（`artifacts`）及本轮使用的 `sessionId`。
+
 ## 数据源一览
 
 | 类型            | 标识       | 读取方式                 | 特点                                                                                     |
@@ -97,7 +152,7 @@
 
 ## 目录
 
-- [界面一览](#界面一览) · [架构与数据流](#架构与数据流) · [快速开始](#快速开始) · [使用流程](#使用流程) · [核心概念](#核心概念)
+- [AI 助手（Agent 层）](#ai-助手agent-层) · [界面一览](#界面一览) · [架构与数据流](#架构与数据流) · [快速开始](#快速开始) · [使用流程](#使用流程) · [核心概念](#核心概念)
 - [数据源一览](#数据源一览) · [数据库数据源](#数据库数据源) · [下推（大表必读）](#下推大表必读) · [指标聚合下推](#指标聚合下推) · [新增一种数据库](#新增一种数据库)
 - [度量值](#度量值) · [表格](#表格筛选--分组) · [项目参数](#项目参数) · [项目管理](#项目管理) · [文件夹（分组）](#文件夹分组)
 - [模板标签](#模板标签) · [条件字体颜色](#条件字体颜色) · [模板标签速查](#模板标签速查) · [HTML 与 PPTX 模板](#html-与-pptx-模板)
@@ -1523,60 +1578,6 @@ ORDER BY 月份
 - **API Key 属于系统身份**（没有角色），按角色的规则不套用；Owner / Member 提交的报告任务与由它们创建的定时任务也按系统身份运行。需要连系统身份一起限制时，把规则的角色留空；
 - 数据源缓存按「数据源 + 参数 + 角色」分开，不同角色不会拿到彼此的缓存结果；
 - 保存时校验片段：不允许分号、SQL 注释和写操作关键字。
-
-## AI 助手（Agent 层）
-
-可选的 AI 助手（侧栏「AI 助手」，路由 `/agent`）是一个**工具调用层**，不是新的计算引擎：模型只负责理解问题与调用工具，
-数字、过滤和校验全部交给 ReportStudio 现有的确定性服务完成。支持任意兼容 OpenAI `chat/completions` 的模型服务
-（OpenAI、兼容网关、Ollama、vLLM、DeepSeek、通义千问等网关均可，无需额外 SDK）。
-
-能做什么：
-
-- **自然语言建模**：先列出/读取工作区定义、预览数据源列，使用 `test_definition` 在真实引擎上校验草稿，再用 `draft_definition` 生成指标 / 表格 / 数据源 / 看板 JSON 草稿卡片；点击「确认并保存」才会写入既有接口（更新定义时带 `version` 做冲突检查）。助手不会自动保存任何定义。
-- **报告 / 看板助手**：读取模板、看板与卡片绑定，调用 `evaluate_metric` / `preview_table` 取得真实结果，生成分析摘要、指标变化解释、图表类型和模板结构建议。
-- **模板初稿**：`create_template_draft` 产出 HTML 或 DOCX 模板初稿卡片；HTML 使用 `{{metric.id}}` / `{{table.id}}` / `{{params.name}}` / `{{layout.id}}`，DOCX 由 Markdown 大纲生成真实 Word 文档（支持 `{{m:id}}`、`{{p:name}}`、`{{#t:tableId}}…` 表格循环标签）。可下载，也可一键保存为模板。
-- **临时取数问答**：针对「上周哪个站点不合格最多？」这类问题，`run_query` 仅在全新 DuckDB 会话中加载指定数据源，执行模型生成的只读 `SELECT` / `WITH`（外部文件访问已关闭、行数有上限），结果作为表格卡片返回；数字仍来自引擎。
-
-配置（`appsettings.json` 的 `Agent` 节，或环境变量；容器部署可写入 `.env`）：
-
-| 配置 | 环境变量 | 默认 | 说明 |
-| --- | --- | --- | --- |
-| `Agent:Enabled` | `AGENT_ENABLED` | `true` | 关闭后 `/api/agent/chat` 返回 503 |
-| `Agent:BaseUrl` | `AGENT_BASE_URL` | `https://api.openai.com/v1` | OpenAI 兼容的 API 根地址；本地模型如 `http://localhost:11434/v1` |
-| `Agent:ApiKey` | `AGENT_API_KEY` | 空 | Bearer Key；本地免鉴权服务可留空。不会写入仓库 |
-| `Agent:Model` | `AGENT_MODEL` | 空 | 模型 ID；为空表示未配置，页面会提示配置方式 |
-| `Agent:MaxSteps` | `AGENT_MAX_STEPS` | `6` | 每轮对话最多模型/工具轮数 |
-| `Agent:TimeoutSeconds` | `AGENT_TIMEOUT_SECONDS` | `90` | 单次模型请求超时（秒） |
-| `Agent:MaxTokens` | `AGENT_MAX_TOKENS` | `0` | 最大输出 token，0 = 服务商默认 |
-| `Agent:Temperature` | `AGENT_TEMPERATURE` | `0.2` | 采样温度；负数表示不发送该字段 |
-| `Agent:MaxHistoryMessages` | `AGENT_MAX_HISTORY_MESSAGES` | `12` | 浏览器回传的历史消息条数上限 |
-| `Agent:MaxStoredTurns` | `AGENT_MAX_STORED_TURNS` | `20` | 每个账号在每个租户保留的 AI 对话轮数（一问一答为一轮）；设为 `0` 关闭历史保存 |
-| `Agent:Instructions` | `AGENT_INSTRUCTIONS` | 空 | 追加到系统提示词的工作区专属说明 |
-| `Agent:SessionHeaderName` | `AGENT_SESSION_HEADER` | `x-opencode-session` | 携带会话 ID 的请求头名；设为空可关闭。OpenCode Go 需要该请求头 |
-| `Agent:Headers` | `Agent__Headers__<Name>`（逐项） | `{}` | 每次模型请求额外发送的静态请求头（JSON 对象，如 `{"X-Gateway-Tenant":"eng"}`）；值不能包含 CR/LF |
-| `Limits:AgentPerMinute` | `LIMITS_AGENT_PER_MINUTE` | `10` | 每租户每分钟 AI 对话请求上限 |
-
-**自定义请求头 / 会话 ID**：`Agent:Headers` 里的请求头会加在每个模型请求上（适合网关路由、额外鉴权等；同名时 `Authorization` 仍由 `Agent:ApiKey` 生成 Bearer，或可在 `Headers` 中显式覆盖）。页面首次发问会生成一个 `ses_…` 会话 ID，同一对话的所有模型调用（包括工具调用的多轮）都携带同一个 `Agent:SessionHeaderName`（默认 `x-opencode-session`），清空对话会重新生成。直接调用 `/api/agent/chat` 时可在请求体中传 `sessionId`；不传则服务端为这一轮生成一个。`SessionId` 只允许 1–128 个字母、数字或 `_ - . :` 字符。
-
-**账号对话历史**：每个登录账号在当前租户的 AI 对话会自动保存（用户消息、最终回答、工具步骤和草稿/查询结果卡片），再次打开「AI 助手」时直接加载，并恢复原来的 `sessionId`。只保留最近 `Agent:MaxStoredTurns` 轮（默认 20；超出时丢弃最旧的完整问答；设为 0 则不保存也不加载）。不同租户、不同账号互相隔离；API Key 调用没有账号，不读写历史（除非用登录 Cookie，并且请求带 `sessionId` 才会保存）。JSON 模式保存到租户目录的 `data/agent/history/{userId}.json`，PostgreSQL 模式保存到 `agent_conversation` 表（启动时自动建表）。清空对话会同时删除服务端历史；`GET /api/agent/history` 读取历史，`DELETE /api/agent/history` 清空历史。
-
-**OpenCode Go 示例**（配置环境变量后重启；`Agent:BaseUrl` 不含 `/chat/completions`，客户端会自行拼接）：
-
-```powershell
-$env:Agent__BaseUrl = 'https://opencode.ai/inference/go/openai/v1'
-$env:Agent__ApiKey  = 'oc_sk_...'
-$env:Agent__Model   = 'kimi-k3'
-# Agent__SessionHeaderName 默认就是 x-opencode-session，无需额外设置
-# 如需静态网关请求头：$env:Agent__Headers__X-Gateway-Tenant = 'eng'
-```
-
-安全与边界：
-
-- 助手的每个工具都在当前 HTTP 请求的租户与 **行级安全上下文** 中运行；自定义角色默认拒绝，`run_query` / 预览 / 计算只会看到当前用户可见的行。
-- `list_definitions` / `get_definition` 不会把数据库连接字符串、手填表格原始行发给模型；但完成任务所需的字段结构、定义元数据、数据预览和查询结果会发送给你配置的模型服务，请据此选择服务商。
-- 模型产出的数字只有在工具结果中出现时才应被当作事实；草稿不会自动保存，最终保存走原有人工接口与权限规则。
-- `draft_definition` / `create_template_draft` 只生成响应中的卡片，不写入存储或任务队列；`run_query` 只允许单条 `SELECT`/`WITH`，访问不到工作区外文件。
-- `GET /api/agent/status` 返回是否已配置及模型名；`GET/DELETE /api/agent/history` 读取/清空当前登录账号在本租户的历史；`POST /api/agent/chat` 接收 `{ prompt, history?, project?, sessionId? }` 并返回最终回答、工具步骤（`steps`）、草稿/查询卡片（`artifacts`）及本轮使用的 `sessionId`。
 
 ## 多租户与部署形态
 
