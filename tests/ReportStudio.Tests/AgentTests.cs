@@ -369,6 +369,33 @@ public class AgentTests
         Assert.Contains("\"description\":\"run sql\"", handler.RequestBody);
     }
 
+    [Theory]
+    [InlineData("http://127.0.0.1:11434", "http://127.0.0.1:11434/v1/chat/completions")]
+    [InlineData("http://127.0.0.1:11434/", "http://127.0.0.1:11434/v1/chat/completions")]
+    [InlineData("http://127.0.0.1:11434/v1", "http://127.0.0.1:11434/v1/chat/completions")]
+    [InlineData("http://127.0.0.1:11434/v1/", "http://127.0.0.1:11434/v1/chat/completions")]
+    [InlineData("http://127.0.0.1:11434/v1/chat/completions", "http://127.0.0.1:11434/v1/chat/completions")]
+    [InlineData("https://gateway.example/openai/v1", "https://gateway.example/openai/v1/chat/completions")]
+    public void OpenAi_compatible_endpoint_resolves_root_and_v1_base_urls(string baseUrl, string expected)
+    {
+        Assert.Equal(expected, OpenAiCompatibleChatClient.ResolveChatCompletionsUrl(baseUrl));
+    }
+
+    [Fact]
+    public async Task OpenAi_compatible_client_accepts_bare_ollama_root_url()
+    {
+        var handler = new StubHandler(
+            """{"choices":[{"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}""");
+        var client = new OpenAiCompatibleChatClient(new HttpClient(handler),
+            new AgentOptions { BaseUrl = "http://127.0.0.1:11434", Model = "qwen3.5:4b" });
+
+        var completion = await client.CompleteAsync(
+            new[] { AgentChatMessage.User("hi") }, Array.Empty<AgentToolSpec>());
+
+        Assert.Equal("ok", completion.Content);
+        Assert.Equal("http://127.0.0.1:11434/v1/chat/completions", handler.Uri!.ToString());
+    }
+
     [Fact]
     public async Task OpenAi_compatible_client_turns_provider_errors_into_agent_errors()
     {

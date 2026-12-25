@@ -59,7 +59,7 @@ public sealed class OpenAiCompatibleChatClient : IChatCompletionClient
             payload["tool_choice"] = "auto";
         }
 
-        var url = _options.BaseUrl.TrimEnd('/') + "/chat/completions";
+        var url = ResolveChatCompletionsUrl(_options.BaseUrl);
         using var request = new HttpRequestMessage(HttpMethod.Post, url)
         {
             Content = new StringContent(payload.ToJsonString(), Encoding.UTF8, "application/json")
@@ -104,6 +104,25 @@ public sealed class OpenAiCompatibleChatClient : IChatCompletionClient
                 throw new AgentException($"无法解析模型服务响应：{ex.Message}", inner: ex);
             }
         }
+    }
+
+    /// <summary>
+    /// Resolves the OpenAI-compatible chat-completions endpoint. A provider base URL normally
+    /// ends with <c>/v1</c>; a bare root URL (for example Ollama at
+    /// <c>http://127.0.0.1:11434</c>) gets <c>/v1</c> inserted so it does not hit the wrong
+    /// <c>/chat/completions</c> route (Ollama's OpenAI endpoint is <c>/v1/chat/completions</c>).
+    /// A URL that already names <c>/chat/completions</c> is used as-is.
+    /// </summary>
+    public static string ResolveChatCompletionsUrl(string? baseUrl)
+    {
+        var url = (baseUrl ?? "").Trim().TrimEnd('/');
+        if (url.Length == 0) return "";
+        if (url.EndsWith("/chat/completions", StringComparison.OrdinalIgnoreCase)) return url;
+        if (url.EndsWith("/v1", StringComparison.OrdinalIgnoreCase)) return url + "/chat/completions";
+        if (Uri.TryCreate(url, UriKind.Absolute, out var uri) &&
+            string.IsNullOrEmpty(uri.AbsolutePath.Trim('/')))
+            return url + "/v1/chat/completions";
+        return url + "/chat/completions";
     }
 
     /// <summary>
