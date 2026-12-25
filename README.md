@@ -83,6 +83,7 @@
 | `Agent:TimeoutSeconds` | `AGENT_TIMEOUT_SECONDS` | `90` | 单次模型请求超时（秒） |
 | `Agent:MaxTokens` | `AGENT_MAX_TOKENS` | `0` | 最大输出 token，0 = 服务商默认 |
 | `Agent:Temperature` | `AGENT_TEMPERATURE` | `0.2` | 采样温度；负数表示不发送该字段 |
+| `Agent:ReasoningEffort` | `Agent__ReasoningEffort` | 空（本地 Ollama 配置为 `none`） | 可选 `reasoning_effort`；本地 thinking 模型（如 qwen3.5）设为 `none` 可跳过思考 token，显著加快 CPU 推理；空则不发送 |
 | `Agent:MaxHistoryMessages` | `AGENT_MAX_HISTORY_MESSAGES` | `12` | 浏览器回传的历史消息条数上限 |
 | `Agent:MaxHistoryChars` | `AGENT_MAX_HISTORY_CHARS` | `12000` | 每轮发送给模型的历史消息总字符预算（从最新消息保留；0=不限制） |
 | `Agent:MaxToolResultChars` | `AGENT_MAX_TOOL_RESULT_CHARS` | `6000` | 单个工具结果回传模型时的最大字符数（0=不限制）；页面卡片仍可展示完整结果 |
@@ -122,6 +123,14 @@ sudo systemctl restart ollama
 ```
 
 也可以创建自定义模型：`FROM qwen3.5:4b` + `PARAMETER num_ctx 32768`，`ollama create qwen3.5:4b-32k -f Modelfile`，然后把 `Agent:Model` 改为 `qwen3.5:4b-32k`。上下文越大占用内存越多、CPU 推理越慢；内存紧张可先用 `16384`，仍不足再增大。客户端对这类错误会返回中文配置提示；`Agent:MaxHistoryChars` / `MaxToolResultChars` 可按模型上下文调整。
+
+**CPU 推理提速建议（Ollama / qwen3.5:4b）：**
+
+- **关闭思考输出**：`Agent:ReasoningEffort = "none"`（`appsettings.json` 已配置；环境变量 `Agent__ReasoningEffort=none`）。qwen3.5 默认会先生成很长的 `reasoning`，本机测试同一短问题 `none` 约 0.2 秒返回，而生成了 64 token 思考时约 4.9 秒；工具调用和回答不受影响
+- **启用 Intel Arc 核显（Vulkan）**：Ollama 日志常见 `dropping integrated GPU; to enable, set OLLAMA_IGPU_ENABLE=1`。退出 Ollama 后执行 `setx OLLAMA_IGPU_ENABLE 1` 再重启，随后 `/api/ps` 的 `size_vram` 应大于 0，日志应出现 Vulkan/GPU 推理；不稳定则移除该环境变量回退 CPU
+- **超时兜底**：`appsettings.json` 已将 `Agent:TimeoutSeconds` 调到 `180`；CPU 首次预填充较长时仍可能超过 90 秒
+- **减少往返**：清空旧对话；按需下调 `Agent:MaxHistoryMessages` / `Agent:MaxHistoryChars` / `Agent:MaxToolResultChars`；`OLLAMA_KEEP_ALIVE=30m` 避免频繁重新加载模型
+- 如果仍慢，考虑更小的支持 tools 的量化模型或配置可用的 GPU 后端
 
 **OpenCode Go 示例**（配置环境变量后重启；`Agent:BaseUrl` 不含 `/chat/completions`，客户端会自行拼接）：
 

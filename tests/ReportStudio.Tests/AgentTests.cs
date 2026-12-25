@@ -367,6 +367,22 @@ public class AgentTests
         Assert.Contains("\"tools\":[", handler.RequestBody);
         Assert.Contains("\"tool_choice\":\"auto\"", handler.RequestBody);
         Assert.Contains("\"description\":\"run sql\"", handler.RequestBody);
+        Assert.DoesNotContain("reasoning_effort", handler.RequestBody);
+    }
+
+    [Fact]
+    public async Task OpenAi_compatible_client_sends_configured_reasoning_effort()
+    {
+        const string response = """{"choices":[{"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}""";
+        var handler = new StubHandler(response);
+        var client = new OpenAiCompatibleChatClient(new HttpClient(handler),
+            new AgentOptions { BaseUrl = "http://127.0.0.1:11434/v1", Model = "qwen3.5:4b", ReasoningEffort = "none" });
+
+        var completion = await client.CompleteAsync(
+            new[] { AgentChatMessage.User("hi") }, Array.Empty<AgentToolSpec>());
+
+        Assert.Equal("ok", completion.Content);
+        Assert.Contains("\"reasoning_effort\":\"none\"", handler.RequestBody);
     }
 
     [Theory]

@@ -36,6 +36,8 @@ public sealed class OpenAiCompatibleChatClient : IChatCompletionClient
         };
         if (_options.Temperature >= 0) payload["temperature"] = _options.Temperature;
         if (_options.MaxTokens > 0) payload["max_tokens"] = _options.MaxTokens;
+        if (!string.IsNullOrWhiteSpace(_options.ReasoningEffort))
+            payload["reasoning_effort"] = _options.ReasoningEffort.Trim().ToLowerInvariant();
         if (tools.Count > 0)
         {
             var specs = new JsonArray();

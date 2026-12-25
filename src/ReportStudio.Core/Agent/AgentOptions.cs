@@ -31,6 +31,13 @@ public sealed class AgentOptions
     /// <summary>Sampling temperature; negative omits the parameter.</summary>
     public double Temperature { get; set; } = 0.2;
 
+    /// <summary>
+    /// Optional OpenAI-compatible <c>reasoning_effort</c> value. Set <c>none</c> for local Ollama
+    /// thinking models such as qwen3.5 to skip long reasoning output and speed up CPU inference;
+    /// empty omits the field. Other values (low / medium / high) depend on the provider.
+    /// </summary>
+    public string ReasoningEffort { get; set; } = "";
+
     /// <summary>How many previous user/assistant turns are sent back as context.</summary>
     public int MaxHistoryMessages { get; set; } = 12;
 
