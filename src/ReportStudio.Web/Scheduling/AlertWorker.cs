@@ -19,14 +19,16 @@ public sealed class AlertWorker : BackgroundService
     private readonly TenantRegistry _registry;
     private readonly IConfiguration _config;
     private readonly ILogger<AlertWorker> _logger;
+    private readonly LeaderElection? _leader;
 
     public AlertWorker(IServiceScopeFactory scopes, TenantRegistry registry, IConfiguration config,
-        ILogger<AlertWorker> logger)
+        ILogger<AlertWorker> logger, LeaderElection? leader = null)
     {
         _scopes = scopes;
         _registry = registry;
         _config = config;
         _logger = logger;
+        _leader = leader;
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -40,8 +42,13 @@ public sealed class AlertWorker : BackgroundService
         var interval = TimeSpan.FromSeconds(Math.Clamp(_config.GetValue("Alerts:PollSeconds", 30), 5, 600));
         while (!stoppingToken.IsCancellationRequested)
         {
-            try { await RunOnceAsync(DateTime.Now, notify: true, stoppingToken); }
-            catch (Exception ex) { _logger.LogError(ex, "Alert sweep failed"); }
+            if (_leader?.IsLeader == false)
+                _logger.LogDebug("Alert sweep skipped: this instance is not the singleton leader");
+            else
+            {
+                try { await RunOnceAsync(DateTime.Now, notify: true, stoppingToken); }
+                catch (Exception ex) { _logger.LogError(ex, "Alert sweep failed"); }
+            }
 
             try { await Task.Delay(interval, stoppingToken); }
             catch (OperationCanceledException) { break; }

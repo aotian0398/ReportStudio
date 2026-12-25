@@ -6,6 +6,8 @@
 [![CodeQL](https://github.com/aotian0398/ReportStudio/actions/workflows/codeql.yml/badge.svg)](https://github.com/aotian0398/ReportStudio/actions/workflows/codeql.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
+> 分支说明：`personal`（与 `main` 同基线）是个人版 / 单实例；`enterprise` 是企业版多实例分支，额外提供共享 DataProtection 密钥、按用户限流、后台选主与重请求并发隔离，部署方式见 [ENTERPRISE.md](ENTERPRISE.md)。
+
 面向政企 / 集团的**报表交付自动化平台**。它把「每周、每月那份固定版式的报告」从人工填数变成自动生成：
 
 - 把 Excel / 数据库里的口径固化成**定义**（数据源 → 度量值 → 表格），改一次全局生效；

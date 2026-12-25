@@ -12,12 +12,15 @@ public sealed class QueueMonitorService : BackgroundService
     private readonly IJobQueue _queue;
     private readonly IConfiguration _config;
     private readonly ILogger<QueueMonitorService> _logger;
+    private readonly LeaderElection? _leader;
 
-    public QueueMonitorService(IJobQueue queue, IConfiguration config, ILogger<QueueMonitorService> logger)
+    public QueueMonitorService(IJobQueue queue, IConfiguration config, ILogger<QueueMonitorService> logger,
+        LeaderElection? leader = null)
     {
         _queue = queue;
         _config = config;
         _logger = logger;
+        _leader = leader;
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -35,6 +38,7 @@ public sealed class QueueMonitorService : BackgroundService
         {
             while (await timer.WaitForNextTickAsync(stoppingToken))
             {
+                if (_leader?.IsLeader == false) continue;
                 JobQueueDepth depth;
                 try
                 {

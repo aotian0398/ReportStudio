@@ -15,15 +15,17 @@ public sealed class ScheduleWorker : BackgroundService
     private readonly IJobQueue _queue;
     private readonly IConfiguration _config;
     private readonly ILogger<ScheduleWorker> _logger;
+    private readonly LeaderElection? _leader;
 
     public ScheduleWorker(IServiceScopeFactory scopes, TenantRegistry registry, IJobQueue queue,
-        IConfiguration config, ILogger<ScheduleWorker> logger)
+        IConfiguration config, ILogger<ScheduleWorker> logger, LeaderElection? leader = null)
     {
         _scopes = scopes;
         _registry = registry;
         _queue = queue;
         _config = config;
         _logger = logger;
+        _leader = leader;
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -37,8 +39,13 @@ public sealed class ScheduleWorker : BackgroundService
         var interval = TimeSpan.FromSeconds(Math.Clamp(_config.GetValue("Schedules:PollSeconds", 30), 5, 600));
         while (!stoppingToken.IsCancellationRequested)
         {
-            try { RunOnce(DateTime.Now); }
-            catch (Exception ex) { _logger.LogError(ex, "Schedule sweep failed"); }
+            if (_leader?.IsLeader == false)
+                _logger.LogDebug("Schedule sweep skipped: this instance is not the singleton leader");
+            else
+            {
+                try { RunOnce(DateTime.Now); }
+                catch (Exception ex) { _logger.LogError(ex, "Schedule sweep failed"); }
+            }
 
             try { await Task.Delay(interval, stoppingToken); }
             catch (OperationCanceledException) { break; }

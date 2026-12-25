@@ -14,14 +14,16 @@ public sealed class ExtractPrewarmService : BackgroundService
     private readonly IConfiguration _config;
     private readonly ExtractStoreOptions _options;
     private readonly ILogger<ExtractPrewarmService> _logger;
+    private readonly LeaderElection? _leader;
 
     public ExtractPrewarmService(TenantRegistry registry, IConfiguration config,
-        ExtractStoreOptions options, ILogger<ExtractPrewarmService> logger)
+        ExtractStoreOptions options, ILogger<ExtractPrewarmService> logger, LeaderElection? leader = null)
     {
         _registry = registry;
         _config = config;
         _options = options;
         _logger = logger;
+        _leader = leader;
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -34,8 +36,13 @@ public sealed class ExtractPrewarmService : BackgroundService
 
         while (!stoppingToken.IsCancellationRequested)
         {
-            try { Sweep(); }
-            catch (Exception ex) { _logger.LogError(ex, "Extract prewarm sweep failed"); }
+            if (_leader?.IsLeader == false)
+                _logger.LogDebug("Extract prewarm skipped: this instance is not the singleton leader");
+            else
+            {
+                try { Sweep(); }
+                catch (Exception ex) { _logger.LogError(ex, "Extract prewarm sweep failed"); }
+            }
             try { await Task.Delay(TimeSpan.FromMinutes(Math.Clamp(intervalMinutes, 1, 24 * 60)), stoppingToken); }
             catch (OperationCanceledException) { break; }
         }

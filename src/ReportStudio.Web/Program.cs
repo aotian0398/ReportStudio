@@ -1,7 +1,9 @@
+using System.Security.Claims;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.RateLimiting;
 using ReportStudio;
@@ -24,6 +26,14 @@ var dataSetting = builder.Configuration["DataDir"] ?? "../../data";
 var dataRoot = Path.IsPathRooted(dataSetting)
     ? dataSetting
     : Path.GetFullPath(Path.Combine(builder.Environment.ContentRootPath, dataSetting));
+
+// Shared DataProtection key ring under DataDir: with Storage:Provider=postgres and a shared
+// DataDir mount, every instance can decrypt cookies issued by any other instance.
+var dataProtectionDir = Path.Combine(dataRoot, "system", "dataprotection-keys");
+Directory.CreateDirectory(dataProtectionDir);
+builder.Services.AddDataProtection()
+    .SetApplicationName("ReportStudio")
+    .PersistKeysToFileSystem(new DirectoryInfo(dataProtectionDir));
 
 // Tenants own their data; the registry migrates an existing single-tenant data/ folder on first run.
 // Tenant metadata (tenants, hashed keys, memberships, platform accounts) can live in JSON files
@@ -72,6 +82,8 @@ var queuePoll = TimeSpan.FromMilliseconds(Math.Clamp(builder.Configuration.GetVa
 builder.Services.AddSingleton<IJobQueue>(_ => postgres is null
     ? new ChannelJobQueue()
     : new PostgresJobQueue(postgres, queuePoll));
+builder.Services.AddSingleton(sp => new LeaderElection(postgres, sp.GetRequiredService<ILogger<LeaderElection>>()));
+builder.Services.AddHostedService(sp => sp.GetRequiredService<LeaderElection>());
 builder.Services.AddSingleton<RenderWorker>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<RenderWorker>());
 builder.Services.AddHostedService<CleanupService>();
@@ -155,6 +167,16 @@ var apiPerMinute = builder.Configuration.GetValue("Limits:RequestsPerMinute", 30
 var jobPerMinute = builder.Configuration.GetValue("Limits:JobsPerMinute", 30);
 var agentPerMinute = builder.Configuration.GetValue("Limits:AgentPerMinute", 10);
 
+// Per signed-in account (tenant + user id) inside one tenant; API-key callers share the
+// tenant bucket because they have no user id. This lets thousands of users share one tenant
+// without pooling into a single 300 req/min bucket.
+static string RateLimitActor(HttpContext context)
+{
+    var tenant = context.Items[TenantAuthMiddleware.TenantItemKey] as string ?? "anonymous";
+    var userId = context.User?.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+    return string.IsNullOrWhiteSpace(userId) ? "t:" + tenant : $"u:{tenant}:{userId}";
+}
+
 builder.Services.AddRateLimiter(options =>
 {
     options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
@@ -163,8 +185,7 @@ builder.Services.AddRateLimiter(options =>
         if (!context.Request.Path.StartsWithSegments("/api"))
             return RateLimitPartition.GetNoLimiter("static");
 
-        var tenant = context.Items[TenantAuthMiddleware.TenantItemKey] as string ?? "anonymous";
-        return RateLimitPartition.GetFixedWindowLimiter(tenant, _ => new FixedWindowRateLimiterOptions
+        return RateLimitPartition.GetFixedWindowLimiter(RateLimitActor(context), _ => new FixedWindowRateLimiterOptions
         {
             PermitLimit = apiPerMinute,
             Window = TimeSpan.FromMinutes(1),
@@ -174,8 +195,7 @@ builder.Services.AddRateLimiter(options =>
     });
     options.AddPolicy("jobs", context =>
     {
-        var tenant = context.Items[TenantAuthMiddleware.TenantItemKey] as string ?? "anonymous";
-        return RateLimitPartition.GetFixedWindowLimiter("jobs:" + tenant, _ => new FixedWindowRateLimiterOptions
+        return RateLimitPartition.GetFixedWindowLimiter("jobs:" + RateLimitActor(context), _ => new FixedWindowRateLimiterOptions
         {
             PermitLimit = jobPerMinute,
             Window = TimeSpan.FromMinutes(1),
@@ -184,8 +204,7 @@ builder.Services.AddRateLimiter(options =>
     });
     options.AddPolicy("agent", context =>
     {
-        var tenant = context.Items[TenantAuthMiddleware.TenantItemKey] as string ?? "anonymous";
-        return RateLimitPartition.GetFixedWindowLimiter("agent:" + tenant, _ => new FixedWindowRateLimiterOptions
+        return RateLimitPartition.GetFixedWindowLimiter("agent:" + RateLimitActor(context), _ => new FixedWindowRateLimiterOptions
         {
             PermitLimit = Math.Max(1, agentPerMinute),
             Window = TimeSpan.FromMinutes(1),
@@ -194,6 +213,7 @@ builder.Services.AddRateLimiter(options =>
         });
     });
 });
+builder.Services.AddSingleton<HeavyRequestGate>();
 
 builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
     .AddCookie(options =>
@@ -221,6 +241,7 @@ app.UseAuthentication();
 app.UseAuthorization();
 app.UseMiddleware<TenantAuthMiddleware>();
 app.UseRateLimiter();
+app.UseMiddleware<HeavyRequestLimiter>();
 
 app.MapReportApi();
 app.MapJobApi();

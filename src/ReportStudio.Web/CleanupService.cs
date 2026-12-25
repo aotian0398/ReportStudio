@@ -9,12 +9,15 @@ public sealed class CleanupService : BackgroundService
     private readonly TenantRegistry _registry;
     private readonly IConfiguration _config;
     private readonly ILogger<CleanupService> _logger;
+    private readonly LeaderElection? _leader;
 
-    public CleanupService(TenantRegistry registry, IConfiguration config, ILogger<CleanupService> logger)
+    public CleanupService(TenantRegistry registry, IConfiguration config, ILogger<CleanupService> logger,
+        LeaderElection? leader = null)
     {
         _registry = registry;
         _config = config;
         _logger = logger;
+        _leader = leader;
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -25,8 +28,13 @@ public sealed class CleanupService : BackgroundService
 
         while (!stoppingToken.IsCancellationRequested)
         {
-            try { Sweep(); }
-            catch (Exception ex) { _logger.LogError(ex, "Cleanup sweep failed"); }
+            if (_leader?.IsLeader == false)
+                _logger.LogDebug("Cleanup sweep skipped: this instance is not the singleton leader");
+            else
+            {
+                try { Sweep(); }
+                catch (Exception ex) { _logger.LogError(ex, "Cleanup sweep failed"); }
+            }
 
             try { await Task.Delay(TimeSpan.FromHours(1), stoppingToken); }
             catch (OperationCanceledException) { break; }

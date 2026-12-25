@@ -550,5 +550,6 @@
   "连接配置不存在：{0}": "Connection profile not found: {0}",
   "问题过长（最多 8000 字符）": "The question is too long (max 8000 characters)",
   "项目不存在：{0}": "Project not found: {0}",
-  "（已截断）": " (truncated)"
+  "（已截断）": " (truncated)",
+  "系统繁忙：当前重任务并发已满，请稍后重试": "System busy: too many heavy requests are running; please retry shortly"
 }
