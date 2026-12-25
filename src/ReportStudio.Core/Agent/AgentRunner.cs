@@ -46,13 +46,50 @@ public sealed class AgentRunner
                             string.Equals(item.Role, "assistant", StringComparison.OrdinalIgnoreCase)))
             .TakeLast(historyLimit)
             .ToList();
-        foreach (var item in past)
+        var historyBudget = Math.Clamp(_options.MaxHistoryChars, 0, 1_000_000);
+        if (historyBudget > 0 && past.Count > 0)
         {
-            messages.Add(new AgentChatMessage
+            // Keep the newest history that fits the character budget (oldest turns fall out first).
+            var kept = new List<(AgentHistoryItem Item, string Content)>();
+            var used = 0;
+            for (var i = past.Count - 1; i >= 0; i--)
             {
-                Role = string.Equals(item.Role, "assistant", StringComparison.OrdinalIgnoreCase) ? "assistant" : "user",
-                Content = AgentJson.Truncate(item.Content.Trim(), 6000)
-            });
+                var text = AgentJson.Truncate(past[i].Content.Trim(), 6000);
+                var remaining = historyBudget - used;
+                if (remaining <= 0) break;
+                if (text.Length > remaining)
+                {
+                    var shortened = AgentJson.Truncate(text, remaining);
+                    if (shortened.Length > 0)
+                    {
+                        kept.Add((past[i], shortened));
+                        used += shortened.Length;
+                    }
+                    break;
+                }
+                kept.Add((past[i], text));
+                used += text.Length;
+            }
+            kept.Reverse();
+            foreach (var entry in kept)
+            {
+                messages.Add(new AgentChatMessage
+                {
+                    Role = string.Equals(entry.Item.Role, "assistant", StringComparison.OrdinalIgnoreCase) ? "assistant" : "user",
+                    Content = entry.Content
+                });
+            }
+        }
+        else
+        {
+            foreach (var item in past)
+            {
+                messages.Add(new AgentChatMessage
+                {
+                    Role = string.Equals(item.Role, "assistant", StringComparison.OrdinalIgnoreCase) ? "assistant" : "user",
+                    Content = AgentJson.Truncate(item.Content.Trim(), 6000)
+                });
+            }
         }
         messages.Add(AgentChatMessage.User(prompt));
 
@@ -102,7 +139,11 @@ public sealed class AgentRunner
                     }
                 }
 
-                messages.Add(AgentChatMessage.Tool(call.Id, call.Name, toolResult.Content));
+                var toolResultLimit = Math.Clamp(_options.MaxToolResultChars, 0, 1_000_000);
+                var toolContentForModel = toolResultLimit > 0
+                    ? AgentJson.Truncate(toolResult.Content, toolResultLimit)
+                    : toolResult.Content;
+                messages.Add(AgentChatMessage.Tool(call.Id, call.Name, toolContentForModel));
                 result.Steps.Add(new AgentStep
                 {
                     Name = call.Name,

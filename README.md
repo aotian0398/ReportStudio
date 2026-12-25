@@ -84,6 +84,8 @@
 | `Agent:MaxTokens` | `AGENT_MAX_TOKENS` | `0` | 最大输出 token，0 = 服务商默认 |
 | `Agent:Temperature` | `AGENT_TEMPERATURE` | `0.2` | 采样温度；负数表示不发送该字段 |
 | `Agent:MaxHistoryMessages` | `AGENT_MAX_HISTORY_MESSAGES` | `12` | 浏览器回传的历史消息条数上限 |
+| `Agent:MaxHistoryChars` | `AGENT_MAX_HISTORY_CHARS` | `12000` | 每轮发送给模型的历史消息总字符预算（从最新消息保留；0=不限制） |
+| `Agent:MaxToolResultChars` | `AGENT_MAX_TOOL_RESULT_CHARS` | `6000` | 单个工具结果回传模型时的最大字符数（0=不限制）；页面卡片仍可展示完整结果 |
 | `Agent:MaxStoredTurns` | `AGENT_MAX_STORED_TURNS` | `20` | 每个账号在每个租户保留的 AI 对话轮数（一问一答为一轮）；设为 `0` 关闭历史保存 |
 | `Agent:Instructions` | `AGENT_INSTRUCTIONS` | 空 | 追加到系统提示词的工作区专属说明 |
 | `Agent:SessionHeaderName` | `AGENT_SESSION_HEADER` | `x-opencode-session` | 携带会话 ID 的请求头名；设为空可关闭。OpenCode Go 需要该请求头 |
@@ -93,6 +95,33 @@
 **自定义请求头 / 会话 ID**：`Agent:Headers` 里的请求头会加在每个模型请求上（适合网关路由、额外鉴权等；同名时 `Authorization` 仍由 `Agent:ApiKey` 生成 Bearer，或可在 `Headers` 中显式覆盖）。页面首次发问会生成一个 `ses_…` 会话 ID，同一对话的所有模型调用（包括工具调用的多轮）都携带同一个 `Agent:SessionHeaderName`（默认 `x-opencode-session`），清空对话会重新生成。直接调用 `/api/agent/chat` 时可在请求体中传 `sessionId`；不传则服务端为这一轮生成一个。`SessionId` 只允许 1–128 个字母、数字或 `_ - . :` 字符。
 
 **账号对话历史**：每个登录账号在当前租户的 AI 对话会自动保存（用户消息、最终回答、工具步骤和草稿/查询结果卡片），再次打开「AI 助手」时直接加载，并恢复原来的 `sessionId`。只保留最近 `Agent:MaxStoredTurns` 轮（默认 20；超出时丢弃最旧的完整问答；设为 0 则不保存也不加载）。不同租户、不同账号互相隔离；API Key 调用没有账号，不读写历史（除非用登录 Cookie，并且请求带 `sessionId` 才会保存）。JSON 模式保存到租户目录的 `data/agent/history/{userId}.json`，PostgreSQL 模式保存到 `agent_conversation` 表（启动时自动建表）。清空对话会同时删除服务端历史；`GET /api/agent/history` 读取历史，`DELETE /api/agent/history` 清空历史。
+
+**本地 Ollama 示例**（`qwen3.5:4b` 等本地模型）：
+
+```powershell
+$env:Agent__BaseUrl = 'http://127.0.0.1:11434/v1'
+$env:Agent__Model   = 'qwen3.5:4b'
+# 本地免鉴权可留空：$env:Agent__ApiKey = ''
+```
+
+**Ollama 上下文长度（重要）**：Ollama 默认常以 `num_ctx=4096` 加载模型，而 AI 助手的系统提示词 + 9 个工具 JSON Schema + 多轮工具结果通常会超过 4096，出现“the prompt is longer than the context length”400 错误（模型本身支持更长上下文也会受运行参数限制）。启动 Ollama 前设置环境变量并重启 Ollama，再查看 `/api/ps` 的 `context_length`：
+
+```powershell
+# Windows：退出托盘里的 Ollama 后设置用户环境变量，再重新启动 Ollama
+setx OLLAMA_CONTEXT_LENGTH 32768
+# 当前 PowerShell 临时生效并启动：
+$env:OLLAMA_CONTEXT_LENGTH = '32768'; ollama serve
+```
+
+```bash
+# Linux systemd 服务：
+sudo systemctl edit ollama
+# [Service]
+# Environment="OLLAMA_CONTEXT_LENGTH=32768"
+sudo systemctl restart ollama
+```
+
+也可以创建自定义模型：`FROM qwen3.5:4b` + `PARAMETER num_ctx 32768`，`ollama create qwen3.5:4b-32k -f Modelfile`，然后把 `Agent:Model` 改为 `qwen3.5:4b-32k`。上下文越大占用内存越多、CPU 推理越慢；内存紧张可先用 `16384`，仍不足再增大。客户端对这类错误会返回中文配置提示；`Agent:MaxHistoryChars` / `MaxToolResultChars` 可按模型上下文调整。
 
 **OpenCode Go 示例**（配置环境变量后重启；`Agent:BaseUrl` 不含 `/chat/completions`，客户端会自行拼接）：
 

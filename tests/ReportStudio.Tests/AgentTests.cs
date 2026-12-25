@@ -45,7 +45,7 @@ public class AgentTests
         }
     }
 
-    private sealed class StubHandler(string response) : HttpMessageHandler
+    private sealed class StubHandler(string response, HttpStatusCode status = HttpStatusCode.OK) : HttpMessageHandler
     {
         public string RequestBody { get; private set; } = "";
         public string? Authorization { get; private set; }
@@ -59,7 +59,7 @@ public class AgentTests
             Authorization = request.Headers.Authorization?.ToString();
             Uri = request.RequestUri;
             foreach (var header in request.Headers) Headers[header.Key] = string.Join(", ", header.Value);
-            return new HttpResponseMessage(HttpStatusCode.OK)
+            return new HttpResponseMessage(status)
             {
                 Content = new StringContent(response, Encoding.UTF8, "application/json")
             };
@@ -394,6 +394,52 @@ public class AgentTests
 
         Assert.Equal("ok", completion.Content);
         Assert.Equal("http://127.0.0.1:11434/v1/chat/completions", handler.Uri!.ToString());
+    }
+
+    [Fact]
+    public async Task OpenAi_compatible_client_explains_context_length_errors()
+    {
+        const string response = """{"error":{"message":"the prompt is longer than the context length currently available to the model; shorten the prompt, adjust the context length in settings, or use a model with a longer context length","type":"invalid_request_error"}}""";
+        var handler = new StubHandler(response, HttpStatusCode.BadRequest);
+        var client = new OpenAiCompatibleChatClient(new HttpClient(handler),
+            new AgentOptions { BaseUrl = "http://127.0.0.1:11434/v1", Model = "qwen3.5:4b" });
+
+        var error = await Assert.ThrowsAsync<AgentException>(() =>
+            client.CompleteAsync(new[] { AgentChatMessage.User("hi") }, Array.Empty<AgentToolSpec>()));
+
+        Assert.Contains("上下文长度不足", error.Message);
+        Assert.Contains("OLLAMA_CONTEXT_LENGTH=32768", error.Message);
+        Assert.Equal(400, error.StatusCode);
+    }
+
+    [Fact]
+    public async Task Agent_runner_caps_tool_result_content_sent_to_model()
+    {
+        using var env = new TestEnv();
+        var catalog = Catalog(env).Catalog;
+        var client = new ScriptedClient(
+            new AgentCompletion
+            {
+                ToolCalls =
+                {
+                    new AgentToolCall
+                    {
+                        Id = "call_big",
+                        Name = "run_query",
+                        Arguments = """{"sourceIds":["ds_test"],"sql":"SELECT * FROM \"ds_test\"","limit":100}"""
+                    }
+                }
+            },
+            new AgentCompletion { Content = "完成" });
+        var runner = new AgentRunner(client, catalog,
+            new AgentOptions { Model = "scripted-model", MaxSteps = 3, MaxToolResultChars = 40 });
+
+        var result = await runner.RunAsync("查询");
+
+        Assert.Equal("完成", result.Reply);
+        var toolMessage = Assert.Single(client.Calls[1], message => message.Role == "tool");
+        Assert.Equal(40, toolMessage.Content!.Length);
+        Assert.EndsWith("…", toolMessage.Content);
     }
 
     [Fact]

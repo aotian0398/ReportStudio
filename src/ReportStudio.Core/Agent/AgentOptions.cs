@@ -34,6 +34,12 @@ public sealed class AgentOptions
     /// <summary>How many previous user/assistant turns are sent back as context.</summary>
     public int MaxHistoryMessages { get; set; } = 12;
 
+    /// <summary>Maximum characters kept from one tool result sent back to the model (0 = unlimited).</summary>
+    public int MaxToolResultChars { get; set; } = 6000;
+
+    /// <summary>Maximum total characters of past conversation history sent per turn (0 = unlimited).</summary>
+    public int MaxHistoryChars { get; set; } = 12000;
+
     /// <summary>
     /// How many user/assistant turns are kept in the per-account saved conversation history
     /// (shown when the page is opened again). 0 disables history persistence.

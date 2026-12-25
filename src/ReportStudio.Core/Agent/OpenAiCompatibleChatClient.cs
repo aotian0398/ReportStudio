@@ -88,8 +88,19 @@ public sealed class OpenAiCompatibleChatClient : IChatCompletionClient
             var text = await response.Content.ReadAsStringAsync(cancellationToken);
             if (!response.IsSuccessStatusCode)
             {
+                var detail = Snippet(text, 700);
+                if ((response.StatusCode == System.Net.HttpStatusCode.BadRequest ||
+                     response.StatusCode == System.Net.HttpStatusCode.RequestEntityTooLarge) &&
+                    LooksLikeContextLengthError(text))
+                {
+                    throw new AgentException(
+                        "模型上下文长度不足：当前系统提示词、工具定义和对话历史超过模型可用的上下文。" +
+                        "本地 Ollama 请设置环境变量 OLLAMA_CONTEXT_LENGTH=32768（或更大的 num_ctx）后重启 Ollama，" +
+                        $"或在 Modelfile 中设置 PARAMETER num_ctx 32768 并创建新模型；也可以在页面清空对话后重试。服务返回：{detail}",
+                        (int)response.StatusCode);
+                }
                 throw new AgentException(
-                    $"模型服务返回 {(int)response.StatusCode}：{Snippet(text, 700)}", (int)response.StatusCode);
+                    $"模型服务返回 {(int)response.StatusCode}：{detail}", (int)response.StatusCode);
             }
             try
             {
@@ -279,6 +290,21 @@ public sealed class OpenAiCompatibleChatClient : IChatCompletionClient
             return builder.ToString();
         }
         return content.ToJsonString();
+    }
+
+    private static bool LooksLikeContextLengthError(string? text)
+    {
+        var value = (text ?? "").ToLowerInvariant();
+        return value.Contains("context length") ||
+               value.Contains("context_length") ||
+               value.Contains("context window") ||
+               value.Contains("context window exceeded") ||
+               value.Contains("too many tokens") ||
+               value.Contains("prompt is too long") ||
+               value.Contains("maximum context") ||
+               value.Contains("max context") ||
+               value.Contains("n_ctx") ||
+               value.Contains("num_ctx");
     }
 
     private static string Snippet(string? text, int max)
