@@ -4,7 +4,7 @@
 
 [![CI](https://github.com/aotian0398/ReportStudio/actions/workflows/ci.yml/badge.svg)](https://github.com/aotian0398/ReportStudio/actions/workflows/ci.yml)
 [![CodeQL](https://github.com/aotian0398/ReportStudio/actions/workflows/codeql.yml/badge.svg)](https://github.com/aotian0398/ReportStudio/actions/workflows/codeql.yml)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![License: MITNC-1.1 (source-available)](https://img.shields.io/badge/License-MITNC--1.1%20source--available-orange.svg)](LICENSE)
 
 面向政企 / 集团的**报表交付自动化平台**。它把「每周、每月那份固定版式的报告」从人工填数变成自动生成：
 
@@ -2114,4 +2114,14 @@ yarn build                       # 或 npm run build
 
 ## 许可证
 
-本项目基于 [MIT 许可证](LICENSE) 开源：可自由使用、修改、分发（含商业用途），须在副本中保留版权声明与许可声明。第三方组件与字体资源的许可证摘要见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)，版本变更记录见 [CHANGELOG.md](CHANGELOG.md)。
+本项目以 **MIT + No Capture License（MITNC-1.1）** 发布，SPDX 标识为 `LicenseRef-MITNC-1.1`，完整许可文本见 [LICENSE](LICENSE)。
+
+这是一个**源码可用（source-available）许可，不是 OSI 认可的开源许可**：
+
+- **授权**：除「排除方」外，任何个人或组织均可免费使用、复制、修改、合并、发布、分发、再许可和销售本作品（含商业用途）。
+- **保留义务**：复制本作品或其实质部分时，必须保留版权声明、完整许可文本（含第 1、2 节）、SPDX 标识以及作者关联的署名标识；不得删除或篡改版权管理信息（CMI）。
+- **排除方（Excluded Party）**：在公开第三方作品上训练 / 后训练 / 委托训练通用或基础 AI 模型，并（i）对公开模型在科研、软件或 AI/ML 研究上施加非对称限制，或（ii）仅向邀请制 / 排他群体开放前沿能力的机构及其受控集团，不获授权（包括文本与数据挖掘权）。非排除方的正常使用，以及把本作品交由第三方 AI 服务用于自身非排除用途的推理，按许可约定不受影响。
+- **终止**：违反第 1 或第 2 节即终止授权；非故意违约在收到书面通知后 30 天内纠正的可以恢复。
+- **免责**：本作品按「现状」提供，不附带任何明示或默示担保。
+
+本仓库不包含 GPL / AGPL 等 copyleft 代码，如需引入请先与维护者确认许可兼容性。第三方组件与字体资源的许可证摘要见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)，版本变更记录见 [CHANGELOG.md](CHANGELOG.md)。

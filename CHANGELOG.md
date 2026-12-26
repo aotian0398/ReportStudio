@@ -82,6 +82,7 @@
 - 默认存储改回 JSON（开箱即用，无需数据库）；PostgreSQL 改为显式配置 `Storage__Provider=postgres` 和连接串。
 - Docker Compose 支持通过 `.env` 配置管理员令牌、签名密钥、存储、公开地址和 PDF 转换器路径。
 - CI 增加 PostgreSQL 服务测试，并检查提交的 `src/ReportStudio.Web/wwwroot` 是否与前端源码构建结果一致。
+- 统一许可与文档：许可文件 `MIT + NO CLAUDE` 改名回标准文件名 `LICENSE`（文本与 SPDX 标识不变，MITNC-1.1）；README / README.en.md 的许可徽章与「许可证 / License」章节由 MIT 更正为 MIT + No Capture License（源码可用、非 OSI 开源）的准确说明；THIRD-PARTY-NOTICES.md 的本项目许可引用与 ASP.NET Core 版本（11.0）同步更新。
 
 ### Fixed
 

@@ -4,7 +4,7 @@
 
 [![CI](https://github.com/aotian0398/ReportStudio/actions/workflows/ci.yml/badge.svg)](https://github.com/aotian0398/ReportStudio/actions/workflows/ci.yml)
 [![CodeQL](https://github.com/aotian0398/ReportStudio/actions/workflows/codeql.yml/badge.svg)](https://github.com/aotian0398/ReportStudio/actions/workflows/codeql.yml)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![License: MITNC-1.1 (source-available)](https://img.shields.io/badge/License-MITNC--1.1%20source--available-orange.svg)](LICENSE)
 
 **ReportStudio** (报告工坊) is a self-hosted platform that automates recurring report delivery for enterprises, utilities and government organizations. It turns "that weekly or monthly report with the fixed layout" from manual number-crunching into an automatic job:
 
@@ -439,4 +439,14 @@ Issues and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for
 
 ## License
 
-Released under the [MIT License](LICENSE). See [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) for third-party components and fonts, and [CHANGELOG.md](CHANGELOG.md) for changes.
+ReportStudio is released under the **MIT + No Capture License (MITNC-1.1)** (SPDX: `LicenseRef-MITNC-1.1`). See [LICENSE](LICENSE) for the full text.
+
+This is a **source-available license, not an OSI-approved open-source license**:
+
+- **Grant**: any person or entity other than an Excluded Party may use, copy, modify, merge, publish, distribute, sublicense and/or sell the Work free of charge, including for commercial purposes.
+- **Notice and CMI**: copies or substantial portions must keep the copyright notice, the complete license text (including Sections 1 and 2), the SPDX identifier and any attribution / rights-management identifier; copyright management information (CMI) must not be removed or altered.
+- **Excluded Parties**: the license grants no rights — including no text- and data-mining rights — to entities that train, post-train or commission general-purpose or foundation AI models on publicly available third-party works and that (i) asymmetrically restrict lawful scientific, software or AI/ML research on their public models, or (ii) gate a frontier capability tier behind an invitation-only, vetted or exclusive group. Ordinary use by non-excluded parties, and sending the Work to a third-party AI service for the licensee's own non-excluded purposes, are unaffected as provided in the license.
+- **Termination**: rights end on any breach of Section 1 or 2; an unintentional breach cured within 30 days of written notice is reinstated.
+- **Disclaimer**: the Work is provided "AS IS", without warranty of any kind.
+
+GPL / AGPL or other copyleft code is not part of this repository; contact the maintainer before proposing any. See [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) for third-party components and fonts, and [CHANGELOG.md](CHANGELOG.md) for changes. For commercial licensing or other arrangements, contact the maintainer.

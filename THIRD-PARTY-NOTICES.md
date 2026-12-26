@@ -1,12 +1,12 @@
 # Third-Party Notices
 
-ReportStudio 本身以 [MIT License](LICENSE) 发布。项目依赖、打包的字体与构建工具仍归各自作者所有，并遵循各自许可证。下表是主要直接依赖的许可证摘要（版本见 `src/ReportStudio.Core/ReportStudio.Core.csproj`、`src/ReportStudio.Web/ReportStudio.Web.csproj`、`frontend/package.json` 与锁文件）；传递依赖请以 NuGet / npm 包内附带的许可证文本为准。
+ReportStudio 本身以 [MIT + No Capture License（MITNC-1.1，source-available，非 OSI 开源）](LICENSE) 发布。项目依赖、打包的字体与构建工具仍归各自作者所有，并遵循各自许可证。下表是主要直接依赖的许可证摘要（版本见 `src/ReportStudio.Core/ReportStudio.Core.csproj`、`src/ReportStudio.Web/ReportStudio.Web.csproj`、`frontend/package.json` 与锁文件）；传递依赖请以 NuGet / npm 包内附带的许可证文本为准。
 
 ## Backend (.NET)
 
 | Component | Version | License |
 | --- | --- | --- |
-| .NET / ASP.NET Core | 9.0 | MIT |
+| .NET / ASP.NET Core | 11.0 | MIT |
 | ClosedXML | 0.104.2 | MIT |
 | DocumentFormat.OpenXml | 3.3.0 | MIT |
 | DuckDB.NET.Data.Full (DuckDB) | 1.4.1 | MIT |
