@@ -6,7 +6,7 @@
         <p class="rs-page-subtitle"> {{ $t('项目级参数：数据源 / 度量值 / 表格的 SQL 用') }} <code v-pre>{{p:参数名}}</code> {{ $t('引用，报告设计器输入卡片按类型选择控件。') }} </p>
       </div>
       <div class="rs-page-actions">
-        <v-btn variant="outlined" prepend-icon="mdi-calendar-range" @click="openCycleSettings">{{ $t('周期设置') }}</v-btn>
+        <v-btn v-if="auth.canManageTenant" variant="outlined" prepend-icon="mdi-calendar-range" @click="openCycleSettings">{{ $t('周期设置') }}</v-btn>
         <v-btn variant="outlined" prepend-icon="mdi-refresh" :loading="loading" @click="load">{{ $t('刷新') }}</v-btn>
         <v-btn color="primary" prepend-icon="mdi-plus" @click="openNew">{{ $t('新增参数') }}</v-btn>
       </div>
@@ -274,7 +274,10 @@ import { apiFetch } from '../lib/api'
 import { projectFilterTitle, useProjectFilter } from '../lib/projectFilter'
 import { ALL_VALUE, dateDefaultSuggestions, parameterOptionTitle, withAllOption } from '../lib/parameters'
 import { t } from '../i18n'
+import { useAuthStore } from '../stores/auth'
 import ParamPicker from '../components/ParamPicker.vue'
+
+const auth = useAuthStore()
 
 type Parameter = {
   id: string

@@ -38,13 +38,14 @@ public static class JobApi
         var api = app.MapGroup("/api");
 
         api.MapPost("/jobs", (JobRequest request, TenantContext context, IJobQueue queue,
-            FileLinkService links, IConfiguration config, RowSecurityContext security) =>
+            FileLinkService links, IConfiguration config, RowSecurityContext security, TenantAuthorization auth) =>
         {
             if (string.IsNullOrWhiteSpace(request.TemplateId))
                 return Results.BadRequest(new { error = "请提供 templateId" });
 
             var template = context.Store.Templates.FirstOrDefault(t => t.Id == request.TemplateId);
             if (template is null) return Results.BadRequest(new { error = "模板不存在" });
+            if (auth.GuardDefinition(template) is { } denied) return denied;
 
             var formats = (request.Formats ?? new List<string> { "docx" })
                 .Select(format => (format ?? "").Trim().ToLowerInvariant())
@@ -67,6 +68,7 @@ public static class JobApi
                 TenantId = context.Tenant!.Id,
                 TemplateId = template.Id,
                 TemplateName = template.Name,
+                Project = template.Project,
                 // A tenant-defined role keeps filtering rows while the job runs in the background;
                 // Owner / Member / API key jobs stay system renders (as before).
                 RowSecurityRole = security.IsRestricted ? security.Role : null,
@@ -86,25 +88,36 @@ public static class JobApi
         }).RequireRateLimiting("jobs");
 
         api.MapGet("/jobs", (TenantContext context, FileLinkService links, IConfiguration config, int? limit,
-            RowSecurityContext security) =>
+            RowSecurityContext security, TenantAuthorization auth) =>
             Results.Ok(context.Jobs.List(200)
                 .Where(job => security.CanSeeScope(job.RowSecurityRole))
+                .Where(job => CanAccessJob(job, context.Store, auth))
                 .Take(Math.Clamp(limit ?? 20, 1, 200))
                 .Select(job => View(job, context, links, config))));
 
         api.MapGet("/jobs/{id}", (string id, TenantContext context, FileLinkService links, IConfiguration config,
-            RowSecurityContext security) =>
+            RowSecurityContext security, TenantAuthorization auth) =>
         {
             var job = context.Jobs.Get(id);
-            return job is null || !security.CanSeeScope(job.RowSecurityRole)
-                ? Results.NotFound(new { error = "作业不存在" })
-                : Results.Ok(View(job, context, links, config));
+            if (job is null || !security.CanSeeScope(job.RowSecurityRole))
+                return Results.NotFound(new { error = "作业不存在" });
+            if (!CanAccessJob(job, context.Store, auth))
+                return auth.Forbidden("无权访问该项目或文件夹的作业。");
+            return Results.Ok(View(job, context, links, config));
         });
 
-        api.MapGet("/snapshots", (TenantContext context, string? templateId, int? limit, RowSecurityContext security) =>
+        api.MapGet("/snapshots", (TenantContext context, string? templateId, int? limit, RowSecurityContext security,
+            TenantAuthorization auth) =>
         {
+            // A restricted caller only sees snapshots of templates whose project/folder it can access.
+            if (auth.HasProjectRestrictions && !string.IsNullOrWhiteSpace(templateId))
+            {
+                var requested = context.Store.FindDefinition(DefinitionKind.Template, templateId);
+                if (requested is not null && auth.GuardDefinition(requested) is { } denied) return denied;
+            }
             var entries = context.Snapshots.List(templateId)
                 .Where(entry => security.CanSeeScope(entry.RowSecurityRole))
+                .Where(entry => CanAccessSnapshotTemplate(entry.TemplateId, context.Store, auth))
                 .Take(Math.Clamp(limit ?? 50, 1, 200));
             return Results.Ok(entries.Select(e => new
             {
@@ -174,6 +187,21 @@ public static class JobApi
                 if (!string.IsNullOrWhiteSpace(file)) names.Add(file!);
         }
         return names;
+    }
+
+    public static bool CanAccessJob(RenderJob job, ReportStore store, TenantAuthorization auth)
+    {
+        if (!auth.HasProjectRestrictions) return true;
+        var template = store.FindDefinition(DefinitionKind.Template, job.TemplateId);
+        if (template is not null && template.Project is not null) return auth.CanAccess(template.Project, template.Folder);
+        return job.Project is not null && auth.CanAccessProject(job.Project);
+    }
+
+    private static bool CanAccessSnapshotTemplate(string templateId, ReportStore store, TenantAuthorization auth)
+    {
+        if (!auth.HasProjectRestrictions) return true;
+        var template = store.FindDefinition(DefinitionKind.Template, templateId);
+        return template is not null && auth.CanAccess(template.Project, template.Folder);
     }
 
     private static object View(RenderJob job, TenantContext context, FileLinkService links, IConfiguration config)

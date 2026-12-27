@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using ReportStudio.Data;
 using ReportStudio.Models;
+using ReportStudio.Security;
 using ReportStudio.Storage;
 
 namespace ReportStudio;
@@ -27,7 +28,8 @@ public static class ExtractApi
     {
         var api = app.MapGroup("/api");
 
-        api.MapGet("/extracts", (AppPaths paths, ReportStore store, ExtractStoreOptions options) =>
+        api.MapGet("/extracts", (AppPaths paths, ReportStore store, ExtractStoreOptions options,
+            TenantAuthorization auth) =>
         {
             var directory = paths.ExtractsDir;
             var entries = new List<(DateTime CreatedAt, object Item)>();
@@ -62,15 +64,18 @@ public static class ExtractApi
                             if (!File.Exists(parquetPath)) continue;
                             bytes = new FileInfo(parquetPath).Length;
                         }
-                        totalBytes += bytes;
                         var source = store.DataSources.FirstOrDefault(item =>
                             string.Equals(item.Id, info.SourceId, StringComparison.OrdinalIgnoreCase));
+                        var project = source?.Project ?? info.Project;
+                        if (source is not null ? !auth.CanAccess(source) : !auth.CanAccessProject(project))
+                            continue;
+                        totalBytes += bytes;
                         entries.Add((info.CreatedAt, new
                         {
                             key = info.Key,
                             sourceId = info.SourceId,
                             sourceName = info.SourceName,
-                            project = source?.Project ?? info.Project,
+                            project,
                             sourceExists = source is not null,
                             sourceSupported = source is not null && XlsxService.CanMaterializeDatabaseSource(source),
                             rowCount = info.RowCount,
@@ -97,12 +102,16 @@ public static class ExtractApi
         });
 
         api.MapPost("/extracts/refresh/{sourceId}", (string sourceId, ExtractRefreshRequest? request,
-            ReportStore store, XlsxService xlsx) =>
+            ReportStore store, XlsxService xlsx, TenantAuthorization auth) =>
         {
+            // Rebuilding an extract drops every role's cached copy, so it follows datasource management.
+            if (!auth.CanManageDatasources)
+                return auth.Forbidden("只有租户所有者可以刷新抽取缓存。");
             var source = store.DataSources.FirstOrDefault(item =>
                 string.Equals(item.Id, sourceId, StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(item.Name, sourceId, StringComparison.OrdinalIgnoreCase));
             if (source is null) return Results.NotFound(new { error = "数据源不存在" });
+            if (auth.GuardDefinition(source) is { } denied) return denied;
             if (!XlsxService.CanMaterializeDatabaseSource(source))
                 return Results.BadRequest(new { error = "该数据源不支持列式抽取" });
             try
@@ -121,16 +130,20 @@ public static class ExtractApi
             }
             catch (Exception ex)
             {
-                return Results.BadRequest(new { error = ex.Message });
+                return Results.BadRequest(new { error = ApiError.Safe(ex) });
             }
         });
 
-        api.MapPost("/extracts/prewarm", (ExtractPrewarmRequest? request, ReportStore store, XlsxService xlsx) =>
+        api.MapPost("/extracts/prewarm", (ExtractPrewarmRequest? request, ReportStore store, XlsxService xlsx,
+            TenantAuthorization auth) =>
         {
+            if (!auth.CanManageDatasources)
+                return auth.Forbidden("只有租户所有者可以预热抽取缓存。");
             var project = string.IsNullOrWhiteSpace(request?.Project) || request.Project == "全部项目"
                 ? null
                 : ProjectDefaults.Normalize(request.Project);
             var sources = store.DataSources
+                .Where(auth.CanAccess)
                 .Where(source => source.IsDatabase && XlsxService.CanMaterializeDatabaseSource(source))
                 .Where(source => project is null ||
                     string.Equals(ProjectDefaults.Normalize(source.Project), project, StringComparison.OrdinalIgnoreCase))
@@ -144,8 +157,8 @@ public static class ExtractApi
                 try
                 {
                     var info = request?.Refresh == true
-                        ? xlsx.RefreshDatabaseExtract(source, request.Params)
-                        : xlsx.EnsureDatabaseExtract(source, request.Params);
+                        ? xlsx.RefreshDatabaseExtract(source, request?.Params)
+                        : xlsx.EnsureDatabaseExtract(source, request?.Params);
                     if (info is null)
                     {
                         skipped++;
@@ -156,7 +169,7 @@ public static class ExtractApi
                 }
                 catch (Exception ex)
                 {
-                    errors.Add(new { sourceId = source.Id, sourceName = source.Name, error = ex.Message });
+                    errors.Add(new { sourceId = source.Id, sourceName = source.Name, error = ApiError.Safe(ex) });
                 }
             }
             return Results.Ok(new
@@ -171,9 +184,33 @@ public static class ExtractApi
             });
         });
 
-        api.MapDelete("/extracts/{key}", (string key, AppPaths paths) =>
+        api.MapDelete("/extracts/{key}", (string key, AppPaths paths, ReportStore store,
+            TenantAuthorization auth) =>
         {
+            if (!auth.CanManageDatasources)
+                return auth.Forbidden("只有租户所有者可以删除抽取缓存。");
             if (!KeyPattern.IsMatch(key)) return Results.BadRequest(new { error = "非法的抽取缓存 key" });
+            if (auth.HasProjectRestrictions)
+            {
+                // A project-scoped member may only delete extracts of datasources it can access.
+                ColumnarExtractInfo? info = null;
+                try
+                {
+                    var metaPath = Path.Combine(paths.ExtractsDir, key + ".json");
+                    if (File.Exists(metaPath))
+                        info = JsonSerializer.Deserialize<ColumnarExtractInfo>(File.ReadAllText(metaPath), JsonOptions);
+                }
+                catch
+                {
+                    // Unreadable metadata is treated as an extract outside the member's scopes.
+                }
+                var source = info is null
+                    ? null
+                    : store.DataSources.FirstOrDefault(item =>
+                        string.Equals(item.Id, info.SourceId, StringComparison.OrdinalIgnoreCase));
+                var allowed = source is not null ? auth.CanAccess(source) : info is not null && auth.CanAccessProject(info.Project);
+                if (!allowed) return auth.Forbidden("无权删除该项目或文件夹的抽取缓存。");
+            }
             var removed = false;
             foreach (var extension in new[] { ".parquet", ".json" })
             {

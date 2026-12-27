@@ -311,9 +311,11 @@ import { localeMeta, useI18n } from './i18n'
 import { applyCssTheme, applyVuetifyTheme } from './lib/theme'
 import { apiFetch } from './lib/api'
 import { useAuthStore } from './stores/auth'
+import { useFeatureStore } from './stores/features'
 import { useUiStore } from './stores/ui'
 
 const auth = useAuthStore()
+const features = useFeatureStore()
 const ui = useUiStore()
 const theme = useTheme()
 const vuetifyLocale = useLocale()
@@ -561,6 +563,14 @@ const colorScheme = window.matchMedia('(prefers-color-scheme: dark)')
 function syncSystemTheme() {
   ui.setSystemDark(colorScheme.matches)
 }
+
+watch(
+  () => auth.isAuthenticated,
+  (authenticated) => {
+    if (authenticated) features.fetch()
+  },
+  { immediate: true },
+)
 
 onMounted(() => {
   if (auth.user === null) auth.fetchMe()

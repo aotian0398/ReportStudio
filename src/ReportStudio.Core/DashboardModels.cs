@@ -37,6 +37,7 @@ public sealed class DashboardDefinition : IDefinition
 
     public List<DashboardCanvas> Canvases { get; set; } = new();
     public int Version { get; set; }
+    public int SchemaVersion { get; set; } = DefinitionSchema.CurrentVersion;
     public DateTime UpdatedAt { get; set; } = DateTime.Now;
 
     [JsonIgnore]

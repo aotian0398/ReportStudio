@@ -1,27 +1,11 @@
-using System.Net;
-using System.Net.Mail;
-using System.Text;
-using System.Text.Json;
+using ReportStudio.Notifications;
 using ReportStudio.Storage;
 using ReportStudio.Tenancy;
 
 namespace ReportStudio.Notifications;
 
-/// <summary>Delivery settings for scheduled reports (SMTP email and WeCom group robots).</summary>
-public sealed class NotifyOptions
+public static class NotifyOptionsFactory
 {
-    public bool Enabled { get; init; } = true;
-    public string? Host { get; init; }
-    public int Port { get; init; } = 587;
-    public bool EnableSsl { get; init; } = true;
-    public string? User { get; init; }
-    public string? Password { get; init; }
-    public string? From { get; init; }
-    public string? PublicBaseUrl { get; init; }
-
-    public bool SmtpConfigured =>
-        Enabled && !string.IsNullOrWhiteSpace(Host) && !string.IsNullOrWhiteSpace(From);
-
     public static NotifyOptions FromConfiguration(IConfiguration config) => new()
     {
         Enabled = config.GetValue("Notify:Enabled", true),
@@ -31,147 +15,166 @@ public sealed class NotifyOptions
         User = config["Notify:Smtp:User"],
         Password = config["Notify:Smtp:Password"],
         From = config["Notify:Smtp:From"],
-        PublicBaseUrl = config["Notify:PublicBaseUrl"]
+        PublicBaseUrl = config["Notify:PublicBaseUrl"],
+        TimeoutSeconds = config.GetValue("Notify:TimeoutSeconds", 15)
     };
 }
 
 /// <summary>
-/// Sends a finished scheduled report: email with attachments, plus markdown messages to the
-/// configured WeCom group robots. Failures never fail the render job.
+/// Builds channel-neutral payloads for finished reports and alerts, resolves the tenant's
+/// subscriptions plus legacy email / WeCom fields, and hands them to <see cref="NotificationDispatcher"/>.
+/// Delivery failures are logged and reported in the results; they never fail the render job or
+/// bubble out of the alert loop.
 /// </summary>
 public sealed class NotificationService
 {
-    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(15) };
-
     private readonly NotifyOptions _options;
     private readonly AppPaths _paths;
     private readonly ILogger<NotificationService> _logger;
+    private readonly NotificationDispatcher _dispatcher;
+    private readonly HttpClient _http;
 
     public NotificationService(IConfiguration config, AppPaths paths, ILogger<NotificationService> logger)
     {
-        _options = NotifyOptions.FromConfiguration(config);
+        _options = NotifyOptionsFactory.FromConfiguration(config);
         _paths = paths;
         _logger = logger;
+        _http = new HttpClient { Timeout = TimeSpan.FromSeconds(Math.Clamp(_options.TimeoutSeconds, 3, 120)) };
+        _dispatcher = new NotificationDispatcher(new INotificationHandler[]
+        {
+            new EmailNotificationHandler(),
+            new WeComNotificationHandler(),
+            new DingTalkNotificationHandler(),
+            new FeishuNotificationHandler(),
+            new GenericWebhookNotificationHandler()
+        });
     }
 
     public NotifyOptions Options => _options;
 
-    public async Task SendAsync(RenderJob job)
+    public IReadOnlyList<string> Channels => _dispatcher.Channels;
+
+    /// <summary>Sends a finished report to matching subscriptions. Returns every delivery attempt.</summary>
+    public async Task<IReadOnlyList<NotificationDeliveryResult>> SendAsync(RenderJob job,
+        IReadOnlyList<NotificationSubscription>? configured = null, CancellationToken cancellationToken = default)
     {
-        if (!_options.Enabled) return;
+        if (!_options.Enabled) return Array.Empty<NotificationDeliveryResult>();
 
         var files = Outputs(job).Where(file => File.Exists(Path.Combine(_paths.ReportsDir, file.File))).ToList();
-        if (job.NotifyEmails.Count > 0 && _options.SmtpConfigured)
-        {
-            try { await SendEmailAsync(job, files); }
-            catch (Exception ex) { _logger.LogWarning(ex, "Scheduled report {JobId}: email delivery failed", job.Id); }
-        }
+        var legacy = NotificationSubscriptions.FromLegacy(job.NotifyEmails, job.NotifyWeCom);
+        var subscriptions = NotificationSubscriptions.Resolve(configured, job.NotifySubscriptionIds, legacy);
+        if (subscriptions.Count == 0) return Array.Empty<NotificationDeliveryResult>();
 
-        foreach (var webhook in job.NotifyWeCom)
-        {
-            try { await SendWeComAsync(job, webhook, files); }
-            catch (Exception ex) { _logger.LogWarning(ex, "Scheduled report {JobId}: WeCom delivery failed", job.Id); }
-        }
+        var payload = BuildReportPayload(job, files);
+        var results = await _dispatcher.DispatchAsync(payload, subscriptions, CreateContext(), cancellationToken);
+        Log(job.Id, results);
+        return results;
     }
 
     /// <summary>
-    /// Sends a plain alert message (no attachments) through every configured channel.
-    /// Failures are logged and never bubble up: a broken mailbox must not stop the alert loop.
+    /// Sends a plain alert message (no attachments) to the referenced subscriptions plus legacy
+    /// email / WeCom fields. Returns every delivery attempt so the caller can record failures.
     /// </summary>
-    public async Task SendAlertAsync(string subject, string body, IReadOnlyList<string> emails,
-        IReadOnlyList<string> webhooks)
+    public async Task<IReadOnlyList<NotificationDeliveryResult>> SendAlertAsync(string subject, string body,
+        IReadOnlyList<NotificationSubscription>? configured, IEnumerable<string>? subscriptionIds,
+        IReadOnlyList<string> emails, IReadOnlyList<string> webhooks, CancellationToken cancellationToken = default)
     {
-        if (!_options.Enabled) return;
+        if (!_options.Enabled) return Array.Empty<NotificationDeliveryResult>();
 
-        if (emails.Count > 0 && _options.SmtpConfigured)
+        var legacy = NotificationSubscriptions.FromLegacy(emails, webhooks);
+        var subscriptions = NotificationSubscriptions.Resolve(configured, subscriptionIds, legacy);
+        if (subscriptions.Count == 0) return Array.Empty<NotificationDeliveryResult>();
+
+        var payload = new NotificationPayload
         {
-            try
+            Event = "alert",
+            Subject = subject,
+            Text = body,
+            Markdown = $"**{subject}**\n> {body.Replace("\r\n", "\n").Replace("\n", "\n> ")}",
+            LinkUrl = string.IsNullOrWhiteSpace(_options.PublicBaseUrl) ? null : _options.PublicBaseUrl!.TrimEnd('/'),
+            Fields = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
             {
-                using var message = new MailMessage { From = new MailAddress(_options.From!), Subject = subject };
-                foreach (var email in emails) message.To.Add(email);
-                message.Body = body;
-
-                using var client = new SmtpClient(_options.Host!, _options.Port)
-                {
-                    EnableSsl = _options.EnableSsl,
-                    DeliveryMethod = SmtpDeliveryMethod.Network
-                };
-                if (!string.IsNullOrWhiteSpace(_options.User))
-                    client.Credentials = new NetworkCredential(_options.User, _options.Password);
-                await client.SendMailAsync(message);
+                ["event"] = "alert",
+                ["subject"] = subject
             }
-            catch (Exception ex)
-            {
-                _logger.LogWarning(ex, "Alert mail delivery failed: {Subject}", subject);
-            }
-        }
-
-        foreach (var webhook in webhooks)
-        {
-            try
-            {
-                var content = $"**{subject}**\n> {body.Replace("\n", "\n> ")}";
-                var payload = JsonSerializer.Serialize(new { msgtype = "markdown", markdown = new { content } });
-                using var response = await Http.PostAsync(webhook,
-                    new StringContent(payload, Encoding.UTF8, "application/json"));
-                if (!response.IsSuccessStatusCode)
-                    _logger.LogWarning("Alert WeCom delivery failed: {Status}", (int)response.StatusCode);
-            }
-            catch (Exception ex)
-            {
-                _logger.LogWarning(ex, "Alert WeCom delivery failed");
-            }
-        }
-    }
-
-    private async Task SendEmailAsync(RenderJob job, List<(string File, string Label)> files)
-    {
-        using var message = new MailMessage { From = new MailAddress(_options.From!), Subject = Subject(job) };
-        foreach (var email in job.NotifyEmails) message.To.Add(email);
-
-        var body = new StringBuilder();
-        body.AppendLine($"模板：{job.TemplateName}");
-        if (!string.IsNullOrWhiteSpace(job.Period?.Key)) body.AppendLine($"报告期：{job.Period.Key}");
-        body.AppendLine($"生成时间：{job.FinishedAt:yyyy-MM-dd HH:mm}");
-        body.AppendLine($"输出文件：{string.Join("、", files.Select(file => file.Label))}");
-        if (job.Warnings.Count > 0) body.AppendLine($"提示：{job.Warnings.Count} 条（详见系统内作业记录）");
-        message.Body = body.ToString();
-
-        long total = 0;
-        foreach (var (file, _) in files)
-        {
-            var path = Path.Combine(_paths.ReportsDir, file);
-            var size = new FileInfo(path).Length;
-            if (total + size > 20 * 1024 * 1024) continue;   // keep messages under a typical SMTP limit
-            message.Attachments.Add(new Attachment(path));
-            total += size;
-        }
-
-        using var client = new SmtpClient(_options.Host!, _options.Port)
-        {
-            EnableSsl = _options.EnableSsl,
-            DeliveryMethod = SmtpDeliveryMethod.Network
         };
-        if (!string.IsNullOrWhiteSpace(_options.User))
-            client.Credentials = new NetworkCredential(_options.User, _options.Password);
-        await client.SendMailAsync(message);
+        var results = await _dispatcher.DispatchAsync(payload, subscriptions, CreateContext(), cancellationToken);
+        Log("alert:" + subject, results);
+        return results;
     }
 
-    private async Task SendWeComAsync(RenderJob job, string webhook, List<(string File, string Label)> files)
+    private NotificationSendContext CreateContext() => new()
     {
-        var period = string.IsNullOrWhiteSpace(job.Period?.Key) ? "" : $"\n> 报告期：{job.Period!.Key}";
-        var content = $"**{job.TemplateName} 已生成**{period}\n" +
-                      $"> 生成时间：{job.FinishedAt:yyyy-MM-dd HH:mm}\n" +
-                      $"> 输出文件：{string.Join("、", files.Select(file => file.Label))}\n" +
-                      (string.IsNullOrWhiteSpace(_options.PublicBaseUrl)
-                          ? "> 请登录报表系统下载附件。"
-                          : $"> [打开报表系统]({_options.PublicBaseUrl.TrimEnd('/')})");
+        Options = _options,
+        Paths = _paths,
+        Http = _http
+    };
 
-        var payload = JsonSerializer.Serialize(new { msgtype = "markdown", markdown = new { content } });
-        using var response = await Http.PostAsync(webhook,
-            new StringContent(payload, Encoding.UTF8, "application/json"));
-        if (!response.IsSuccessStatusCode)
-            throw new InvalidOperationException($"企业微信返回 {(int)response.StatusCode}");
+    private NotificationPayload BuildReportPayload(RenderJob job, List<(string File, string Label)> files)
+    {
+        var period = string.IsNullOrWhiteSpace(job.Period?.Key) ? "" : job.Period!.Key;
+        var link = string.IsNullOrWhiteSpace(_options.PublicBaseUrl) ? null : _options.PublicBaseUrl!.TrimEnd('/');
+        var fileLabels = string.Join("、", files.Select(file => file.Label));
+        var finishedAt = job.FinishedAt ?? DateTime.Now;
+        var finishedText = finishedAt.ToString("yyyy-MM-dd HH:mm");
+
+        var text = new System.Text.StringBuilder();
+        text.AppendLine($"模板：{job.TemplateName}");
+        if (period.Length > 0) text.AppendLine($"报告期：{period}");
+        text.AppendLine($"生成时间：{finishedText}");
+        text.AppendLine($"输出文件：{fileLabels}");
+        if (job.Warnings.Count > 0) text.AppendLine($"提示：{job.Warnings.Count} 条（详见系统内作业记录）");
+        if (link is not null) text.AppendLine($"打开报表系统：{link}");
+        else text.AppendLine("请登录报表系统下载附件。");
+
+        var markdown = $"**{job.TemplateName} 已生成**" +
+                       (period.Length == 0 ? "" : $"\n> 报告期：{period}") +
+                       $"\n> 生成时间：{finishedText}" +
+                       $"\n> 输出文件：{fileLabels}\n" +
+                       (link is null
+                           ? "> 请登录报表系统下载附件。"
+                           : $"> [打开报表系统]({link})");
+
+        var fields = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["event"] = "report",
+            ["template"] = job.TemplateName,
+            ["templateId"] = job.TemplateId,
+            ["jobId"] = job.Id,
+            ["period"] = period,
+            ["finishedAt"] = finishedText,
+            ["files"] = fileLabels,
+            ["warnings"] = job.Warnings.Count.ToString(System.Globalization.CultureInfo.InvariantCulture)
+        };
+
+        return new NotificationPayload
+        {
+            Event = "report",
+            Subject = Subject(job),
+            Text = text.ToString().TrimEnd(),
+            Markdown = markdown,
+            LinkUrl = link,
+            Fields = fields,
+            Files = files.Select(file => file.File).ToList(),
+            At = finishedAt
+        };
+    }
+
+    private void Log(string scope, IReadOnlyList<NotificationDeliveryResult> results)
+    {
+        foreach (var result in results)
+        {
+            if (result.Ok)
+            {
+                _logger.LogInformation("{Scope}: notification delivered via {Channel} ({Subscription})",
+                    scope, result.Channel, result.SubscriptionId);
+            }
+            else if (!result.Skipped)
+            {
+                _logger.LogWarning("{Scope}: notification via {Channel} ({Subscription}) failed: {Error}",
+                    scope, result.Channel, result.SubscriptionId, result.Error);
+            }
+        }
     }
 
     private string Subject(RenderJob job)

@@ -14,6 +14,7 @@ namespace ReportStudio;
 public sealed class TenantAuthMiddleware
 {
     public const string TenantItemKey = "tenant_id";
+    public const string ShareTokenItemKey = "share_token";
 
     private readonly RequestDelegate _next;
     private readonly ILogger<TenantAuthMiddleware> _logger;
@@ -27,8 +28,15 @@ public sealed class TenantAuthMiddleware
     public async Task Invoke(HttpContext context)
     {
         var path = context.Request.Path;
+        if (path.StartsWithSegments("/api/share"))
+        {
+            await HandleShareAsync(context, path);
+            return;
+        }
+
         if (!path.StartsWithSegments("/api") ||
             path.StartsWithSegments("/api/health") ||
+            path.StartsWithSegments("/api/openapi.json") ||
             path.StartsWithSegments("/api/files") ||
             path.StartsWithSegments("/api/admin") ||
             path.StartsWithSegments("/api/auth"))
@@ -66,6 +74,8 @@ public sealed class TenantAuthMiddleware
                     security.Role = registry.RoleOf(t.Id, userId);
                     using (_logger.BeginScope(new { TenantId = t.Id, User = context.User.Identity?.Name }))
                     using (ReportStudio.Data.DuckDbRuntime.BeginTenant(t.Id))
+                    using (ReportStudio.Security.ChangeContext.Begin(
+                               context.User.Identity?.Name ?? userId, security.Role))
                         await _next(context);
                     return;
                 }
@@ -93,6 +103,43 @@ public sealed class TenantAuthMiddleware
 
         using (_logger.BeginScope(new { TenantId = tenant.Id }))
         using (ReportStudio.Data.DuckDbRuntime.BeginTenant(tenant.Id))
+        using (ReportStudio.Security.ChangeContext.Begin(null, null))
+            await _next(context);
+    }
+
+    /// <summary>
+    /// Anonymous share / embed access: resolves <c>/api/share/{token}</c> to the owning tenant and
+    /// runs the request read-only with the creator's row-security scope. Disabled by the
+    /// <c>embed.share</c> feature flag; unknown, revoked or expired tokens get a 404.
+    /// </summary>
+    private async Task HandleShareAsync(HttpContext context, PathString path)
+    {
+        var segments = (path.Value ?? "").Split('/', StringSplitOptions.RemoveEmptyEntries);
+        var raw = segments.Length >= 3 && string.Equals(segments[1], "share", StringComparison.OrdinalIgnoreCase)
+            ? Uri.UnescapeDataString(segments[2])
+            : null;
+        var features = context.RequestServices.GetRequiredService<ReportStudio.Features.FeatureFlagService>();
+        var registry = context.RequestServices.GetRequiredService<TenantRegistry>();
+        var match = features.IsEnabled(ShareApi.FeatureKey) && raw is not null
+            ? registry.ResolveShareToken(raw)
+            : null;
+        if (match is null)
+        {
+            context.Response.StatusCode = StatusCodes.Status404NotFound;
+            await context.Response.WriteAsJsonAsync(new { error = "分享链接无效或已过期" });
+            return;
+        }
+
+        var (tenant, token) = match.Value;
+        context.RequestServices.GetRequiredService<TenantContext>().Bind(tenant);
+        context.Items[TenantItemKey] = tenant.Id;
+        context.Items[ShareTokenItemKey] = token;
+        var security = context.RequestServices.GetRequiredService<ReportStudio.Security.RowSecurityContext>();
+        security.UserId = null;
+        security.Role = token.RowSecurityRole;
+        using (_logger.BeginScope(new { TenantId = tenant.Id, ShareToken = token.Id }))
+        using (ReportStudio.Data.DuckDbRuntime.BeginTenant(tenant.Id))
+        using (ReportStudio.Security.ChangeContext.Begin(null, null))
             await _next(context);
     }
 
@@ -151,6 +198,21 @@ public static class AdminApi
 
         group.MapGet("/tenants", (TenantRegistry registry) =>
             Results.Ok(registry.Tenants.Select(Summary)));
+
+        // ---- feature flags (lifecycle metadata comes from the code catalog) ----
+        group.MapGet("/features", (ReportStudio.Features.FeatureFlagService features) =>
+            Results.Ok(features.List()));
+
+        group.MapPut("/features/{key}", (string key, FeatureToggleRequest? request,
+            ReportStudio.Features.FeatureFlagService features, HttpContext http) =>
+        {
+            if (request is null) return Results.BadRequest(new { error = "需要提供开关状态。" });
+            var actor = http.User?.Identity?.Name ?? http.User?.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
+            var updated = features.SetEnabled(key, request.Enabled, actor);
+            return updated is null
+                ? Results.NotFound(new { error = "功能开关不存在" })
+                : Results.Ok(updated);
+        });
 
         group.MapPost("/tenants", (CreateTenantRequest request, TenantRegistry registry, PlatformUserStore users) =>
         {

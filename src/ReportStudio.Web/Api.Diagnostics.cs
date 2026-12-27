@@ -1,5 +1,4 @@
 using ReportStudio.Data;
-using ReportStudio.Security;
 
 namespace ReportStudio;
 
@@ -10,11 +9,10 @@ public static class DiagnosticsApi
     {
         var api = app.MapGroup("/api");
 
-        api.MapGet("/diagnostics/queries", (HttpContext http, TenantContext context,
-            RowSecurityContext security) =>
+        api.MapGet("/diagnostics/queries", (TenantContext context, TenantAuthorization auth) =>
         {
-            if (!TenantAccess.CanManage(http, security.Role))
-                return Results.Json(new { error = "仅租户所有者或平台管理员可查看查询诊断" }, statusCode: 403);
+            if (!auth.CanManageTenant)
+                return auth.Forbidden("仅租户所有者或平台管理员可查看查询诊断");
             var tenantId = context.Tenant?.Id;
             if (string.IsNullOrWhiteSpace(tenantId))
                 return Results.BadRequest(new { error = "当前请求未绑定租户" });
@@ -28,11 +26,11 @@ public static class DiagnosticsApi
             });
         });
 
-        api.MapPost("/diagnostics/queries/{id:long}/cancel", (long id, HttpContext http,
-            TenantContext context, RowSecurityContext security) =>
+        api.MapPost("/diagnostics/queries/{id:long}/cancel", (long id, TenantContext context,
+            TenantAuthorization auth) =>
         {
-            if (!TenantAccess.CanManage(http, security.Role))
-                return Results.Json(new { error = "仅租户所有者或平台管理员可取消查询" }, statusCode: 403);
+            if (!auth.CanManageTenant)
+                return auth.Forbidden("仅租户所有者或平台管理员可取消查询");
             var tenantId = context.Tenant?.Id;
             if (string.IsNullOrWhiteSpace(tenantId))
                 return Results.BadRequest(new { error = "当前请求未绑定租户" });

@@ -131,7 +131,8 @@ public static class AuthEndpoints
             return Results.Ok(new { ok = true });
         });
 
-        api.MapGet("/me", async (HttpContext ctx, TenantRegistry tenants, PlatformUserStore users) =>
+        api.MapGet("/me", async (HttpContext ctx, TenantRegistry tenants, PlatformUserStore users,
+            IConfiguration configuration) =>
         {
             if (ctx.User?.Identity?.IsAuthenticated != true)
                 return Results.Ok(new { authenticated = false });
@@ -156,17 +157,30 @@ public static class AuthEndpoints
                 }
             }
 
+            var tenantRole = active is null ? null : tenants.RoleOf(active.Id, userId);
+            var manageTenant = TenantAccess.IsPlatformAdmin(ctx) ||
+                               string.Equals(tenantRole, TenantRoles.Owner, StringComparison.OrdinalIgnoreCase);
+            var manageDatasources = manageTenant ||
+                                    (string.Equals(tenantRole, TenantRoles.Member, StringComparison.OrdinalIgnoreCase) &&
+                                     configuration.GetValue(TenantDataAccess.MembersCanManageSetting, false));
+            var grants = active is null || manageTenant
+                ? new List<TenantProjectScope>()
+                : tenants.GrantsFor(active.Id, userId).ToList();
+
             return Results.Ok(new
             {
                 authenticated = true,
                 email,
                 role,
                 defaultTenantId = active?.Id,
+                capabilities = new { manageTenant, manageDatasources },
+                projectRestricted = grants.Count > 0,
+                scopes = grants.Select(scope => new { scope.Project, scope.Folders }),
                 tenant = active is null ? null : new
                 {
                     id = active.Id,
                     name = active.Name,
-                    role = tenants.RoleOf(active.Id, userId)
+                    role = tenantRole
                 },
                 tenants = memberships.Select(t => new
                 {

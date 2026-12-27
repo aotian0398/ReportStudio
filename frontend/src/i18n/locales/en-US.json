@@ -1972,5 +1972,6 @@
   "执行只读查询": "Run read-only query",
   "校验建模草稿": "Validate modeling draft",
   "生成建模草稿": "Draft definition",
-  "生成模板初稿": "Draft template"
+  "生成模板初稿": "Draft template",
+  "连接与数据文件由租户所有者维护；你可以调整列、行筛选、计算列与 SQL 加工。": "Connections and data files are maintained by the tenant owner; you can still adjust columns, row filters, calculated columns and SQL transforms."
 }

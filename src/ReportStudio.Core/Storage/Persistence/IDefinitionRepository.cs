@@ -1,9 +1,10 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using ReportStudio.Models;
 
 namespace ReportStudio.Storage.Persistence;
 
-/// <summary>The five kinds of definition a tenant owns.</summary>
+/// <summary>The kinds of definition a tenant owns.</summary>
 public enum DefinitionKind
 {
     DataSource,
@@ -20,9 +21,9 @@ public enum DefinitionKind
 }
 
 /// <summary>
-/// One stored definition: the envelope (id / name / project / version / timestamp) plus the
-/// original document body. The envelope columns are authoritative — the body of an older
-/// document may not carry them, so writers stamp them back in.
+/// One stored definition: the envelope (id / name / project / version / schema version /
+/// timestamp) plus the original document body. The envelope columns are authoritative — the
+/// body of an older document may not carry them, so writers stamp them back in.
 /// </summary>
 public sealed record DefinitionDocument(
     DefinitionKind Kind,
@@ -30,6 +31,7 @@ public sealed record DefinitionDocument(
     string Name,
     string Project,
     int Version,
+    int SchemaVersion,
     DateTime UpdatedAt,
     JsonNode Body)
 {
@@ -41,9 +43,13 @@ public sealed record DefinitionDocument(
         node["name"] = Name;
         node["project"] = Project;
         node["version"] = Version;
+        node["schemaVersion"] = SchemaVersion <= 0 ? DefinitionSchema.InitialVersion : SchemaVersion;
         node["updatedAt"] = UpdatedAt;
         return node;
     }
+
+    public DefinitionDocument WithVersion(int version, int schemaVersion, DateTime updatedAt, JsonNode body) =>
+        this with { Version = version, SchemaVersion = schemaVersion, UpdatedAt = updatedAt, Body = body };
 }
 
 /// <summary>Someone else saved this definition after the client loaded it.</summary>
@@ -63,9 +69,10 @@ public sealed class DefinitionConflictException : Exception
 }
 
 /// <summary>
-/// Persistence for the five definition documents of one tenant. Implementations:
-/// <see cref="JsonDefinitionRepository"/> (one JSON array per kind, default) and
-/// <see cref="Postgres.PostgresDefinitionRepository"/> (rows in the <c>definition</c> table).
+/// Persistence for the definition documents of one tenant plus their governance records
+/// (version history and audit log). Implementations: <see cref="JsonDefinitionRepository"/>
+/// (one JSON array per kind, default) and <see cref="Postgres.PostgresDefinitionRepository"/>
+/// (rows in the <c>definition</c> / <c>definition_history</c> / <c>audit_log</c> tables).
 /// </summary>
 public interface IDefinitionRepository
 {
@@ -81,4 +88,17 @@ public interface IDefinitionRepository
     /// the list — deleting goes through <see cref="Delete"/>.
     /// </summary>
     void SaveAll(IReadOnlyList<DefinitionDocument> documents);
+
+    // ---------------------------------------------------------------- governance
+
+    /// <summary>Saved snapshots of one definition, newest version first.</summary>
+    IReadOnlyList<DefinitionHistoryEntry> LoadHistory(DefinitionKind kind, string id);
+
+    /// <summary>Appends one snapshot. Re-appending the same (kind, id, version) replaces it.</summary>
+    void AppendHistory(DefinitionHistoryEntry entry);
+
+    /// <summary>Most recent audit entries, newest first, capped at <paramref name="limit"/>.</summary>
+    IReadOnlyList<AuditEntry> LoadAudit(int limit);
+
+    void AppendAudit(AuditEntry entry);
 }

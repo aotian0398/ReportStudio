@@ -26,6 +26,31 @@ public sealed class DatabaseSourceReader
 {
     private static readonly Regex SingleLikeParam = new(@"^'?\s*\{\{\s*p:[^}|]+?\s*\}\}\s*'?$", RegexOptions.Compiled);
 
+    /// <summary>
+    /// Process-wide default for <see cref="MaxRowsPerRead"/>, configured once by the web host.
+    /// </summary>
+    public static int DefaultMaxRowsPerRead { get; set; }
+
+    /// <summary>
+    /// Safety cap for reads that materialise rows in memory (0 = unlimited). Streaming Parquet
+    /// extracts are not capped: they write straight to disk.
+    /// </summary>
+    public int MaxRowsPerRead { get; set; } = DefaultMaxRowsPerRead;
+
+    /// <summary>Wraps the read SQL in the row cap unless the source already limits itself lower.</summary>
+    private bool TryApplyReadCap(DataSourceDefinition source, ref string sql)
+    {
+        var cap = MaxRowsPerRead;
+        if (cap <= 0) return false;
+        if (source.MaxRows is > 0 && source.MaxRows.Value <= cap) return false;
+        sql = DataSourceProviders.DialectFor(source.Type).ApplyLimit(sql, cap);
+        return true;
+    }
+
+    private string CapWarning(DataSourceDefinition source) =>
+        Localization.Loc.T("数据源「{0}」已达到读取行数上限 {1} 行；请用行筛选、预聚合或数据源的「读取行数上限」缩小范围。",
+            source.Name, MaxRowsPerRead);
+
     private readonly IDataFileStore _files;
     private readonly List<IDataFileLease> _leases = new();
 
@@ -48,6 +73,7 @@ public sealed class DatabaseSourceReader
         using var connection = CreateConnection(source);
         connection.Open();
         var sql = ResolveSql(source, parameters, types, optional, pushdown: true, rowSecurity);
+        var capped = TryApplyReadCap(source, ref sql);
         using var command = connection.CreateCommand();
         command.CommandText = sql;
         command.CommandTimeout = 60;
@@ -71,6 +97,8 @@ public sealed class DatabaseSourceReader
 
         if (table.Rows.Count == 0)
             table.Warnings.Add($"数据源「{source.Name}」的查询没有返回数据。");
+        else if (capped && table.Rows.Count >= MaxRowsPerRead)
+            table.Warnings.Add(CapWarning(source));
         return table;
     }
 
@@ -85,6 +113,7 @@ public sealed class DatabaseSourceReader
         source = Resolve(source);
         using var connection = CreateConnection(source);
         connection.Open();
+        var capped = TryApplyReadCap(source, ref sql);
         using var command = connection.CreateCommand();
         command.CommandText = sql;
         command.CommandTimeout = 60;
@@ -120,7 +149,10 @@ public sealed class DatabaseSourceReader
                 row[i] = reader.IsDBNull(i) ? null : ConvertValue(reader.GetValue(i), columns[i].Type);
             builder.AddRow(row);
         }
-        return builder.Build(source.Name);
+
+        var result = builder.Build(source.Name);
+        if (capped && result.RowCount >= MaxRowsPerRead) result.Warnings.Add(CapWarning(source));
+        return result;
     }
 
     public DatabaseInspectResult Inspect(DataSourceDefinition source,
@@ -394,7 +426,7 @@ public sealed class DatabaseSourceReader
         if (conditions.Count == 0 && grouped is null) return baseSql;
 
         var body = baseSql.Trim().TrimEnd(';');
-        var sql = $"SELECT {grouped ?? "*"} FROM ({body}) AS __rs_src";
+        var sql = $"SELECT {grouped ?? "*"} FROM ({body}){DataSourceProviders.DialectFor(source.Type).TableAliasSeparator}__rs_src";
         if (conditions.Count > 0) sql += " WHERE " + string.Join(" AND ", conditions);
         if (groupBy.Count > 0) sql += " GROUP BY " + string.Join(", ", groupBy);
         return sql;
@@ -703,7 +735,8 @@ public sealed class DatabaseSourceReader
     {
         if (string.IsNullOrWhiteSpace(source.Table) && string.IsNullOrWhiteSpace(source.DbSql)) return new();
         var sourceSql = ResolveSql(source, parameters);
-        var sql = $"SELECT * FROM ({sourceSql}) AS __rs_columns LIMIT 0";
+        var dialect = DataSourceProviders.DialectFor(source.Type);
+        var sql = dialect.ApplyLimit($"SELECT * FROM ({sourceSql}){dialect.TableAliasSeparator}__rs_columns", 0);
         try
         {
             using var command = connection.CreateCommand();

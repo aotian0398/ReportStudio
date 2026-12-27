@@ -32,6 +32,28 @@ public sealed class TenantMember
     public DateTime CreatedAt { get; set; } = DateTime.Now;
 }
 
+/// <summary>
+/// One project / folder scope granted to a member. Empty <see cref="Folders"/> means the whole
+/// project; a folder entry restricts access to definitions in that folder ("" = 未分类).
+/// </summary>
+public sealed class TenantProjectScope
+{
+    public string Project { get; set; } = "";
+    public List<string> Folders { get; set; } = new();
+}
+
+/// <summary>
+/// Project/folder-level access restriction for one member. A member with no grants at all keeps
+/// full access to every project (backward compatible); once at least one scope is configured the
+/// member only sees and edits definitions inside those project/folder scopes. Owners, platform
+/// administrators and API-key system identities are never restricted.
+/// </summary>
+public sealed class TenantProjectGrant
+{
+    public string UserId { get; set; } = "";
+    public List<TenantProjectScope> Scopes { get; set; } = new();
+}
+
 /// <summary>An isolated customer workspace with its own data directory and API key.</summary>
 public sealed class Tenant
 {
@@ -54,4 +76,13 @@ public sealed class Tenant
 
     /// <summary>Roles created by the tenant administrator, used only by row-level security.</summary>
     public List<TenantRoleDefinition> CustomRoles { get; set; } = new();
+
+    /// <summary>Optional project / folder access restrictions per member.</summary>
+    public List<TenantProjectGrant> ProjectGrants { get; set; } = new();
+
+    /// <summary>Tenant-level notification subscriptions (email / WeCom / DingTalk / Feishu / webhook).</summary>
+    public List<ReportStudio.Notifications.NotificationSubscription> NotificationSubscriptions { get; set; } = new();
+
+    /// <summary>Share / embed tokens for dashboards (only hashes of raw tokens are stored).</summary>
+    public List<ShareToken> ShareTokens { get; set; } = new();
 }

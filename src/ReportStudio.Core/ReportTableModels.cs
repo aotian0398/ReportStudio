@@ -29,6 +29,7 @@ public sealed class ReportTableLayout : IDefinition
     public TableLayoutPivot? Pivot { get; set; }
 
     public int Version { get; set; }
+    public int SchemaVersion { get; set; } = DefinitionSchema.CurrentVersion;
     public DateTime UpdatedAt { get; set; } = DateTime.Now;
 }
 

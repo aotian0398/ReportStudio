@@ -436,7 +436,8 @@ docker compose up -d --build
 - 默认使用 JSON 存储、单实例；多实例请设置 `Storage__Provider=postgres`，并把共享文件目录挂载到同一路径；
 - `.env` 已被 `.gitignore` 忽略；`Auth__AdminToken`、SMTP 凭据和数据库密码不要提交到仓库；
 - 对公网开放前请在反向代理层启用 HTTPS，设置强随机 `AUTH_ADMIN_TOKEN`，并评估是否关闭自助注册（`TENANCY_SELF_SIGNUP=false`）；本地使用时建议把端口映射改为 `127.0.0.1:5188:5188`；
-- `appsettings.json` 的 `Urls` 优先级高于 `ASPNETCORE_URLS`，镜像通过命令行 `--urls http://0.0.0.0:5188` 监听容器外地址。
+- `appsettings.json` 的 `Urls` 优先级高于 `ASPNETCORE_URLS`，镜像通过命令行 `--urls http://0.0.0.0:5188` 监听容器外地址；
+- 所有响应带有 `X-Content-Type-Options`、`X-Frame-Options: SAMEORIGIN`、`Referrer-Policy` 与 Content-Security-Policy（默认只报告不拦截，可通过 `Security__EnforceContentSecurityPolicy=true` 强制）；Cookie 认证的写请求会校验 `Origin` 与 `Host` 同源（`Security:VerifyOrigin`），API Key / Bearer 调用不受影响；HTTPS 反向代理不转发协议时请设 `Auth__CookieSecurePolicy=Always`。
 
 ## 使用流程
 
@@ -464,16 +465,45 @@ docker compose up -d --build
 
 ```jsonc
 "Tenancy": {
-  "SelfSignupCreatesTenant": true,  // 自助注册自动创建独立租户
-  "SeedNewTenants": false           // 新租户是否复制设备巡检样例
+  "SelfSignupCreatesTenant": true,          // 自助注册自动创建独立租户
+  "SeedNewTenants": false,                  // 新租户是否复制设备巡检样例
+  "MembersCanManageDatasources": false      // 是否允许 Member 管理数据源 / 连接 / 上传（默认否；RLS 始终仅所有者）
 }
 ```
 
+- **项目 / 文件夹级授权**：所有者可通过 `PUT /api/tenant/members/{userId}/grants`（或 `GET /api/tenant/grants` 查看）把成员限制在指定项目、指定文件夹内（`{ "scopes": [{ "project": "项目A", "folders": ["财务"] }] }`；`folders` 为空数组表示整个项目，`[""]` 表示仅未分类内容，空 `scopes` 恢复为全部项目）。未配置授权的成员行为不变；Owner、平台管理员与 API Key 不受限制；受限成员只能看到并操作授权范围内的内容，跨范围引用、项目增删与周期设置会被拒绝，`/api/auth/me` 返回 `projectRestricted` 与 `scopes`。相关审计动作为 `member.grants`。
 - 一个用户可属于多个租户（`tenants.json` 里每个租户的 `members`），`DefaultTenantId` 只是当前租户；
-- 租户内有内置的 `Owner`（管理成员、角色与改名）和 `Member`（读写数据），所有者还可以创建**自定义角色**；自定义角色只用于行级安全（RLS）过滤，不改变功能权限；
+- 租户内有内置的 `Owner`（管理成员、角色、改名、数据源口径）和 `Member`（查看看板/报告，编辑数据源的列与筛选；默认不能新增/删除数据源、管理连接、上传文件或修改 RLS），所有者还可以创建**自定义角色**；自定义角色只用于行级安全（RLS）过滤，不改变功能权限；
 - 同一租户的数据共享，不同租户的数据目录、任务、快照、报告设计器完全隔离。
 
 > 生产部署请在反向代理层启用 HTTPS，并把 `Auth:AdminToken` 设置为足够长的随机串，避免管理接口暴露在公网。
+
+## 治理、API 契约与功能开关
+
+- **审计日志与版本历史**：每次保存 / 回滚会写入定义版本历史（每个定义保留最近 50 版）与租户审计日志（最多 5000 条，JSON 后端位于 `data/<租户>/definition-history.json`、`audit-log.json`，PostgreSQL 位于 `definition_history` / `audit_log` 表）。`GET /api/audit?limit=&kind=&entityId=` 仅所有者 / 平台管理员可读；`GET /api/definitions/{kind}/{id}/history` 与 `/history/{version}` 对租户成员开放（`body` 仅数据源管理权限返回）；`POST /api/definitions/{kind}/{id}/rollback` 以 `{ "version": n }` 回滚生成新版本（数据源 / 连接配置仅所有者可回滚），删除定义后历史仍保留。diff 跳过版本号与时间戳、截断长值并对口令 / 密钥 / 连接串等敏感字段脱敏。
+- **OpenAPI 与类型共享**：`GET /api/openapi.json` 返回 OpenAPI 3.1 文档（`OpenApi:Enabled=false` 可关闭）；`dotnet run --project src/ReportStudio.Web -- --export-openapi docs/openapi.json` 可离线导出并更新 `docs/openapi.json`；`cd frontend && yarn api:types` 生成 `frontend/src/lib/api-types.ts`（`ApiSchemas`），CI 的 `api-contract` 任务会校验两者没有漂移。
+- **功能开关**：开关默认值与生命周期元数据（`owner / createdAt / expiresAt / cleanup`）声明在 `FeatureCatalog`，`docs/features.json` 是同步清单；测试会拒绝缺少生命周期字段或已过期的开关，提醒清理旧代码。运行时覆盖保存在 `data/system/features.json`（PostgreSQL 为 `feature_flag` 表）；`GET /api/features` 返回当前账号可见的开关与元数据，平台管理员可通过 `GET /api/admin/features`、`PUT /api/admin/features/{key}`（`{ "enabled": true }`）切换。前端 `useFeatureStore().isEnabled(key, fallback)` 按开关控制入口。
+
+```jsonc
+"OpenApi": {
+  "Enabled": true                               // 是否暴露 /api/openapi.json
+}
+```
+
+### 图表注册表、通知订阅与嵌入令牌
+
+- **图表注册表**：`GET /api/charts`（以及 `/api/state.charts`）返回 13 种图表的 `id / name / category / dataShape / aliases / capabilities`；报告设计器的图表类型下拉和属性控件（平滑曲线、图例、显示数值、X 轴跳过、系列颜色）按能力声明显示。保存报告时 `ChartConfigCompat` 会把旧别名（`column`→`bar`、`doughnut`→`donut`、`horizontal-bar`→`barh`、`tree-map`→`treemap` 等）和非法图例位置归一化，旧配置无需手工迁移。
+- **通知订阅**：`GET /api/notifications/channels` 列出 `email / wecom / dingtalk / feishu / webhook` 渠道；`GET/POST /api/notifications/subscriptions`、`DELETE /api/notifications/subscriptions/{id}` 管理租户级订阅（仅所有者可写，成员只能看到名称与渠道，密钥 / URL 脱敏；写审计 `notification.subscription.save / delete`）。计划任务与告警通过 `subscriptionIds` 引用订阅，旧的 `emails / weComWebhooks` 字段继续生效。钉钉 / 飞书 / 通用 Webhook 渠道需要开启 `notify.webhooks` 功能开关；通用 Webhook 发送 `{ event, subject, text, markdown, linkUrl, fields, files, at, source }`，可用 `secret` 计算 `X-ReportStudio-Signature: sha256=…`，用 `token` 发送 `Authorization: Bearer …`。
+- **嵌入 / 分享令牌**：开启 `embed.share` 后，成员可对可访问的报告调用 `POST /api/share-tokens`（`{ "name": "...", "resourceId": "dash_id", "expiresAt": null, "allowEmbed": true, "allowData": true }`），响应只返回一次明文令牌 `rst_…`；服务端只保存 SHA-256 哈希。匿名访问 `GET /api/share/{token}` 获取报告定义、`POST /api/share/{token}/data` 评估数据（按创建者的行级安全角色、只读）；`DELETE /api/share-tokens/{id}` 撤销，过期 / 撤销 / 开关关闭后统一 404。
+
+### 政企连接器与 Content-as-Code CLI
+
+- **连接器 SPI**：`IDataSourceProvider.Capabilities` 声明 `sqlPushdown / catalogListing / fileBacked / enterprise / externalDriver / driverHint`；`ISqlDialect` 新增 `TextType / DoubleType / TableAliasSeparator`，下推 SQL 自动适配各数据库类型。除 MySQL / PostgreSQL / SQLite 外新增：SQL Server（`sqlserver`，内置 `Microsoft.Data.SqlClient`）、ClickHouse（`clickhouse`，内置 `ClickHouse.Client`）、人大金仓 KingbaseES（`kingbase`，PostgreSQL 协议）、OceanBase（`oceanbase`）、Apache Doris（`doris`）、StarRocks（`starrocks`，均走 MySQL 协议）、达梦（`dameng`，需部署 `DmProvider` 驱动程序集）、Oracle（`oracle`，需部署 `Oracle.ManagedDataAccess` 驱动程序集；不随包分发）。企业连接器由 `connectors.enterprise` 功能开关控制，默认关闭。
+- **Content-as-Code CLI**：`tools/ReportStudio.Cli` 编译为 `reportstudio-cli`（`dotnet run --project tools/ReportStudio.Cli -- <命令>` 或发布后直接运行）：
+  - `validate <文件或目录> [--strict]`：校验 ID 唯一性 / 格式、类型、必填字段、引用（包外引用为警告）、SQL 安全、RLS 条件与图表兼容性；
+  - `lint <文件或目录> [--strict]`：缺失说明、同项目重名、明文连接串、未使用数据源 / 度量值、图表能力不匹配、卡片越界 / 重叠等建议；
+  - `deploy <文件或目录> --url <服务地址> --api-key <rsk_…> [--dry-run] [--skip-feature-check]`：按依赖顺序经 HTTP API 创建或更新定义（自动带当前版本号，`--dry-run` 只打印计划），需要先在服务端开启 `cli.content-as-code`（`PUT /api/admin/features/cli.content-as-code`）。地址与密钥也可用 `REPORTSTUDIO_URL` / `REPORTSTUDIO_API_KEY` 提供。
+  - 内容包可以是单个 `content.json`（顶层 `parameters / connections / datasources / metrics / tables / tableLayouts / dashboards / alerts / schedules` 数组），也可以是包含 `content.json` 与 `datasources/*.json`、`metrics/*.json` 等子目录的目录树；示例见 `samples/content/demo/content.json`。
 
 ## 界面主题
 
@@ -664,9 +694,10 @@ FROM (SELECT * FROM (SELECT * FROM "sales") AS __rs_src
 
 ### DuckDB 运行限制、慢查询与抽取预热
 
-- `DuckDb:MemoryLimitMb`（默认 0 不限制）为所有 DuckDB 会话设置 `memory_limit`；`DuckDb:QueryTimeoutSeconds`（默认 0）设置命令超时；`DuckDb:TempDirectory` 指定溢写目录
+- `DuckDb:MemoryLimitMb`（默认 1024 MB，0 = 不限制）为所有 DuckDB 会话设置 `memory_limit`；`DuckDb:QueryTimeoutSeconds`（默认 300 秒，0 = 不限制）设置命令超时；`DuckDb:TempDirectory` 指定溢写目录（默认 `<data>/tmp/duckdb`）
+- `Limits:MaxRowsPerRead`（默认 1,000,000，0 = 不限制）是进程级内存读取上限：读取数据库或 Excel 时超过上限会截断并返回警告；单个数据源的「读取行数上限」更小时以数据源为准
 - `DuckDb:SlowQueryThresholdMs`（默认 0 关闭）超过阈值时写入 JSON Lines 慢查询日志，`DuckDb:SlowLogPath` 默认 `<data>/logs/slow-queries.jsonl`，记录时间、SQL、耗时、返回行数和错误（日志可能含敏感查询条件，请按敏感文件管理）
-- 抽取缓存的 `.duckdb-tmp` 溢写由临时文件清理策略回收
+- 抽取缓存的 `.duckdb-tmp` 溢写与 `<data>/tmp/duckdb` 下超过 `Retention:TempHours` 的溢写文件由临时文件清理策略回收
 - `POST /api/extracts/prewarm` 按项目为支持的数据库来源创建缺失的默认参数抽取；抽取缓存页提供「预热全部」
 - `Extracts:PrewarmIntervalMinutes`（默认 0 关闭）启用后台定时刷新，`Extracts:PrewarmInitialDelaySeconds`（默认 30）控制首次延迟
 
@@ -1564,7 +1595,7 @@ ORDER BY 月份
 ```
 
 - 调度器每 30 秒扫描一次；任务的「上次运行时间」会持久化，重启不会重复触发同一时刻。
-- 多实例部署时建议只在一台实例上开启调度器（其余实例设 `Schedules:WorkerEnabled=false`），避免重复生成。
+- 多实例部署（`Storage:Provider=postgres`）时每个租户的调度扫描通过 PostgreSQL advisory lock 去重，同一时刻只有一个实例触发该租户的到期任务，各实例可以同时保持 `Schedules:WorkerEnabled=true`；JSON 存储为进程内锁，只应按单实例部署。
 - 邮件未配置时任务仍会生成报告，只是不发送；页面顶部会提示。
 - 手动「立即运行」与自动触发走同一套渲染管线，完成后在「概览 / 生成报告」里可下载。
 
@@ -1584,7 +1615,9 @@ ORDER BY 月份
 - **消息对比**（可选）：选「环比 / 同比」后，消息会附上快照里的上期 / 去年同期值与变化率，
   例如「指标「送检总数」当前值 186，条件 > 100 成立，较上期 +12.0%（165）。」
   对比取渲染快照（与 Word 报告同一份历史），需要先设置**报告期**；找不到快照时写「较上期无数据」；
-- 通知渠道与定时任务一致（SMTP 邮件 + 企业微信群机器人），未配置邮件时仍会记录状态。
+- 通知渠道与定时任务一致（SMTP 邮件 + 企业微信群机器人），未配置邮件时仍会记录状态；
+- 告警状态先落库再发送通知，通知失败不会重试刷屏：失败原因会附加到 `最后消息`（如「（通知发送失败：…）」）并保存；
+- 多实例部署时告警扫描按租户加 advisory lock，避免重复评估与重复通知。
 
 配置（`appsettings.json`）：
 
@@ -1611,7 +1644,10 @@ ORDER BY 月份
 - 多条规则命中时按 **AND** 组合，只会缩小可见范围；
 - 读**数据库**数据源时条件会**一起下推到 SQL**，被过滤的行不会传出来；读 Excel 时在读取后过滤；
 - **自定义角色只做行级授权**：由租户所有者在「租户成员」中创建并分配。自定义角色是**默认拒绝**的——一个数据源上没有任何规则命中该角色（直接命中，或角色留空的全局规则）时，该角色看不到这个数据源的任何行。Owner / Member 保持原行为：规则只缩小它点名的角色；
-- RLS 规则只有租户所有者（或平台管理员）可以修改；其他成员保存数据源时，服务端会保留原有规则，避免通过编辑数据源绕过行级过滤；
+- **数据源治理**：新增 / 删除数据源、上传数据文件、管理共享连接配置、修改 RLS 规则默认只允许**租户所有者**（或平台管理员）。普通 Member 可以编辑已有数据源的列、行筛选、计算列与 SQL 加工，但保存时服务端会从已存定义恢复类型、连接配置、文件路径与 RLS 规则，避免通过改数据源指向其它数据绕过行级过滤；预览 / 导出 / 测试（`/api/datasources/preview`、`export`、`/api/db/*`）必须指向已存在的数据源；
+- 不想收窄 Member 权限的部署可设置 `Tenancy:MembersCanManageDatasources=true` 让 Member 也能新增 / 删除数据源、管理连接与上传文件（**RLS 规则仍然仅所有者可改**；自定义 RLS 角色永远不可管理数据源）；
+- 连接字符串只对所有者 / 平台管理员可见：`/api/state`、`/api/datasources`、`/api/connections` 对普通 Member 返回脱敏后的 `connectionString`（密码与主机信息被替换）；`/api/auth/me` 返回 `capabilities: { manageTenant, manageDatasources }` 供界面控权；
+- 接口捕获的基础设施异常（数据库驱动、IO、网络、超时等）不会把连接串、主机或路径透传给客户端：统一返回本地化提示与 TraceId，完整异常写入服务端日志；未处理异常由全局异常处理返回 `{ error, code: "internal_error", traceId }`；
 - 以自定义角色身份生成报告、创建定时任务与告警时，执行过程沿用创建者的角色过滤数据，快照与任务/报告列表也按角色隔离；
 - **API Key 属于系统身份**（没有角色），按角色的规则不套用；Owner / Member 提交的报告任务与由它们创建的定时任务也按系统身份运行。需要连系统身份一起限制时，把规则的角色留空；
 - 数据源缓存按「数据源 + 参数 + 角色」分开，不同角色不会拿到彼此的缓存结果；
@@ -1634,7 +1670,12 @@ ORDER BY 月份
 ```jsonc
 // appsettings.json
 {
-  "Auth": { "AdminToken": "" },
+  "Auth": { "AdminToken": "", "CookieSecurePolicy": "SameAsRequest" }, // SameAsRequest | Always | None
+  "Security": {                         // 响应安全头与同源校验
+    "VerifyOrigin": true,               // Cookie 认证的写请求校验 Origin 同源
+    "EnforceContentSecurityPolicy": false, // 默认 report-only；确认无内联脚本依赖后可开启
+    "ContentSecurityPolicy": ""         // 留空使用内置策略
+  },
   "Signing": { "Secret": "" },          // 留空则在 data/system/signing.key 自动生成
   "Storage": {                          // 存储后端，详见「存储后端」
     "Provider": "json",                 // json | postgres
@@ -1643,7 +1684,8 @@ ORDER BY 月份
     "Postgres": { "ConnectionString": "", "AutoMigrate": true }
   },
   "Files": { "UrlTtlMinutes": 60 },
-  "Limits": { "RequestsPerMinute": 300, "JobsPerMinute": 30 },
+  "Limits": { "RequestsPerMinute": 300, "JobsPerMinute": 30, "MaxRowsPerRead": 1000000 },
+  "DuckDb": { "MemoryLimitMb": 1024, "QueryTimeoutSeconds": 300, "TempDirectory": "", "SlowQueryThresholdMs": 0 },
   "Queue": { "Enabled": true, "CheckSeconds": 60, "AlertQueued": 20, "AlertOldestSeconds": 600 },
   "Shutdown": { "JobGraceSeconds": 25 },
   "Retention": { "ReportDays": 30, "UploadDays": 7, "JobDays": 30, "TempHours": 24, "ExtractDays": 30 }

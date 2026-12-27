@@ -269,7 +269,7 @@
         </template>
 
         <template v-else-if="isHeatmap">
-          <g v-for="cell in heatCells" :key="'hc' + cell.key">
+          <g v-for="cell in heatCellRects" :key="'hc' + cell.key">
             <rect
               :x="cell.x"
               :y="cell.y"
@@ -361,7 +361,7 @@
               stroke-linecap="round"
             />
             <circle
-              v-for="point in points"
+              v-for="point in lineChartPoints"
               :key="'p' + point.i"
               :cx="point.x"
               :cy="point.y"
@@ -690,7 +690,7 @@ const bars = computed(() => {
   })
 })
 
-const points = computed(() => {
+const lineChartPoints = computed(() => {
   const n = Math.max(1, values.value.length)
   return values.value.map((value, i) => ({
     i,
@@ -939,17 +939,17 @@ const pointItems = computed(() => {
 const smoothLineFit = computed(() =>
   !!props.smoothLine && (chartType.value === 'line' || chartType.value === 'area'),
 )
-const linePoints = computed(() => points.value.map((p) => `${p.x},${p.y}`).join(' '))
+const linePoints = computed(() => lineChartPoints.value.map((p) => `${p.x},${p.y}`).join(' '))
 const areaPoints = computed(() => {
-  if (!points.value.length) return ''
+  if (!lineChartPoints.value.length) return ''
   const base = plot.value.top + plot.value.h
-  return `${points.value[0].x},${base} ${linePoints.value} ${points.value[points.value.length - 1].x},${base}`
+  return `${lineChartPoints.value[0].x},${base} ${linePoints.value} ${lineChartPoints.value[lineChartPoints.value.length - 1].x},${base}`
 })
-const smoothLinePath = computed(() => (smoothLineFit.value ? smoothPath(points.value) : ''))
+const smoothLinePath = computed(() => (smoothLineFit.value ? smoothPath(lineChartPoints.value) : ''))
 const smoothAreaPath = computed(() => {
-  if (!smoothLineFit.value || chartType.value !== 'area' || !points.value.length) return ''
+  if (!smoothLineFit.value || chartType.value !== 'area' || !lineChartPoints.value.length) return ''
   const base = plot.value.top + plot.value.h
-  return `${smoothPath(points.value)} L${points.value[points.value.length - 1].x},${base} L${points.value[0].x},${base} Z`
+  return `${smoothPath(lineChartPoints.value)} L${lineChartPoints.value[lineChartPoints.value.length - 1].x},${base} L${lineChartPoints.value[0].x},${base} Z`
 })
 
 function smoothPath(points: { x: number; y: number }[]): string {
@@ -1000,7 +1000,7 @@ const valueLabels = computed(() => {
         text: labels.value[i] ?? String(value),
       }
     }
-    const point = points.value[i]
+    const point = lineChartPoints.value[i]
     return { i, x: point.x, y: point.y - 8, text: labels.value[i] ?? String(value) }
   })
 })
@@ -1360,7 +1360,7 @@ const heatH = computed(() => Math.max(1, h.value - heatTop - 40))
 const heatRowCategories = computed(() => props.rowCategories || [])
 const heatCellsRaw = computed(() => props.heatCells || [])
 
-const heatCells = computed(() => {
+const heatCellRects = computed(() => {
   const cells = heatCellsRaw.value
   if (!cells.length) return []
   const rowLabels = heatRowCategories.value

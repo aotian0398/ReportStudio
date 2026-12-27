@@ -2,19 +2,30 @@ using Npgsql;
 
 namespace ReportStudio.Storage.Persistence.Postgres;
 
+/// <summary>One ordered, idempotent schema migration step.</summary>
+public sealed record PostgresMigration(string Id, string Sql);
+
 /// <summary>
-/// PostgreSQL storage for tenant metadata (stage 1 of the storage migration: tenants,
-/// memberships and platform accounts). Schema creation is idempotent and guarded by an
-/// advisory lock so two instances starting at once cannot race each other.
-/// <para>
-/// Later stages add the definition documents, render jobs and snapshots; blobs
-/// (templates / uploads / reports) stay on disk until the blob-storage stage.
-/// </para>
+/// PostgreSQL storage for tenant metadata, definition documents, render jobs and snapshots.
+/// Schema changes are applied as an ordered list of versioned migrations recorded in
+/// <c>schema_migration</c>; the whole run is guarded by an advisory lock so two instances
+/// starting at once cannot race each other. Existing deployments that predate the migration
+/// table are upgraded because the first migration is the idempotent baseline schema.
 /// </summary>
 public sealed class PostgresDatabase
 {
     // Arbitrary constant: "REPORTSTUDIO" schema migration lock.
     private const long SchemaLockKey = 0x5253_0001;
+
+    private static readonly PostgresMigration[] Migrations =
+    {
+        new("001_initial_schema", InitialSchema),
+        new("002_governance", GovernanceSchema),
+        new("003_project_grants", ProjectGrantsSchema),
+        new("004_features", FeaturesSchema),
+        new("005_notifications", NotificationsSchema),
+        new("006_share_tokens", ShareTokensSchema)
+    };
 
     public PostgresDatabase(string connectionString, bool autoMigrate = true)
     {
@@ -26,6 +37,9 @@ public sealed class PostgresDatabase
     }
 
     public string ConnectionString { get; }
+
+    /// <summary>Ordered migration ids known to this build.</summary>
+    public static IReadOnlyList<string> MigrationIds => Migrations.Select(m => m.Id).ToList();
 
     public NpgsqlConnection Open()
     {
@@ -57,6 +71,10 @@ public sealed class PostgresDatabase
         return true;
     }
 
+    /// <summary>
+    /// Applies every migration that is not yet recorded in <c>schema_migration</c>, in order,
+    /// inside one transaction holding the schema advisory lock.
+    /// </summary>
     public void EnsureSchema()
     {
         using var connection = Open();
@@ -68,10 +86,44 @@ public sealed class PostgresDatabase
             lockCommand.ExecuteNonQuery();
         }
 
-        using (var command = new NpgsqlCommand(Schema, connection, transaction))
-            command.ExecuteNonQuery();
+        using (var createMigrations = new NpgsqlCommand(
+                   "create table if not exists schema_migration (" +
+                   "id text primary key, applied_at timestamptz not null)", connection, transaction))
+            createMigrations.ExecuteNonQuery();
+
+        var applied = new HashSet<string>(StringComparer.Ordinal);
+        using (var read = new NpgsqlCommand("select id from schema_migration", connection, transaction))
+        using (var reader = read.ExecuteReader())
+        {
+            while (reader.Read()) applied.Add(reader.GetString(0));
+        }
+
+        foreach (var migration in Migrations)
+        {
+            if (applied.Contains(migration.Id)) continue;
+
+            using (var command = new NpgsqlCommand(migration.Sql, connection, transaction))
+                command.ExecuteNonQuery();
+
+            using var record = new NpgsqlCommand(
+                "insert into schema_migration (id, applied_at) values (@id, @applied_at)", connection, transaction);
+            record.Parameters.AddWithValue("@id", migration.Id);
+            record.Parameters.AddWithValue("@applied_at", ToDb(DateTime.Now));
+            record.ExecuteNonQuery();
+        }
 
         transaction.Commit();
+    }
+
+    /// <summary>Ids already recorded in <c>schema_migration</c>, in application order.</summary>
+    public IReadOnlyList<string> AppliedMigrations()
+    {
+        var applied = new List<string>();
+        using var connection = Open();
+        using var command = new NpgsqlCommand("select id from schema_migration order by applied_at, id", connection);
+        using var reader = command.ExecuteReader();
+        while (reader.Read()) applied.Add(reader.GetString(0));
+        return applied;
     }
 
     /// <summary>Row counts per storage table, used by the migration tool and /api/health.</summary>
@@ -100,7 +152,7 @@ public sealed class PostgresDatabase
 
     private static string Quote(string identifier) => '"' + identifier.Replace("\"", "\"\"") + '"';
 
-    private const string Schema = """
+    private const string InitialSchema = """
         create table if not exists tenant (
             id            text        primary key,
             name          text        not null,
@@ -205,5 +257,67 @@ public sealed class PostgresDatabase
 
         create index if not exists snapshot_template_idx
             on snapshot (tenant_id, template_id, created_at desc);
+        """;
+
+    private const string GovernanceSchema = """
+        -- Definition document schema version (sequential migrator).
+        alter table definition add column if not exists schema_version integer not null default 1;
+
+        -- Version history: one snapshot per saved definition version.
+        create table if not exists definition_history (
+            tenant_id text        not null,
+            kind      text        not null,
+            id        text        not null,
+            version   integer     not null,
+            saved_at  timestamptz not null,
+            actor     text        null,
+            action    text        not null,
+            body      jsonb       not null,
+            primary key (tenant_id, kind, id, version)
+        );
+
+        -- Audit log: who changed what, with a field-level diff (redacted, clipped).
+        create table if not exists audit_log (
+            tenant_id   text        not null,
+            id          text        not null,
+            at          timestamptz not null,
+            actor       text        null,
+            actor_role  text        null,
+            action      text        not null,
+            kind        text        null,
+            entity_id   text        null,
+            entity_name text        null,
+            project     text        null,
+            changes     jsonb       not null default '[]'::jsonb,
+            primary key (tenant_id, id)
+        );
+
+        create index if not exists audit_log_at_idx
+            on audit_log (tenant_id, at desc);
+        """;
+
+    private const string ProjectGrantsSchema = """
+        -- Optional project / folder access restrictions per member.
+        alter table tenant add column if not exists project_grants jsonb not null default '[]'::jsonb;
+        """;
+
+    private const string FeaturesSchema = """
+        -- Runtime overrides for feature flags; definitions and lifecycle metadata live in code.
+        create table if not exists feature_flag (
+            key        text        primary key,
+            enabled    boolean     not null,
+            updated_at timestamptz not null,
+            updated_by text
+        );
+        """;
+
+    private const string NotificationsSchema = """
+        -- Tenant notification subscriptions (email / WeCom / DingTalk / Feishu / webhook).
+        alter table tenant add column if not exists notification_subscriptions jsonb not null default '[]'::jsonb;
+        """;
+
+    private const string ShareTokensSchema = """
+        -- Dashboard share / embed tokens (hashed token values only).
+        alter table tenant add column if not exists share_tokens jsonb not null default '[]'::jsonb;
         """;
 }

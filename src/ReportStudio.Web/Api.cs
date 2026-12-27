@@ -9,6 +9,7 @@ using ReportStudio.Metrics;
 using ReportStudio.Models;
 using ReportStudio.Rendering;
 using ReportStudio.Storage;
+using ReportStudio.Storage.Persistence;
 using ReportStudio.Tables;
 using ReportStudio.Tenancy;
 
@@ -119,10 +120,13 @@ public static class ApiEndpoints
         api.WithDefinitionConflicts();
 
         api.MapGet("/state", (TenantContext context, FileLinkService links, IConfiguration config,
-            ParameterOptionsResolver options, ReportStudio.Security.RowSecurityContext security) =>
+            ParameterOptionsResolver options, ReportStudio.Security.RowSecurityContext security,
+            TenantAuthorization auth) =>
         {
             var paths = context.Paths;
             var minutes = Math.Clamp(config.GetValue("Files:UrlTtlMinutes", 60), 1, 24 * 60);
+            // Database credentials are only visible to callers that may manage datasources.
+            var credentials = auth.CanSeeCredentials;
             // Restricted roles only see report files produced by jobs of their own scope.
             var allowedReports = JobApi.ReportFilesFor(security, context.Jobs);
             var reports = Directory.Exists(paths.ReportsDir)
@@ -140,34 +144,61 @@ public static class ApiEndpoints
                     })
                     .ToList()
                 : new();
+
+            // Project / folder scopes restrict which definitions a member can see at all.
+            var projects = context.Store.ProjectSummaries()
+                .Where(project => auth.CanAccessProject(project.Id))
+                .ToList();
+            var parameters = auth.Filter(context.Store.Parameters).ToList();
+            var parameterIds = parameters.Select(parameter => parameter.Id)
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var parameterDefaults = context.Store.ResolvedParameterDefaults()
+                .Where(pair => parameterIds.Contains(pair.Key))
+                .ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.OrdinalIgnoreCase);
+
             return Results.Ok(new
             {
                 tenant = new { id = context.Tenant!.Id, name = context.Tenant.Name },
-                datasources = context.Store.DataSources,
-                connections = context.Store.DatabaseConnections,
-                metrics = context.Store.Metrics,
-                tables = context.Store.Tables,
-                tableLayouts = context.Store.TableLayouts,
-                templates = context.Store.Templates,
-                projects = context.Store.ProjectSummaries(),
+                datasources = TenantDataAccess.Visible(auth.Filter(context.Store.DataSources), credentials),
+                connections = TenantDataAccess.Visible(auth.Filter(context.Store.DatabaseConnections), credentials),
+                metrics = auth.Filter(context.Store.Metrics),
+                tables = auth.Filter(context.Store.Tables),
+                tableLayouts = auth.Filter(context.Store.TableLayouts),
+                templates = auth.Filter(context.Store.Templates),
+                projects,
                 // Raw definitions only: resolving datasource-backed enum options here would read
                 // every datasource on every page load.
-                parameters = context.Store.Parameters,
-                parameterDefaults = context.Store.ResolvedParameterDefaults(),
-                periodCycles = context.Store.PeriodCycles(),
-                projectNames = context.Store.ProjectNames(),
+                parameters,
+                parameterDefaults,
+                periodCycles = context.Store.PeriodCycles()
+                    .Where(pair => auth.CanAccessProject(pair.Key))
+                    .ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.OrdinalIgnoreCase),
+                projectNames = projects.Select(project => project.Name).ToList(),
+                projectRestricted = auth.HasProjectRestrictions,
+                charts = ReportStudio.Charts.ChartRegistry.All,
+                chartConfigVersion = ReportStudio.Charts.ChartConfigCompat.Version,
                 reports,
                 wordAvailable = PdfService.WordAvailable,
                 pdfAvailable = PdfService.Available
             });
         });
 
+        // ------------------------------------------------------------ chart registry
+
+        api.MapGet("/charts", () => Results.Ok(new
+        {
+            configVersion = ReportStudio.Charts.ChartConfigCompat.Version,
+            charts = ReportStudio.Charts.ChartRegistry.All
+        }));
+
         // ------------------------------------------------------------ projects
 
-        api.MapGet("/projects", (ReportStore store) => Results.Ok(store.ProjectSummaries()));
+        api.MapGet("/projects", (ReportStore store, TenantAuthorization auth) =>
+            Results.Ok(store.ProjectSummaries().Where(project => auth.CanAccessProject(project.Id))));
 
-        api.MapPost("/projects", (ProjectDefinition input, ReportStore store) =>
+        api.MapPost("/projects", (ProjectDefinition input, ReportStore store, TenantAuthorization auth) =>
         {
+            if (!auth.CanManageTenant) return auth.Forbidden("只有租户所有者可以管理项目。");
             var name = (input.Name ?? "").Trim();
             if (name.Length == 0) return Results.BadRequest(new { error = "请填写项目名称" });
             if (name.Length > 40) return Results.BadRequest(new { error = "项目名称最多 40 个字符" });
@@ -180,12 +211,13 @@ public static class ApiEndpoints
             }
             catch (InvalidOperationException ex)
             {
-                return Results.BadRequest(new { error = ex.Message });
+                return Results.BadRequest(new { error = ApiError.Safe(ex) });
             }
         });
 
-        api.MapDelete("/projects/{id}", (string id, ReportStore store) =>
+        api.MapDelete("/projects/{id}", (string id, ReportStore store, TenantAuthorization auth) =>
         {
+            if (!auth.CanManageTenant) return auth.Forbidden("只有租户所有者可以管理项目。");
             try
             {
                 return store.DeleteProject(id)
@@ -194,14 +226,17 @@ public static class ApiEndpoints
             }
             catch (InvalidOperationException ex)
             {
-                return Results.BadRequest(new { error = ex.Message });
+                return Results.BadRequest(new { error = ApiError.Safe(ex) });
             }
         });
 
-        api.MapPost("/projects/period-cycle", (PeriodCycleRequest request, ReportStore store) =>
+        api.MapPost("/projects/period-cycle", (PeriodCycleRequest request, ReportStore store,
+            TenantAuthorization auth) =>
         {
+            if (!auth.CanManageTenant) return auth.Forbidden("只有租户所有者可以修改项目周期设置。");
             if (string.IsNullOrWhiteSpace(request.Project))
                 return Results.BadRequest(new { error = "请选择项目" });
+            if (auth.GuardAccess(request.Project, null) is { } denied) return denied;
             try
             {
                 var saved = store.SavePeriodCycle(request.Project, new PeriodCycleDefinition
@@ -218,14 +253,15 @@ public static class ApiEndpoints
                     periodCycle = saved,
                 });
             }
-            catch (ArgumentException ex) { return Results.BadRequest(new { error = ex.Message }); }
-            catch (InvalidOperationException ex) { return Results.BadRequest(new { error = ex.Message }); }
+            catch (ArgumentException ex) { return Results.BadRequest(new { error = ApiError.Safe(ex) }); }
+            catch (InvalidOperationException ex) { return Results.BadRequest(new { error = ApiError.Safe(ex) }); }
         });
 
         // ------------------------------------------------------------ project parameters
 
-        api.MapGet("/parameters", (bool? resolve, ReportStore store, ParameterOptionsResolver options) => Results.Ok(
-            store.Parameters
+        api.MapGet("/parameters", (bool? resolve, ReportStore store, ParameterOptionsResolver options,
+            TenantAuthorization auth) => Results.Ok(
+            auth.Filter(store.Parameters)
                 .OrderBy(parameter => parameter.Project, StringComparer.CurrentCulture)
                 .ThenBy(parameter => parameter.Name, StringComparer.CurrentCulture)
                 .Select(parameter => resolve == true
@@ -233,11 +269,13 @@ public static class ApiEndpoints
                     : ParameterResponse(parameter, null, store))));
 
         // Distinct values of a datasource column, for enum parameters whose options come from data.
-        api.MapGet("/parameters/{id}/options", (string id, string? values, ReportStore store, ParameterOptionsResolver options) =>
+        api.MapGet("/parameters/{id}/options", (string id, string? values, ReportStore store,
+            ParameterOptionsResolver options, TenantAuthorization auth) =>
         {
             var parameter = store.Parameters.FirstOrDefault(item =>
                 string.Equals(item.Id, id, StringComparison.OrdinalIgnoreCase));
             if (parameter is null) return Results.NotFound(new { error = "参数不存在" });
+            if (auth.GuardDefinition(parameter) is { } denied) return denied;
             Dictionary<string, string>? parsed = null;
             if (!string.IsNullOrWhiteSpace(values))
             {
@@ -245,12 +283,20 @@ public static class ApiEndpoints
                 catch { /* ignore malformed values and use defaults */ }
             }
             try { return Results.Ok(new { options = options.Resolve(parameter, parsed) }); }
-            catch (Exception ex) { return Results.BadRequest(new { error = ex.Message }); }
+            catch (Exception ex) { return Results.BadRequest(new { error = ApiError.Safe(ex) }); }
         });
 
         api.MapPost("/parameters/options/preview", (ParameterOptionsRequest request,
-            ParameterOptionsResolver options) =>
+            ParameterOptionsResolver options, ReportStore store, TenantAuthorization auth) =>
         {
+            if (auth.GuardAccess(request.Project, null) is { } denied) return denied;
+            if (auth.HasProjectRestrictions && !string.IsNullOrWhiteSpace(request.DataSourceId))
+            {
+                var source = FindSource(store, request.DataSourceId);
+                if (source is null)
+                    return Results.BadRequest(new { error = $"数据源不存在：{request.DataSourceId}" });
+                if (auth.GuardDefinition(source) is { } sourceDenied) return sourceDenied;
+            }
             try
             {
                 return Results.Ok(new
@@ -259,10 +305,10 @@ public static class ApiEndpoints
                         request.Limit is > 0 ? request.Limit : 200, request.Project, request.Values, request.FilterSql)
                 });
             }
-            catch (Exception ex) { return Results.BadRequest(new { error = ex.Message }); }
+            catch (Exception ex) { return Results.BadRequest(new { error = ApiError.Safe(ex) }); }
         });
 
-        api.MapPost("/parameters", (ParameterDefinition input, ReportStore store) =>
+        api.MapPost("/parameters", (ParameterDefinition input, ReportStore store, TenantAuthorization auth) =>
         {
             var name = (input.Name ?? "").Trim();
             if (name.Length == 0) return Results.BadRequest(new { error = "请填写参数名" });
@@ -301,14 +347,16 @@ public static class ApiEndpoints
                     return Results.BadRequest(new { error = "选项来自数据源时，请选择数据源" });
                 if (input.OptionsField is null)
                     return Results.BadRequest(new { error = "选项来自数据源时，请选择列" });
-                if (!store.DataSources.Any(d =>
-                        string.Equals(d.Id, input.OptionsSourceId, StringComparison.OrdinalIgnoreCase) ||
-                        string.Equals(d.Name, input.OptionsSourceId, StringComparison.OrdinalIgnoreCase)))
+                var optionSource = store.DataSources.FirstOrDefault(d =>
+                    string.Equals(d.Id, input.OptionsSourceId, StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(d.Name, input.OptionsSourceId, StringComparison.OrdinalIgnoreCase));
+                if (optionSource is null)
                     return Results.BadRequest(new { error = $"数据源不存在：{input.OptionsSourceId}" });
+                if (auth.GuardDefinition(optionSource) is { } sourceDenied) return sourceDenied;
                 if (input.OptionsFilterSql is not null)
                 {
                     try { input.OptionsFilterSql = SqlGuard.ValidateExpression(input.OptionsFilterSql, "参数选项过滤条件"); }
-                    catch (Exception ex) { return Results.BadRequest(new { error = ex.Message }); }
+                    catch (Exception ex) { return Results.BadRequest(new { error = ApiError.Safe(ex) }); }
                     if (SqlText.References(input.OptionsFilterSql)
                             .Any(reference => string.Equals(reference, name, StringComparison.OrdinalIgnoreCase)))
                         return Results.BadRequest(new { error = "选项过滤条件不能引用参数自身" });
@@ -335,7 +383,7 @@ public static class ApiEndpoints
                     !input.Options.Contains(input.DefaultValue, StringComparer.OrdinalIgnoreCase))
                     return Results.BadRequest(new { error = $"默认值「{input.DefaultValue}」不在枚举选项里" });
                 try { SqlText.Literal(name, input.DefaultValue, type); }
-                catch (Exception ex) { return Results.BadRequest(new { error = ex.Message }); }
+                catch (Exception ex) { return Results.BadRequest(new { error = ApiError.Safe(ex) }); }
             }
 
             input.Name = name;
@@ -343,6 +391,8 @@ public static class ApiEndpoints
             input.Multiple = type == "enum" && input.Multiple;
             input.Id = string.IsNullOrWhiteSpace(input.Id) ? "p_" + Guid.NewGuid().ToString("N")[..8] : input.Id.Trim();
             input.Project = ProjectDefaults.Normalize(input.Project);
+            if (auth.GuardWrite(store.FindDefinition(DefinitionKind.Parameter, input.Id), input.Project, input.Folder)
+                is { } denied) return denied;
             if (store.Parameters.Any(parameter =>
                     !string.Equals(parameter.Id, input.Id, StringComparison.OrdinalIgnoreCase) &&
                     string.Equals(parameter.Name, name, StringComparison.OrdinalIgnoreCase) &&
@@ -351,20 +401,32 @@ public static class ApiEndpoints
                 return Results.BadRequest(new { error = $"项目「{input.Project}」里已经有一个叫「{name}」的参数" });
 
             try { return Results.Ok(store.Save(input)); }
-            catch (Exception ex) { return Results.BadRequest(new { error = ex.Message }); }
+            catch (Exception ex) { return Results.BadRequest(new { error = ApiError.Safe(ex) }); }
         });
 
-        api.MapDelete("/parameters/{id}", (string id, ReportStore store) =>
-            store.DeleteParameter(id) ? Results.NoContent() : Results.NotFound(new { error = "参数不存在" }));
+        api.MapDelete("/parameters/{id}", (string id, ReportStore store, TenantAuthorization auth) =>
+        {
+            var parameter = store.FindDefinition(DefinitionKind.Parameter, id);
+            if (parameter is null) return Results.NotFound(new { error = "参数不存在" });
+            if (auth.GuardDefinition(parameter) is { } denied) return denied;
+            return store.DeleteParameter(id) ? Results.NoContent() : Results.NotFound(new { error = "参数不存在" });
+        });
 
         // ------------------------------------------------------------ database connections
 
-        api.MapGet("/connections", (ReportStore store) => Results.Ok(store.DatabaseConnections));
+        api.MapGet("/connections", (ReportStore store, TenantAuthorization auth) =>
+            Results.Ok(TenantDataAccess.Visible(auth.Filter(store.DatabaseConnections), auth.CanSeeCredentials)));
 
-        api.MapPost("/connections", (DatabaseConnection input, ReportStore store, AppPaths paths) =>
+        api.MapPost("/connections", (DatabaseConnection input, ReportStore store, AppPaths paths,
+            TenantAuthorization auth, ReportStudio.Features.FeatureFlagService features) =>
         {
+            if (!auth.CanManageTenant)
+                return auth.Forbidden("只有租户所有者可以管理数据库连接配置。");
+            if (auth.GuardWrite(store.FindDefinition(DefinitionKind.DatabaseConnection, input.Id),
+                    input.Project, input.Folder) is { } denied) return denied;
             var error = ValidateConnection(input, paths);
             if (error is not null) return Results.BadRequest(new { error });
+            if (ConnectorGate.Guard(input.Type, features) is { } connectorDenied) return connectorDenied;
             if (input.Version == 0 && store.DatabaseConnections.Any(item =>
                     string.Equals(item.Id, input.Id, StringComparison.OrdinalIgnoreCase)))
                 return Results.BadRequest(new { error = "连接 ID 已存在，请更换 ID" });
@@ -376,12 +438,17 @@ public static class ApiEndpoints
             }
             catch (InvalidOperationException ex)
             {
-                return Results.BadRequest(new { error = ex.Message });
+                return Results.BadRequest(new { error = ApiError.Safe(ex) });
             }
         });
 
-        api.MapDelete("/connections/{id}", (string id, ReportStore store) =>
+        api.MapDelete("/connections/{id}", (string id, ReportStore store, TenantAuthorization auth) =>
         {
+            if (!auth.CanManageTenant)
+                return auth.Forbidden("只有租户所有者可以管理数据库连接配置。");
+            var existing = store.FindDefinition(DefinitionKind.DatabaseConnection, id);
+            if (existing is null) return Results.NotFound(new { error = "连接配置不存在" });
+            if (auth.GuardDefinition(existing) is { } denied) return denied;
             var users = store.DataSources.Count(source =>
                 string.Equals(source.ConnectionId, id, StringComparison.OrdinalIgnoreCase));
             if (users > 0)
@@ -396,23 +463,47 @@ public static class ApiEndpoints
 
         // ------------------------------------------------------------ data sources
 
-        api.MapGet("/datasources", (ReportStore store) => Results.Ok(store.DataSources));
+        api.MapGet("/datasources", (ReportStore store, TenantAuthorization auth) =>
+            Results.Ok(TenantDataAccess.Visible(auth.Filter(store.DataSources), auth.CanSeeCredentials)));
 
         // The editor renders its type list from here, so a new provider needs no frontend change.
-        api.MapGet("/datasources/providers", () => Results.Ok(
-            ReportStudio.Data.Providers.DataSourceProviders.All.Select(provider => new
-            {
-                provider.Id,
-                provider.DisplayName,
-                provider.Kind,
-                provider.Aliases,
-                dialect = (provider as ReportStudio.Data.Providers.IDatabaseProvider)?.Dialect.Id,
-                connectionHint = (provider as ReportStudio.Data.Providers.IDatabaseProvider)?.ConnectionHint
-            })));
+        api.MapGet("/datasources/providers", (ReportStudio.Features.FeatureFlagService features) =>
+        {
+            var enterpriseEnabled = features.IsEnabled(ConnectorGate.FeatureKey);
+            return Results.Ok(ReportStudio.Data.Providers.DataSourceProviders.All
+                .Where(provider => enterpriseEnabled || !provider.Capabilities.Enterprise)
+                .Select(provider => new
+                {
+                    provider.Id,
+                    provider.DisplayName,
+                    provider.Kind,
+                    provider.Aliases,
+                    dialect = (provider as ReportStudio.Data.Providers.IDatabaseProvider)?.Dialect.Id,
+                    connectionHint = (provider as ReportStudio.Data.Providers.IDatabaseProvider)?.ConnectionHint,
+                    capabilities = provider.Capabilities,
+                    enabled = !provider.Capabilities.Enterprise || enterpriseEnabled
+                }));
+        });
 
         api.MapPost("/datasources", (DataSourceDefinition input, ReportStore store, AppPaths paths,
-            TenantContext context, HttpContext http, ReportStudio.Security.RowSecurityContext security) =>
+            TenantContext context, TenantAuthorization auth, ReportStudio.Features.FeatureFlagService features) =>
         {
+            var canManage = auth.CanManageTenant;
+            var canManageDatasources = auth.CanManageDatasources;
+            var stored = store.FindDefinition(DefinitionKind.DataSource, input.Id) as DataSourceDefinition;
+            if (auth.GuardWrite(stored, input.Project, input.Folder) is { } denied) return denied;
+            if (!canManage)
+            {
+                // Row-level security can only narrow the rows of a datasource that already exists:
+                // a caller that could add a datasource on the same connection would read every row.
+                if (stored is null && !canManageDatasources)
+                    return auth.Forbidden("只有租户所有者可以新增数据源。");
+                if (stored is null)
+                    input.RowSecurity = new List<RowSecurityRule>();
+                else
+                    TenantDataAccess.RestoreProtectedFields(input, stored, restoreConnection: !canManageDatasources);
+            }
+
             input.Type = NormalizeSourceType(input.Type);
             input.SourceIds = input.Type == "derived" ? NormalizeIds(input.SourceIds) : new List<string>();
             if (input.Type == "derived")
@@ -493,7 +584,7 @@ public static class ApiEndpoints
                 if (column.Name.Length == 0 || column.Name.Length > 60)
                     return Results.BadRequest(new { error = $"第 {i + 1} 个计算列需要 1–60 个字符的列名" });
                 try { column.Expression = SqlGuard.ValidateExpression(column.Expression, $"第 {i + 1} 个计算列"); }
-                catch (Exception ex) { return Results.BadRequest(new { error = ex.Message }); }
+                catch (Exception ex) { return Results.BadRequest(new { error = ApiError.Safe(ex) }); }
             }
             if (input.ComputedColumns.Select(c => c.Name)
                     .Distinct(StringComparer.OrdinalIgnoreCase).Count() != input.ComputedColumns.Count)
@@ -512,17 +603,11 @@ public static class ApiEndpoints
             input.ExtraFiles = input.Type == "excel"
                 ? NormalizeFileList(input.ExtraFiles, input.FilePath)
                 : new List<string>();
-            // Row-level security rules are an administrator setting. Other members may keep editing
-            // the datasource, but cannot change (or add) which roles a rule applies to.
-            if (!CanManageTenantData(http, security))
-            {
-                var existing = store.DataSources.FirstOrDefault(d =>
-                    string.Equals(d.Id, input.Id, StringComparison.OrdinalIgnoreCase));
-                input.RowSecurity = existing?.RowSecurity?.ToList() ?? new List<RowSecurityRule>();
-            }
-
+            // Row-level security rules are an administrator setting: a non-owner save has already had
+            // the stored rules restored above, so an edit cannot widen visibility.
             var error = ValidateDataSource(input, paths, store, context.Tenant);
             if (error is not null) return Results.BadRequest(new { error });
+            if (ConnectorGate.Guard(input.Type, features) is { } connectorDenied) return connectorDenied;
             input.Project = ProjectDefaults.Normalize(input.Project);
             input.SelectedColumns = input.SelectedColumns ?? new List<string>();
             input.Filters = input.Filters ?? new List<FilterDefinition>();
@@ -536,60 +621,80 @@ public static class ApiEndpoints
                     SqlGuard.ValidateScript(input.CustomSql, "数据源自定义SQL");
                     input.CustomSql = input.CustomSql.Trim();
                 }
-                catch (Exception ex) { return Results.BadRequest(new { error = ex.Message }); }
+                catch (Exception ex) { return Results.BadRequest(new { error = ApiError.Safe(ex) }); }
             }
             else input.CustomSql = null;
             store.Save(input);
-            return Results.Ok(input);
+            return Results.Ok(TenantDataAccess.Visible(input, canManageDatasources));
         });
 
-        api.MapDelete("/datasources/{id}", (string id, ReportStore store) =>
-            store.DeleteDataSource(id) ? Results.Ok(new { removed = 1 }) : Results.NotFound());
-
-        api.MapPost("/datasources/inspect", (InspectRequest request, IDataFileStore files, XlsxService xlsx) =>
+        api.MapDelete("/datasources/{id}", (string id, ReportStore store, TenantAuthorization auth) =>
         {
+            if (!auth.CanManageDatasources)
+                return auth.Forbidden("只有租户所有者可以删除数据源。");
+            var stored = store.FindDefinition(DefinitionKind.DataSource, id);
+            if (stored is null) return Results.NotFound();
+            if (auth.GuardDefinition(stored) is { } denied) return denied;
+            return store.DeleteDataSource(id) ? Results.Ok(new { removed = 1 }) : Results.NotFound();
+        });
+
+        api.MapPost("/datasources/inspect", (InspectRequest request, IDataFileStore files, XlsxService xlsx,
+            TenantAuthorization auth) =>
+        {
+            if (!auth.CanManageDatasources)
+                return auth.Forbidden("只有租户所有者可以检查数据文件。");
             if (!files.Exists(request.FilePath))
                 return Results.BadRequest(new { error = $"文件不存在：{request.FilePath}" });
             try { return Results.Ok(xlsx.Inspect(request.FilePath)); }
-            catch (Exception ex) { return Results.BadRequest(new { error = ex.Message }); }
+            catch (Exception ex) { return Results.BadRequest(new { error = ApiError.Safe(ex) }); }
         });
 
-        api.MapPost("/datasources/db/inspect", (InspectRequest request, DatabaseSourceReader database, ReportStore store) =>
+        api.MapPost("/datasources/db/inspect", (InspectRequest request, DatabaseSourceReader database, ReportStore store,
+            TenantAuthorization auth, ReportStudio.Features.FeatureFlagService features) =>
         {
             if (request.Definition is null || !request.Definition.IsDatabase)
                 return Results.BadRequest(new { error = "需要提供数据库数据源定义" });
+            if (ConnectorGate.Guard(request.Definition, features) is { } connectorDenied) return connectorDenied;
+            if (GuardAdHocDefinition(request.Definition, store, auth) is { } denied) return denied;
             try
             {
                 var effective = store.EffectiveParameters(request.Definition.Project, request.Params);
                 return Results.Ok(database.Inspect(request.Definition, effective));
             }
-            catch (Exception ex) { return Results.BadRequest(new { error = ex.Message }); }
+            catch (Exception ex) { return Results.BadRequest(new { error = ApiError.Safe(ex) }); }
         });
 
-        api.MapPost("/datasources/db/test", (InspectRequest request, DatabaseSourceReader database) =>
+        api.MapPost("/datasources/db/test", (InspectRequest request, DatabaseSourceReader database, ReportStore store,
+            TenantAuthorization auth, ReportStudio.Features.FeatureFlagService features) =>
         {
             if (request.Definition is null || !request.Definition.IsDatabase)
                 return Results.BadRequest(new { error = "需要提供数据库数据源定义" });
+            if (ConnectorGate.Guard(request.Definition, features) is { } connectorDenied) return connectorDenied;
+            if (GuardAdHocDefinition(request.Definition, store, auth) is { } denied) return denied;
             try
             {
                 database.Test(request.Definition);
                 return Results.Ok(new { ok = true });
             }
-            catch (Exception ex) { return Results.BadRequest(new { error = ex.Message }); }
+            catch (Exception ex) { return Results.BadRequest(new { error = ApiError.Safe(ex) }); }
         });
 
         api.MapPost("/datasources/preview", (PreviewRequest request, XlsxService xlsx, ReportStore store,
-            HttpContext http, ReportStudio.Security.RowSecurityContext security) =>
+            TenantAuthorization auth, ReportStudio.Features.FeatureFlagService features) =>
         {
-            ApplyStoredRowSecurity(request.Definition, store, http, security);
+            if (request.Definition is null) return Results.BadRequest(new { error = "需要提供数据源定义" });
+            if (ConnectorGate.Guard(request.Definition, features) is { } connectorDenied) return connectorDenied;
+            if (GuardAdHocDefinition(request.Definition, store, auth) is { } denied) return denied;
             try { return Results.Ok(xlsx.Preview(request.Definition, Math.Clamp(request.Limit, 1, 200), request.Params)); }
-            catch (Exception ex) { return Results.BadRequest(new { error = ex.Message }); }
+            catch (Exception ex) { return Results.BadRequest(new { error = ApiError.Safe(ex) }); }
         });
 
-        api.MapPost("/datasources/{id}/preview", async (string id, int? limit, HttpRequest request, ReportStore store, XlsxService xlsx) =>
+        api.MapPost("/datasources/{id}/preview", async (string id, int? limit, HttpRequest request, ReportStore store,
+            XlsxService xlsx, TenantAuthorization auth) =>
         {
             var source = store.DataSources.FirstOrDefault(d => d.Id == id);
             if (source is null) return Results.NotFound(new { error = "数据源不存在" });
+            if (auth.GuardDefinition(source) is { } denied) return denied;
 
             // The body is optional: callers that just want the defaults send no body at all.
             Dictionary<string, string>? parameters = null;
@@ -608,16 +713,17 @@ public static class ApiEndpoints
             }
 
             try { return Results.Ok(xlsx.Preview(source, Math.Clamp(limit ?? 30, 1, 200), parameters)); }
-            catch (Exception ex) { return Results.BadRequest(new { error = ex.Message }); }
+            catch (Exception ex) { return Results.BadRequest(new { error = ApiError.Safe(ex) }); }
         });
 
         api.MapPost("/datasources/export", (ExportRequest request, XlsxService xlsx, ReportStore store,
-            HttpContext http, ReportStudio.Security.RowSecurityContext security) =>
+            TenantAuthorization auth, ReportStudio.Features.FeatureFlagService features) =>
         {
             if (!TryExportFormat(request.Format, out var format, out var contentType, out var extension, out var error))
                 return Results.BadRequest(new { error });
 
-            ApplyStoredRowSecurity(request.Definition, store, http, security);
+            if (ConnectorGate.Guard(request.Definition, features) is { } connectorDenied) return connectorDenied;
+            if (GuardAdHocDefinition(request.Definition, store, auth) is { } denied) return denied;
             try
             {
                 var columnar = xlsx.ReadColumnar(request.Definition, request.Params);
@@ -632,12 +738,15 @@ public static class ApiEndpoints
             }
             catch (Exception ex)
             {
-                return Results.BadRequest(new { error = ex.Message });
+                return Results.BadRequest(new { error = ApiError.Safe(ex) });
             }
         });
 
-        api.MapPost("/uploads", async (HttpRequest request, AppPaths paths, IBlobStore blobs) =>
+        api.MapPost("/uploads", async (HttpRequest request, AppPaths paths, IBlobStore blobs,
+            TenantAuthorization auth) =>
         {
+            if (!auth.CanManageDatasources)
+                return auth.Forbidden("只有租户所有者可以上传数据文件。");
             if (!request.HasFormContentType) return Results.BadRequest(new { error = "需要上传文件" });
             var form = await request.ReadFormAsync();
             var file = form.Files.GetFile("file");
@@ -670,13 +779,14 @@ public static class ApiEndpoints
 
         // ------------------------------------------------------------ metrics
 
-        api.MapGet("/metrics", (ReportStore store) => Results.Ok(store.Metrics));
+        api.MapGet("/metrics", (ReportStore store, TenantAuthorization auth) =>
+            Results.Ok(auth.Filter(store.Metrics)));
 
-        api.MapGet("/metrics/values", (ReportStore store, MetricEngine engine) =>
+        api.MapGet("/metrics/values", (ReportStore store, MetricEngine engine, TenantAuthorization auth) =>
         {
             using var db = new DuckDbSession();
             var items = new List<MetricValueResponse>();
-            foreach (var metric in store.Metrics)
+            foreach (var metric in auth.Filter(store.Metrics))
             {
                 try
                 {
@@ -696,29 +806,35 @@ public static class ApiEndpoints
                     items.Add(new MetricValueResponse
                     {
                         Id = metric.Id,
-                        Error = ex.Message
+                        Error = ApiError.Safe(ex)
                     });
                 }
             }
             return Results.Ok(new { items, evaluatedAt = DateTime.Now });
         });
 
-        api.MapPost("/metrics", (MetricDefinition input, ReportStore store) =>
+        api.MapPost("/metrics", (MetricDefinition input, ReportStore store, TenantAuthorization auth) =>
         {
             if (!IdPattern.IsMatch(input.Id ?? ""))
                 return Results.BadRequest(new { error = "度量值 ID 只能包含字母、数字、下划线和短横线" });
             if (string.IsNullOrWhiteSpace(input.Name))
                 return Results.BadRequest(new { error = "请填写度量值名称" });
 
+            input.Project = ProjectDefaults.Normalize(input.Project);
+            if (auth.GuardWrite(store.FindDefinition(DefinitionKind.Metric, input.Id), input.Project, input.Folder)
+                is { } denied) return denied;
+
             if (input.IsSql)
             {
                 try { input.Sql = SqlGuard.Validate(input.Sql, $"度量值「{input.Name}」"); }
-                catch (Exception ex) { return Results.BadRequest(new { error = ex.Message }); }
+                catch (Exception ex) { return Results.BadRequest(new { error = ApiError.Safe(ex) }); }
                 input.SourceIds = NormalizeIds(input.SourceIds);
                 if (input.SourceIds.Count == 0 && !string.IsNullOrWhiteSpace(input.SourceId)) input.SourceIds.Add(input.SourceId.Trim());
                 if (input.SourceIds.Count == 0)
                     return Results.BadRequest(new { error = "SQL 度量值需要选择至少一个数据源" });
                 input.SourceIds = input.SourceIds.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+                foreach (var sourceId in input.SourceIds)
+                    if (GuardSourceReference(store, sourceId, auth) is { } sourceDenied) return sourceDenied;
                 input.Expression = null;
                 input.Filters = new List<FilterDefinition>();
             }
@@ -731,21 +847,36 @@ public static class ApiEndpoints
             {
                 if (string.IsNullOrWhiteSpace(input.SourceId))
                     return Results.BadRequest(new { error = "请选择数据源" });
+                if (GuardSourceReference(store, input.SourceId, auth) is { } sourceDenied) return sourceDenied;
                 if (string.IsNullOrWhiteSpace(input.Agg))
                     return Results.BadRequest(new { error = "请选择聚合方式" });
             }
 
-            input.Project = ProjectDefaults.Normalize(input.Project);
             input.Unit = string.IsNullOrWhiteSpace(input.Unit) ? null : input.Unit.Trim();
             store.Save(input);
             return Results.Ok(input);
         });
 
-        api.MapDelete("/metrics/{id}", (string id, ReportStore store) =>
-            store.DeleteMetric(id) ? Results.Ok(new { removed = 1 }) : Results.NotFound());
-
-        api.MapPost("/metrics/test", (MetricTestRequest request, ReportStore store, MetricEngine engine) =>
+        api.MapDelete("/metrics/{id}", (string id, ReportStore store, TenantAuthorization auth) =>
         {
+            var metric = store.FindDefinition(DefinitionKind.Metric, id);
+            if (metric is null) return Results.NotFound();
+            if (auth.GuardDefinition(metric) is { } denied) return denied;
+            return store.DeleteMetric(id) ? Results.Ok(new { removed = 1 }) : Results.NotFound();
+        });
+
+        api.MapPost("/metrics/test", (MetricTestRequest request, ReportStore store, MetricEngine engine,
+            TenantAuthorization auth) =>
+        {
+            var metric = request.Metric;
+            if (metric is not null)
+            {
+                if (auth.GuardWrite(store.FindDefinition(DefinitionKind.Metric, metric.Id),
+                        ProjectDefaults.Normalize(metric.Project), metric.Folder) is { } denied) return denied;
+                foreach (var sourceId in (metric.SourceIds ?? new List<string>())
+                             .Append(metric.SourceId ?? "").Where(id => !string.IsNullOrWhiteSpace(id)).Distinct())
+                    if (GuardSourceReference(store, sourceId, auth) is { } sourceDenied) return sourceDenied;
+            }
             try
             {
                 using var db = new DuckDbSession();
@@ -754,15 +885,15 @@ public static class ApiEndpoints
             }
             catch (Exception ex)
             {
-                return Results.BadRequest(new { error = ex.Message });
+                return Results.BadRequest(new { error = ApiError.Safe(ex) });
             }
         });
 
         // ------------------------------------------------------------ tables
 
-        api.MapGet("/tables", (ReportStore store) => Results.Ok(store.Tables));
+        api.MapGet("/tables", (ReportStore store, TenantAuthorization auth) => Results.Ok(auth.Filter(store.Tables)));
 
-        api.MapPost("/tables", (TableDefinition input, ReportStore store) =>
+        api.MapPost("/tables", (TableDefinition input, ReportStore store, TenantAuthorization auth) =>
         {
             var error = ValidateTable(input, store);
             if (error is not null) return Results.BadRequest(new { error });
@@ -770,6 +901,9 @@ public static class ApiEndpoints
             input.Id = input.Id.Trim();
             input.Name = input.Name.Trim();
             input.Project = ProjectDefaults.Normalize(input.Project);
+            if (auth.GuardWrite(store.FindDefinition(DefinitionKind.Table, input.Id), input.Project, input.Folder)
+                is { } denied) return denied;
+            if (GuardTableDraft(input, store, auth) is { } referenceDenied) return referenceDenied;
             input.Sql = string.IsNullOrWhiteSpace(input.Sql) ? null : input.Sql.Trim();
             input.SourceIds = NormalizeIds(input.SourceIds);
             input.GroupBy = input.IsSql || string.IsNullOrWhiteSpace(input.GroupBy) ? null : input.GroupBy.Trim();
@@ -838,11 +972,16 @@ public static class ApiEndpoints
             return Results.Ok(input);
         });
 
-        api.MapDelete("/tables/{id}", (string id, ReportStore store) =>
-            store.DeleteTable(id) ? Results.Ok(new { removed = 1 }) : Results.NotFound());
+        api.MapDelete("/tables/{id}", (string id, ReportStore store, TenantAuthorization auth) =>
+        {
+            var table = store.FindDefinition(DefinitionKind.Table, id);
+            if (table is null) return Results.NotFound();
+            if (auth.GuardDefinition(table) is { } denied) return denied;
+            return store.DeleteTable(id) ? Results.Ok(new { removed = 1 }) : Results.NotFound();
+        });
 
         api.MapPost("/sources/columns", (SourceColumnsRequest request, ReportStore store, XlsxService xlsx,
-            TableEngine engine) =>
+            TableEngine engine, TenantAuthorization auth) =>
         {
             var id = (request.Id ?? "").Trim();
             if (id.Length == 0) return Results.BadRequest(new { error = "缺少来源 ID" });
@@ -856,6 +995,7 @@ public static class ApiEndpoints
                     var definition = store.Tables.FirstOrDefault(t =>
                                          string.Equals(t.Id, id, StringComparison.OrdinalIgnoreCase))
                                      ?? throw new InvalidOperationException($"表格不存在：{id}");
+                    if (auth.GuardDefinition(definition) is { } tableDenied) return tableDenied;
                     using var db = new DuckDbSession();
                     var table = engine.BuildColumnar(definition, db, request.Params);
                     columns = table.Columns;
@@ -866,6 +1006,7 @@ public static class ApiEndpoints
                     var source = store.DataSources.FirstOrDefault(d =>
                                      string.Equals(d.Id, id, StringComparison.OrdinalIgnoreCase))
                                  ?? throw new InvalidOperationException($"数据源不存在：{id}");
+                    if (auth.GuardDefinition(source) is { } sourceDenied) return sourceDenied;
                     var table = xlsx.ReadColumnar(source, request.Params);
                     columns = table.Columns;
                     rowCount = table.RowCount;
@@ -879,14 +1020,16 @@ public static class ApiEndpoints
             }
             catch (Exception ex)
             {
-                return Results.BadRequest(new { error = ex.Message });
+                return Results.BadRequest(new { error = ApiError.Safe(ex) });
             }
         });
 
-        api.MapPost("/tables/export", (TableExportRequest request, TableEngine engine) =>
+        api.MapPost("/tables/export", (TableExportRequest request, TableEngine engine, ReportStore store,
+            TenantAuthorization auth) =>
         {
             if (!TryExportFormat(request.Format, out var format, out var contentType, out var extension, out var error))
                 return Results.BadRequest(new { error });
+            if (GuardTableDraft(request.Table, store, auth) is { } denied) return denied;
 
             try
             {
@@ -907,8 +1050,10 @@ public static class ApiEndpoints
             }
         });
 
-        api.MapPost("/tables/plan", (TableTestRequest request, TableEngine engine) =>
+        api.MapPost("/tables/plan", (TableTestRequest request, TableEngine engine, ReportStore store,
+            TenantAuthorization auth) =>
         {
+            if (GuardTableDraft(request.Table, store, auth) is { } denied) return denied;
             try
             {
                 return Results.Ok(engine.DescribePlan(request.Table, request.Params));
@@ -919,8 +1064,10 @@ public static class ApiEndpoints
             }
         });
 
-        api.MapPost("/tables/test", (TableTestRequest request, TableEngine engine) =>
+        api.MapPost("/tables/test", (TableTestRequest request, TableEngine engine, ReportStore store,
+            TenantAuthorization auth) =>
         {
+            if (GuardTableDraft(request.Table, store, auth) is { } denied) return denied;
             try
             {
                 using var db = new DuckDbSession();
@@ -947,9 +1094,11 @@ public static class ApiEndpoints
 
         // ------------------------------------------------------------ templates
 
-        api.MapGet("/templates", (ReportStore store) => Results.Ok(store.Templates));
+        api.MapGet("/templates", (ReportStore store, TenantAuthorization auth) =>
+            Results.Ok(auth.Filter(store.Templates)));
 
-        api.MapPost("/templates/upload", async (HttpRequest request, ReportStore store, IBlobStore blobs) =>
+        api.MapPost("/templates/upload", async (HttpRequest request, ReportStore store, IBlobStore blobs,
+            TenantAuthorization auth) =>
         {
             if (!request.HasFormContentType) return Results.BadRequest(new { error = "需要上传文件" });
             var form = await request.ReadFormAsync();
@@ -978,11 +1127,19 @@ public static class ApiEndpoints
             var requestedName = (form["name"].ToString() ?? "").Trim();
             if (requestedName.Length > 0) name = SafeFileName(requestedName);
             var templateType = saveExt.TrimStart('.');
+            var templateProject = ProjectDefaults.Normalize(form["project"].ToString());
+            var templateFolder = ReportStore.NormalizeFolder(form["folder"].ToString());
+            if (auth.GuardWrite(null, templateProject, templateFolder) is { } denied)
+            {
+                try { File.Delete(dest); } catch { /* best effort */ }
+                return denied;
+            }
             var template = new TemplateDefinition
             {
                 Id = id,
                 Name = string.IsNullOrWhiteSpace(name) ? "未命名模板" : name,
-                Project = ProjectDefaults.Normalize(form["project"].ToString()),
+                Project = templateProject,
+                Folder = templateFolder,
                 FileName = fileName,
                 Size = file.Length,
                 Type = templateType,
@@ -992,37 +1149,44 @@ public static class ApiEndpoints
             return Results.Ok(template);
         });
 
-        api.MapPost("/templates/{id}", (string id, TemplateUpdateRequest input, ReportStore store) =>
+        api.MapPost("/templates/{id}", (string id, TemplateUpdateRequest input, ReportStore store,
+            TenantAuthorization auth) =>
         {
             var template = store.Templates.FirstOrDefault(t => t.Id == id);
             if (template is null) return Results.NotFound(new { error = "模板不存在" });
             if (input.Name is not null && string.IsNullOrWhiteSpace(input.Name))
                 return Results.BadRequest(new { error = "请填写模板名称" });
 
+            var targetProject = input.Project is not null ? ProjectDefaults.Normalize(input.Project) : template.Project;
+            if (auth.GuardWrite(template, targetProject, template.Folder) is { } denied) return denied;
             if (input.Name is not null) template.Name = SafeFileName(input.Name.Trim());
-            if (input.Project is not null) template.Project = ProjectDefaults.Normalize(input.Project);
+            if (input.Project is not null) template.Project = targetProject;
             store.Save(template);
             return Results.Ok(template);
         });
 
-        api.MapDelete("/templates/{id}", (string id, ReportStore store, IBlobStore blobs) =>
+        api.MapDelete("/templates/{id}", (string id, ReportStore store, IBlobStore blobs,
+            TenantAuthorization auth) =>
         {
             var template = store.Templates.FirstOrDefault(t => t.Id == id);
             if (template is null) return Results.NotFound();
+            if (auth.GuardDefinition(template) is { } denied) return denied;
             store.DeleteTemplate(template.Id);
             blobs.Delete(BlobArea.Template, template.FileName);
             return Results.Ok(new { removed = 1 });
         });
 
-        api.MapPost("/templates/{id}/scan", (string id, ReportStore store, IBlobStore blobs, TemplateScanner scanner) =>
+        api.MapPost("/templates/{id}/scan", (string id, ReportStore store, IBlobStore blobs, TemplateScanner scanner,
+            TenantAuthorization auth) =>
         {
             var template = store.Templates.FirstOrDefault(t => t.Id == id);
             if (template is null) return Results.NotFound(new { error = "模板不存在" });
+            if (auth.GuardDefinition(template) is { } denied) return denied;
             var ext = Path.GetExtension(template.FileName).ToLowerInvariant();
             if (ext == ".docx")
             {
                 try { return Results.Ok(scanner.Scan(blobs.LocalPath(BlobArea.Template, template.FileName))); }
-                catch (Exception ex) { return Results.BadRequest(new { error = $"模板解析失败：{ex.Message}" }); }
+                catch (Exception ex) { return Results.BadRequest(new { error = $"模板解析失败：{ApiError.Safe(ex)}" }); }
             }
             if (ext == ".html" || ext == ".htm")
             {
@@ -1035,7 +1199,7 @@ public static class ApiEndpoints
                         tags.Add(m.Groups[1].Value.Trim());
                     return Results.Ok(new { tags = tags.Distinct().ToList(), note = "HTML 模板占位符扫描（简单模式）" });
                 }
-                catch (Exception ex) { return Results.BadRequest(new { error = $"模板解析失败：{ex.Message}" }); }
+                catch (Exception ex) { return Results.BadRequest(new { error = $"模板解析失败：{ApiError.Safe(ex)}" }); }
             }
             if (ext == ".pptx")
             {
@@ -1059,15 +1223,17 @@ public static class ApiEndpoints
                     }
                     return Results.Ok(new { tags = tags.ToList(), note = "PPTX 模板占位符扫描（简单模式）" });
                 }
-                catch (Exception ex) { return Results.BadRequest(new { error = $"模板解析失败：{ex.Message}" }); }
+                catch (Exception ex) { return Results.BadRequest(new { error = $"模板解析失败：{ApiError.Safe(ex)}" }); }
             }
             return Results.BadRequest(new { error = "不支持扫描该模板类型" });
         });
 
-        api.MapGet("/templates/{id}/download", (string id, ReportStore store, IBlobStore blobs) =>
+        api.MapGet("/templates/{id}/download", (string id, ReportStore store, IBlobStore blobs,
+            TenantAuthorization auth) =>
         {
             var template = store.Templates.FirstOrDefault(t => t.Id == id);
             if (template is null) return Results.NotFound();
+            if (auth.GuardDefinition(template) is { } denied) return denied;
             if (!blobs.Exists(BlobArea.Template, template.FileName)) return Results.NotFound();
             var ext = Path.GetExtension(template.FileName).ToLowerInvariant();
             var (contentType, dlExt) = ext switch
@@ -1082,12 +1248,25 @@ public static class ApiEndpoints
         // ------------------------------------------------------------ reports
 
         api.MapGet("/reports", (TenantContext context, FileLinkService links, IConfiguration config,
-            ReportStudio.Security.RowSecurityContext security) =>
+            ReportStudio.Security.RowSecurityContext security, TenantAuthorization auth) =>
         {
             var paths = context.Paths;
             if (!Directory.Exists(paths.ReportsDir)) return Results.Ok(Array.Empty<object>());
             var minutes = Math.Clamp(config.GetValue("Files:UrlTtlMinutes", 60), 1, 24 * 60);
             var allowedReports = JobApi.ReportFilesFor(security, context.Jobs);
+            if (auth.HasProjectRestrictions)
+            {
+                // Project-scoped members only see outputs of jobs inside their scopes.
+                var visible = context.Jobs.List(200)
+                    .Where(job => security.CanSeeScope(job.RowSecurityRole) &&
+                                  JobApi.CanAccessJob(job, context.Store, auth))
+                    .SelectMany(job => new[] { job.DocxFile, job.PdfFile, job.HtmlFile, job.PptxFile })
+                    .Where(file => !string.IsNullOrWhiteSpace(file))
+                    .Select(file => file!)
+                    .ToHashSet(StringComparer.OrdinalIgnoreCase);
+                if (allowedReports is null) allowedReports = visible;
+                else allowedReports.IntersectWith(visible);
+            }
             var files = Directory.EnumerateFiles(paths.ReportsDir)
                 .Where(f => f.EndsWith(".docx", StringComparison.OrdinalIgnoreCase) || f.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase) || f.EndsWith(".html", StringComparison.OrdinalIgnoreCase) || f.EndsWith(".htm", StringComparison.OrdinalIgnoreCase) || f.EndsWith(".pptx", StringComparison.OrdinalIgnoreCase))
                 .Where(f => allowedReports is null || allowedReports.Contains(Path.GetFileName(f)))
@@ -1208,7 +1387,7 @@ public static class ApiEndpoints
             string.Equals(parameter.OptionsSource, "datasource", StringComparison.OrdinalIgnoreCase))
         {
             try { options = resolver.Resolve(parameter); }
-            catch (Exception ex) { error = ex.Message; }
+            catch (Exception ex) { error = ApiError.Safe(ex); }
         }
 
         var defaultValue = parameter.DefaultValue;
@@ -1274,7 +1453,7 @@ public static class ApiEndpoints
         if (input.IsSql)
         {
             try { SqlGuard.Validate(input.Sql, $"表格「{input.Name}」"); }
-            catch (Exception ex) { return ex.Message; }
+            catch (Exception ex) { return ApiError.Safe(ex); }
 
             var ids = NormalizeIds(input.SourceIds);
             if (ids.Count == 0 && !string.IsNullOrWhiteSpace(input.SourceId)) ids.Add(input.SourceId.Trim());
@@ -1309,7 +1488,7 @@ public static class ApiEndpoints
                 if (cell.Expression is not null)
                 {
                     try { SqlGuard.ValidateExpression(cell.Expression, $"汇总行列「{cell.Name}」"); }
-                    catch (Exception ex) { return ex.Message; }
+                    catch (Exception ex) { return ApiError.Safe(ex); }
                 }
                 if (cell.Text is { Length: > 100 }) return $"汇总行列「{cell.Name}」的文本太长（最多 100 个字符）";
             }
@@ -1499,7 +1678,7 @@ public static class ApiEndpoints
             if (!string.IsNullOrWhiteSpace(input.CustomSql))
             {
                 try { SqlGuard.ValidateScript(input.CustomSql, $"数据源「{input.Name}」的 SQL"); }
-                catch (Exception ex) { return ex.Message; }
+                catch (Exception ex) { return ApiError.Safe(ex); }
                 return null;
             }
 
@@ -1533,7 +1712,7 @@ public static class ApiEndpoints
                 if (string.IsNullOrWhiteSpace(input.FilePath)) return "请选择 SQLite 数据库文件";
                 string dbPath;
                 try { dbPath = paths.Resolve(input.FilePath); }
-                catch (Exception ex) { return ex.Message; }
+                catch (Exception ex) { return ApiError.Safe(ex); }
                 if (!File.Exists(dbPath)) return $"文件不存在：{input.FilePath}";
                 var ext = Path.GetExtension(dbPath);
                 if (!ext.Equals(".db", StringComparison.OrdinalIgnoreCase) &&
@@ -1542,15 +1721,14 @@ public static class ApiEndpoints
                     return "SQLite 数据库仅支持 .db / .sqlite / .sqlite3 文件";
             }
         }
-        else if (type == "mysql")
+        else if (ReportStudio.Data.Providers.DataSourceProviders.FindDatabase(type) is { } databaseProvider)
         {
+            // MySQL / PostgreSQL and the enterprise connector pack: a shared connection or an
+            // inline connection string is required.
             if (sharedConnection is null && string.IsNullOrWhiteSpace(input.ConnectionString))
-                return "请填写 MySQL 连接字符串";
-        }
-        else if (type == "postgres")
-        {
-            if (sharedConnection is null && string.IsNullOrWhiteSpace(input.ConnectionString))
-                return "请填写 PostgreSQL 连接字符串";
+                return type == "mysql" ? "请填写 MySQL 连接字符串"
+                    : type == "postgres" ? "请填写 PostgreSQL 连接字符串"
+                    : $"请填写 {databaseProvider.DisplayName} 连接字符串";
         }
         else
         {
@@ -1561,7 +1739,7 @@ public static class ApiEndpoints
             {
                 string filePath;
                 try { filePath = paths.Resolve(file); }
-                catch (Exception ex) { return ex.Message; }
+                catch (Exception ex) { return ApiError.Safe(ex); }
                 if (!File.Exists(filePath)) return $"文件不存在：{file}";
                 if (!string.Equals(Path.GetExtension(filePath), ".xlsx", StringComparison.OrdinalIgnoreCase) &&
                     !string.Equals(Path.GetExtension(filePath), ".xlsm", StringComparison.OrdinalIgnoreCase))
@@ -1576,7 +1754,7 @@ public static class ApiEndpoints
         if (!string.IsNullOrWhiteSpace(input.DbSql))
         {
             try { SqlGuard.Validate(input.DbSql, "数据源查询 SQL"); }
-            catch (Exception ex) { return ex.Message; }
+            catch (Exception ex) { return ApiError.Safe(ex); }
         }
         return null;
     }
@@ -1607,7 +1785,7 @@ public static class ApiEndpoints
                 if (input.FilePath.Length == 0) return "请选择 SQLite 数据库文件或填写连接字符串";
                 string dbPath;
                 try { dbPath = paths.Resolve(input.FilePath); }
-                catch (Exception ex) { return ex.Message; }
+                catch (Exception ex) { return ApiError.Safe(ex); }
                 if (!File.Exists(dbPath)) return $"文件不存在：{input.FilePath}";
                 var ext = Path.GetExtension(dbPath);
                 if (!ext.Equals(".db", StringComparison.OrdinalIgnoreCase) &&
@@ -1715,30 +1893,83 @@ public static class ApiEndpoints
         }
     }
 
-    /// <summary>Owner / platform administrator / system API key: may edit a datasource's RLS rules.</summary>
-    private static bool CanManageTenantData(HttpContext http, ReportStudio.Security.RowSecurityContext security) =>
-        security.IsSystem || TenantAccess.CanManage(http, security.Role);
-
     /// <summary>
-    /// Datasource preview / export accept an unsaved definition from the client. Callers that may
-    /// not edit RLS get the stored rules back, so removing them in the request cannot widen
-    /// visibility (tenant-defined roles are deny-by-default when no stored rule covers them).
+    /// Datasource preview / export / inspect / test accept an unsaved definition from the client.
+    /// A caller that may not manage datasources can only run them against a datasource that already
+    /// exists, with the stored connection, files and row-security rules applied — otherwise a
+    /// definition pointing at the same connection would read every row. Returns a 403 result when
+    /// the caller is not allowed to run the definition at all.
     /// </summary>
-    private static void ApplyStoredRowSecurity(DataSourceDefinition definition, ReportStore store,
-        HttpContext http, ReportStudio.Security.RowSecurityContext security)
+    private static IResult? GuardAdHocDefinition(DataSourceDefinition? definition, ReportStore store,
+        TenantAuthorization auth)
     {
-        if (CanManageTenantData(http, security)) return;
-        var id = (definition.Id ?? "").Trim();
-        var stored = store.DataSources.FirstOrDefault(d =>
-            string.Equals(d.Id, id, StringComparison.OrdinalIgnoreCase));
-        definition.RowSecurity = stored?.RowSecurity?
-            .Select(rule => new RowSecurityRule
+        if (definition is null) return null;
+        if (!auth.CanManageTenant)
+        {
+            var stored = store.DataSources.FirstOrDefault(d =>
+                string.Equals(d.Id, (definition.Id ?? "").Trim(), StringComparison.OrdinalIgnoreCase));
+            if (stored is null)
+                return auth.Forbidden("只有租户所有者可以预览、导出或测试未保存的数据源。");
+            if (auth.GuardDefinition(stored) is { } storedDenied) return storedDenied;
+            if (auth.GuardAccess(definition.Project, definition.Folder) is { } targetDenied) return targetDenied;
+            TenantDataAccess.RestoreProtectedFields(definition, stored,
+                restoreConnection: !auth.CanManageDatasources);
+        }
+        return null;
+    }
+
+    private static DataSourceDefinition? FindSource(ReportStore store, string? idOrName)
+    {
+        var key = (idOrName ?? "").Trim();
+        if (key.Length == 0) return null;
+        return store.DataSources.FirstOrDefault(source =>
+            string.Equals(source.Id, key, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(source.Name, key, StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>A restricted member may only reference definitions inside its project / folder scopes.</summary>
+    private static IResult? GuardSourceReference(ReportStore store, string? sourceId, TenantAuthorization auth)
+    {
+        if (!auth.HasProjectRestrictions || string.IsNullOrWhiteSpace(sourceId)) return null;
+        var source = FindSource(store, sourceId);
+        return source is null
+            ? null
+            : auth.GuardDefinition(source, "无权引用该项目或文件夹中的数据源。");
+    }
+
+    private static IResult? GuardTableDraft(TableDefinition? table, ReportStore store, TenantAuthorization auth)
+    {
+        if (table is null) return null;
+        if (auth.GuardWrite(store.FindDefinition(DefinitionKind.Table, table.Id),
+                ProjectDefaults.Normalize(table.Project), table.Folder) is { } denied) return denied;
+        if (!auth.HasProjectRestrictions) return null;
+
+        if (table.IsSql)
+        {
+            foreach (var sourceId in table.SourceIds ?? new List<string>())
+                if (GuardSourceReference(store, sourceId, auth) is { } sourceDenied) return sourceDenied;
+            return null;
+        }
+
+        var refs = new List<(string? Kind, string? Id)> { (table.SourceKind, table.SourceId) };
+        foreach (var join in table.Joins ?? new List<TableJoin>()) refs.Add((join.Kind, join.SourceId));
+        foreach (var (kind, id) in refs)
+        {
+            if (string.IsNullOrWhiteSpace(id)) continue;
+            if (IsTableKind(kind))
             {
-                Name = rule.Name,
-                Clause = rule.Clause,
-                Roles = (rule.Roles ?? new List<string>()).ToList()
-            })
-            .ToList() ?? new List<RowSecurityRule>();
+                var referenced = store.Tables.FirstOrDefault(item =>
+                    string.Equals(item.Id, id, StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(item.Name, id, StringComparison.OrdinalIgnoreCase));
+                if (referenced is not null && auth.GuardDefinition(referenced, "无权引用该项目或文件夹中的表格。") is { } tableDenied)
+                    return tableDenied;
+            }
+            else if (GuardSourceReference(store, id, auth) is { } sourceDenied)
+            {
+                return sourceDenied;
+            }
+        }
+        return null;
     }
 
     public static string SafeFileName(string? name)

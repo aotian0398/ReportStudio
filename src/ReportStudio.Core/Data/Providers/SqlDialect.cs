@@ -35,6 +35,15 @@ public interface ISqlDialect
     /// portable way to express it (the filter then stays in the in-memory pass).
     /// </summary>
     string? LikeExpression(string quotedColumn, string value, LikeMode mode);
+
+    /// <summary>Target type for casting a value to text in pushed-down SQL (e.g. VARCHAR / CHAR / String).</summary>
+    string TextType => "VARCHAR";
+
+    /// <summary>Target type for casting a value to floating point in pushed-down SQL (DOUBLE / FLOAT / …).</summary>
+    string DoubleType => "DOUBLE";
+
+    /// <summary>Separator between a derived table and its alias: <c>" AS "</c>, or <c>" "</c> on Oracle.</summary>
+    string TableAliasSeparator => " AS ";
 }
 
 /// <summary>
@@ -46,6 +55,10 @@ public class AnsiSqlDialect : ISqlDialect
     public AnsiSqlDialect(string id) => Id = id;
 
     public string Id { get; }
+
+    public virtual string TextType => "VARCHAR";
+    public virtual string DoubleType => "DOUBLE";
+    public virtual string TableAliasSeparator => " AS ";
 
     public virtual string QuoteIdentifier(string name) =>
         "\"" + (name ?? "").Replace("\"", "\"\"") + "\"";
@@ -61,7 +74,7 @@ public class AnsiSqlDialect : ISqlDialect
     }
 
     public virtual string ApplyLimit(string sql, int limit) =>
-        $"SELECT * FROM ({sql}) AS __rs_limited LIMIT {limit}";
+        $"SELECT * FROM ({sql}){TableAliasSeparator}__rs_limited LIMIT {limit}";
 
     public virtual string ListTablesSql =>
         "SELECT table_name FROM information_schema.tables " +
@@ -83,12 +96,18 @@ public class AnsiSqlDialect : ISqlDialect
     }
 }
 
-/// <summary>MySQL / MariaDB: backtick identifiers.</summary>
-public sealed class MySqlDialect : AnsiSqlDialect
+/// <summary>MySQL / MariaDB: backtick identifiers. MySQL-protocol databases reuse it with their own id.</summary>
+public class MySqlDialect : AnsiSqlDialect
 {
-    public MySqlDialect() : base("mysql")
+    public MySqlDialect() : this("mysql")
     {
     }
+
+    protected MySqlDialect(string id) : base(id)
+    {
+    }
+
+    public override string TextType => "CHAR";
 
     public override string QuoteIdentifier(string name) =>
         "`" + (name ?? "").Replace("`", "``") + "`";

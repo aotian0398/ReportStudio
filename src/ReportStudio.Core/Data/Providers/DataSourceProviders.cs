@@ -14,15 +14,22 @@ namespace ReportStudio.Data.Providers;
 public static class DataSourceProviders
 {
     private static readonly object Gate = new();
-    private static readonly List<IDataSourceProvider> Items = new()
+    private static readonly List<IDataSourceProvider> Items = CreateItems();
+
+    private static List<IDataSourceProvider> CreateItems()
     {
-        new SimpleProvider("excel", "Excel 工作簿", "file", "xlsx", "xlsm", "file", "upload"),
-        new SqliteProvider(),
-        new MySqlProvider(),
-        new PostgresProvider(),
-        new SimpleProvider("derived", "派生数据源（SQL）", "computed", "source", "datasource", "sqlscript"),
-        new SimpleProvider("inline", "手填表格", "computed", "manual", "handwritten", "rows", "手填")
-    };
+        var items = new List<IDataSourceProvider>
+        {
+            new SimpleProvider("excel", "Excel 工作簿", "file", "xlsx", "xlsm", "file", "upload"),
+            new SqliteProvider(),
+            new MySqlProvider(),
+            new PostgresProvider()
+        };
+        items.AddRange(EnterpriseConnectors.Create());
+        items.Add(new SimpleProvider("derived", "派生数据源（SQL）", "computed", "source", "datasource", "sqlscript"));
+        items.Add(new SimpleProvider("inline", "手填表格", "computed", "manual", "handwritten", "rows", "手填"));
+        return items;
+    }
 
     /// <summary>Every known provider, in UI order.</summary>
     public static IReadOnlyList<IDataSourceProvider> All
@@ -78,6 +85,13 @@ public static class DataSourceProviders
     public static IDatabaseProvider? FindDatabase(string? type) => Find(type) as IDatabaseProvider;
 
     public static bool IsDatabase(string? type) => FindDatabase(type) is not null;
+
+    /// <summary>True when the type belongs to the enterprise connector pack (gated by connectors.enterprise).</summary>
+    public static bool IsEnterprise(string? type) => FindDatabase(type)?.Capabilities.Enterprise == true;
+
+    /// <summary>True when a canonical provider id is one of the built-in enterprise connectors.</summary>
+    public static bool IsEnterpriseId(string? id) =>
+        EnterpriseConnectors.Ids.Contains((id ?? "").Trim(), StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Dialect of a type; ANSI when the type is not a database.</summary>
     public static ISqlDialect DialectFor(string? type) =>

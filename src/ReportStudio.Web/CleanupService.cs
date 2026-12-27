@@ -90,6 +90,21 @@ public sealed class CleanupService : BackgroundService
                     tenant.Id, reports, uploads.Removed, uploads.Kept, temp, extracts, extractTemp, extractSpill, jobs, snapshots);
             }
         }
+
+        // DuckDB spill files of the process-wide temp directory, left behind by a crashed query.
+        var spillDirectory = _config["DuckDb:TempDirectory"];
+        if (string.IsNullOrWhiteSpace(spillDirectory))
+        {
+            var root = Path.GetDirectoryName(_registry.SystemDir);
+            if (!string.IsNullOrWhiteSpace(root)) spillDirectory = Path.Combine(root, "tmp", "duckdb");
+        }
+
+        if (!string.IsNullOrWhiteSpace(spillDirectory))
+        {
+            var spill = PurgeDirectory(spillDirectory, now.AddHours(-tempHours), recursive: true);
+            if (spill > 0)
+                _logger.LogInformation("Cleaned {Spill} DuckDB spill files in {Directory}", spill, spillDirectory);
+        }
     }
 
     /// <summary>Purges flat extract files and complete incremental part directories older than the cutoff.</summary>

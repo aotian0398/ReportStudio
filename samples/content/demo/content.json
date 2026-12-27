@@ -1,0 +1,69 @@
+{
+  "name": "demo",
+  "description": "最小可部署内容包：手填数据源 + 度量值 + 报告设计器。可先用 reportstudio-cli validate/lint 校验，再 deploy 到测试租户。",
+  "parameters": [
+    { "id": "p_demo_period", "name": "period", "type": "text", "defaultValue": "2026-12", "project": "示例内容包" }
+  ],
+  "datasources": [
+    {
+      "id": "ds_demo_inline",
+      "name": "渠道销售额（示例）",
+      "type": "inline",
+      "description": "content-as-code 示例手填表格",
+      "project": "示例内容包",
+      "folder": "示例",
+      "inlineColumns": [
+        { "name": "channel", "type": "Text" },
+        { "name": "amount", "type": "Number" }
+      ],
+      "inlineRows": [
+        ["直营", "128000"],
+        ["代理", "76000"],
+        ["电商", "54000"]
+      ]
+    }
+  ],
+  "metrics": [
+    {
+      "id": "m_demo_total",
+      "name": "示例销售总额",
+      "sourceId": "ds_demo_inline",
+      "agg": "sum",
+      "field": "amount",
+      "format": "#,##0",
+      "description": "按金额求和的示例度量",
+      "project": "示例内容包",
+      "folder": "示例"
+    }
+  ],
+  "dashboards": [
+    {
+      "id": "d_demo_sales",
+      "name": "示例销售看板",
+      "description": "content-as-code 示例报告",
+      "project": "示例内容包",
+      "folder": "示例",
+      "width": 800,
+      "height": 400,
+      "canvases": [
+        {
+          "id": "c_demo",
+          "name": "总览",
+          "isStart": true,
+          "cards": [
+            {
+              "id": "k_demo_metric",
+              "type": "metric",
+              "title": "销售总额",
+              "metricId": "m_demo_total",
+              "x": 20,
+              "y": 20,
+              "w": 340,
+              "h": 160
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

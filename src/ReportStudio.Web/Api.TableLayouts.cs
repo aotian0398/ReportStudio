@@ -3,6 +3,7 @@ using ReportStudio.Data;
 using ReportStudio.Models;
 using ReportStudio.Tables;
 using ReportStudio.Storage;
+using ReportStudio.Storage.Persistence;
 
 namespace ReportStudio;
 
@@ -23,9 +24,10 @@ public static class TableLayoutApi
     {
         var api = app.MapGroup("/api");
 
-        api.MapGet("/table-layouts", (ReportStore store) => Results.Ok(store.TableLayouts));
+        api.MapGet("/table-layouts", (ReportStore store, TenantAuthorization auth) =>
+            Results.Ok(auth.Filter(store.TableLayouts)));
 
-        api.MapPost("/table-layouts", (ReportTableLayout input, ReportStore store) =>
+        api.MapPost("/table-layouts", (ReportTableLayout input, ReportStore store, TenantAuthorization auth) =>
         {
             var error = Normalize(input);
             if (error is not null) return Results.BadRequest(new { error });
@@ -36,9 +38,19 @@ public static class TableLayoutApi
                 input.Id = input.Id.Trim();
             if (!IdPattern.IsMatch(input.Id))
                 return Results.BadRequest(new { error = "表格布局 ID 只能包含字母、数字、下划线和短横线（1-64 位）" });
+            if (auth.GuardWrite(store.FindDefinition(DefinitionKind.TableLayout, input.Id),
+                    input.Project, input.Folder) is { } denied) return denied;
             if (input.Version == 0 && store.TableLayouts.Any(item =>
                     string.Equals(item.Id, input.Id, StringComparison.OrdinalIgnoreCase)))
                 return Results.BadRequest(new { error = "表格布局 ID 已存在，请更换 ID" });
+            if (auth.HasProjectRestrictions && !string.IsNullOrWhiteSpace(input.TableId))
+            {
+                var bound = store.Tables.FirstOrDefault(item =>
+                    string.Equals(item.Id, input.TableId, StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(item.Name, input.TableId, StringComparison.OrdinalIgnoreCase));
+                if (bound is not null && auth.GuardDefinition(bound, "无权引用该项目或文件夹中的表格。") is { } tableDenied)
+                    return tableDenied;
+            }
 
             try
             {
@@ -46,23 +58,32 @@ public static class TableLayoutApi
             }
             catch (InvalidOperationException ex)
             {
-                return Results.BadRequest(new { error = ex.Message });
+                return Results.BadRequest(new { error = ApiError.Safe(ex) });
             }
         });
 
-        api.MapDelete("/table-layouts/{id}", (string id, ReportStore store) =>
-            store.DeleteTableLayout(id) ? Results.Ok(new { removed = 1 }) : Results.NotFound());
+        api.MapDelete("/table-layouts/{id}", (string id, ReportStore store, TenantAuthorization auth) =>
+        {
+            var layout = store.FindDefinition(DefinitionKind.TableLayout, id);
+            if (layout is null) return Results.NotFound();
+            if (auth.GuardDefinition(layout) is { } denied) return denied;
+            return store.DeleteTableLayout(id) ? Results.Ok(new { removed = 1 }) : Results.NotFound();
+        });
 
-        api.MapGet("/table-layouts/{id}/export", (string id, string? format, ReportStore store, TableEngine tables) =>
+        api.MapGet("/table-layouts/{id}/export", (string id, string? format, ReportStore store, TableEngine tables,
+            TenantAuthorization auth) =>
         {
             var layout = store.TableLayouts.FirstOrDefault(item =>
                 string.Equals(item.Id, id, StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(item.Name, id, StringComparison.OrdinalIgnoreCase));
             if (layout is null) return Results.NotFound(new { error = "表格布局不存在" });
+            if (auth.GuardDefinition(layout) is { } denied) return denied;
             var definition = store.Tables.FirstOrDefault(item =>
                 string.Equals(item.Id, layout.TableId, StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(item.Name, layout.TableId, StringComparison.OrdinalIgnoreCase));
             if (definition is null) return Results.BadRequest(new { error = "布局绑定的数据表格不存在" });
+            if (auth.GuardDefinition(definition, "无权引用该项目或文件夹中的表格。") is { } tableDenied)
+                return tableDenied;
 
             var kind = (format ?? "xlsx").Trim().ToLowerInvariant();
             if (kind is not ("xlsx" or "docx" or "html"))
@@ -91,18 +112,23 @@ public static class TableLayoutApi
             }
         });
 
-        api.MapPost("/table-layouts/preview", (TableLayoutPreviewRequest request, ReportStore store, TableEngine tables) =>
+        api.MapPost("/table-layouts/preview", (TableLayoutPreviewRequest request, ReportStore store, TableEngine tables,
+            TenantAuthorization auth) =>
         {
             var layout = request.Layout ?? new ReportTableLayout();
             var error = Normalize(layout, forPreview: true);
             if (error is not null) return Results.BadRequest(new { error });
             if (string.IsNullOrWhiteSpace(layout.TableId))
                 return Results.BadRequest(new { error = "请选择数据表格" });
+            if (auth.GuardWrite(store.FindDefinition(DefinitionKind.TableLayout, layout.Id),
+                    layout.Project, layout.Folder) is { } denied) return denied;
             var definition = store.Tables.FirstOrDefault(item =>
                 string.Equals(item.Id, layout.TableId, StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(item.Name, layout.TableId, StringComparison.OrdinalIgnoreCase));
             if (definition is null)
                 return Results.BadRequest(new { error = $"表格不存在：{layout.TableId}" });
+            if (auth.GuardDefinition(definition, "无权引用该项目或文件夹中的表格。") is { } tableDenied)
+                return tableDenied;
 
             try
             {

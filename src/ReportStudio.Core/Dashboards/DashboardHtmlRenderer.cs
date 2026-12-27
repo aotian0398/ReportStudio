@@ -360,7 +360,7 @@ public static class DashboardHtmlRenderer
         if (width < 60 || height < 50)
             return "<div class=\"card-empty\">卡片太小</div>";
 
-        var type = (card.ChartType ?? "bar").ToLowerInvariant();
+        var type = ReportStudio.Charts.ChartRegistry.Normalize(card.ChartType);
         var multi = HasMultipleSeries(data);
         return type switch
         {

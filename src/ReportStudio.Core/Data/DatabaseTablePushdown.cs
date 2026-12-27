@@ -121,7 +121,7 @@ internal static class DatabaseTablePushdown
         var body = sourceSql.Trim().TrimEnd(';');
         var sql = new System.Text.StringBuilder();
         sql.Append("SELECT ").Append(string.Join(", ", select));
-        sql.Append(" FROM (").Append(body).Append(") AS __rs_src");
+        sql.Append(" FROM (").Append(body).Append(')').Append(dialect.TableAliasSeparator).Append("__rs_src");
         if (!string.IsNullOrWhiteSpace(where)) sql.Append(" WHERE ").Append(where);
         if (definition.IsGrouped)
             sql.Append(" GROUP BY ").Append(AliasColumn(source, TryResolveField(source, known, definition.GroupBy, out var gf, out _) ? gf : ""));
@@ -181,8 +181,7 @@ internal static class DatabaseTablePushdown
     private static string AliasColumn(DataSourceDefinition source, string field) =>
         "__rs_src." + DataSourceProviders.DialectFor(source.Type).QuoteIdentifier(field);
 
-    private static string TextCast(ISqlDialect dialect) =>
-        string.Equals(dialect.Id, "mysql", StringComparison.OrdinalIgnoreCase) ? "CHAR" : "VARCHAR";
+    private static string TextCast(ISqlDialect dialect) => dialect.TextType;
 
     private static string? AggregateSql(string agg, string? field, string? condition)
     {

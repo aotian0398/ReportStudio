@@ -347,6 +347,9 @@ public sealed class TenantRegistry
             var resolved = ResolveRole(tenant, role ?? TenantRoles.Member);
             if (resolved is null) return false;
             member.Role = resolved;
+            // Owners are never restricted; drop stale project/folder scopes when promoted.
+            if (string.Equals(resolved, TenantRoles.Owner, StringComparison.OrdinalIgnoreCase))
+                tenant.ProjectGrants?.RemoveAll(g => string.Equals(g.UserId, userId, StringComparison.Ordinal));
             _repository.Save(tenant!);
             return true;
         }
@@ -359,7 +362,11 @@ public sealed class TenantRegistry
             var tenant = _tenants.FirstOrDefault(t => string.Equals(t.Id, tenantId, StringComparison.OrdinalIgnoreCase));
             if (tenant is null) return false;
             var removed = tenant.Members.RemoveAll(m => string.Equals(m.UserId, userId, StringComparison.Ordinal)) > 0;
-            if (removed) _repository.Save(tenant);
+            if (removed)
+            {
+                tenant.ProjectGrants?.RemoveAll(g => string.Equals(g.UserId, userId, StringComparison.Ordinal));
+                _repository.Save(tenant);
+            }
             return removed;
         }
     }
@@ -371,6 +378,184 @@ public sealed class TenantRegistry
             var tenant = _tenants.FirstOrDefault(t => string.Equals(t.Id, tenantId, StringComparison.OrdinalIgnoreCase));
             return tenant?.Members.Count(m => string.Equals(m.Role, TenantRoles.Owner, StringComparison.OrdinalIgnoreCase)) ?? 0;
         }
+    }
+
+    // ---------------------------------------------------------------- project / folder grants
+
+    /// <summary>Project/folder scopes configured for one member (empty = unrestricted).</summary>
+    public IReadOnlyList<TenantProjectScope> GrantsFor(string tenantId, string? userId)
+    {
+        if (string.IsNullOrWhiteSpace(userId)) return Array.Empty<TenantProjectScope>();
+        lock (_gate)
+        {
+            var tenant = _tenants.FirstOrDefault(t => string.Equals(t.Id, tenantId, StringComparison.OrdinalIgnoreCase));
+            var grant = tenant?.ProjectGrants?.FirstOrDefault(g =>
+                string.Equals(g.UserId, userId, StringComparison.Ordinal));
+            return grant?.Scopes?.ToList() ?? new List<TenantProjectScope>();
+        }
+    }
+
+    /// <summary>
+    /// Replaces the project/folder scopes of one member. An empty list removes the restriction
+    /// (the member can access every project again). Returns false when the user is not a member.
+    /// </summary>
+    public bool SetGrants(string tenantId, string userId, IEnumerable<TenantProjectScope> scopes)
+    {
+        if (string.IsNullOrWhiteSpace(userId)) return false;
+        lock (_gate)
+        {
+            var tenant = _tenants.FirstOrDefault(t => string.Equals(t.Id, tenantId, StringComparison.OrdinalIgnoreCase));
+            if (tenant is null) return false;
+            if (!tenant.Members.Any(m => string.Equals(m.UserId, userId, StringComparison.Ordinal))) return false;
+
+            tenant.ProjectGrants ??= new List<TenantProjectGrant>();
+            tenant.ProjectGrants.RemoveAll(g => string.Equals(g.UserId, userId, StringComparison.Ordinal));
+
+            var normalized = scopes
+                .Where(scope => scope is not null)
+                .Select(scope => new TenantProjectScope
+                {
+                    Project = ReportStudio.Models.ProjectDefaults.Normalize(scope.Project),
+                    Folders = (scope.Folders ?? new List<string>())
+                        .Select(folder => ReportStudio.Storage.ReportStore.NormalizeFolder(folder) ?? "")
+                        .Distinct(StringComparer.OrdinalIgnoreCase)
+                        .ToList()
+                })
+                .GroupBy(scope => scope.Project, StringComparer.OrdinalIgnoreCase)
+                .Select(group => new TenantProjectScope
+                {
+                    Project = group.First().Project,
+                    // An empty folder list on any scope for a project grants the whole project.
+                    Folders = group.Any(scope => scope.Folders.Count == 0)
+                        ? new List<string>()
+                        : group.SelectMany(scope => scope.Folders).Distinct(StringComparer.OrdinalIgnoreCase).ToList()
+                })
+                .ToList();
+
+            if (normalized.Count > 0)
+                tenant.ProjectGrants.Add(new TenantProjectGrant { UserId = userId, Scopes = normalized });
+            _repository.Save(tenant);
+            return true;
+        }
+    }
+
+    // ---------------------------------------------------------------- notification subscriptions
+
+    public IReadOnlyList<ReportStudio.Notifications.NotificationSubscription> NotificationSubscriptionsFor(string tenantId)
+    {
+        lock (_gate)
+        {
+            var tenant = _tenants.FirstOrDefault(t => string.Equals(t.Id, tenantId, StringComparison.OrdinalIgnoreCase));
+            return tenant?.NotificationSubscriptions?.ToList() ?? new List<ReportStudio.Notifications.NotificationSubscription>();
+        }
+    }
+
+    /// <summary>Adds or replaces one notification subscription (blank id gets a generated one).</summary>
+    public ReportStudio.Notifications.NotificationSubscription? SaveNotificationSubscription(string tenantId,
+        ReportStudio.Notifications.NotificationSubscription subscription)
+    {
+        if (subscription is null) return null;
+        lock (_gate)
+        {
+            var tenant = _tenants.FirstOrDefault(t => string.Equals(t.Id, tenantId, StringComparison.OrdinalIgnoreCase));
+            if (tenant is null) return null;
+            tenant.NotificationSubscriptions ??= new List<ReportStudio.Notifications.NotificationSubscription>();
+            var id = string.IsNullOrWhiteSpace(subscription.Id)
+                ? "ntf_" + Guid.NewGuid().ToString("N")[..10]
+                : subscription.Id.Trim();
+            subscription.Id = id;
+            var index = tenant.NotificationSubscriptions.FindIndex(item =>
+                string.Equals(item.Id, id, StringComparison.OrdinalIgnoreCase));
+            if (index >= 0) tenant.NotificationSubscriptions[index] = subscription;
+            else tenant.NotificationSubscriptions.Add(subscription);
+            _repository.Save(tenant);
+            return subscription;
+        }
+    }
+
+    public bool DeleteNotificationSubscription(string tenantId, string id)
+    {
+        lock (_gate)
+        {
+            var tenant = _tenants.FirstOrDefault(t => string.Equals(t.Id, tenantId, StringComparison.OrdinalIgnoreCase));
+            if (tenant?.NotificationSubscriptions is null) return false;
+            var removed = tenant.NotificationSubscriptions.RemoveAll(item =>
+                string.Equals(item.Id, id, StringComparison.OrdinalIgnoreCase));
+            if (removed == 0) return false;
+            _repository.Save(tenant);
+            return true;
+        }
+    }
+
+    // ---------------------------------------------------------------- share / embed tokens
+
+    public IReadOnlyList<ShareToken> ShareTokensFor(string tenantId)
+    {
+        lock (_gate)
+        {
+            var tenant = _tenants.FirstOrDefault(t => string.Equals(t.Id, tenantId, StringComparison.OrdinalIgnoreCase));
+            return tenant?.ShareTokens?.ToList() ?? new List<ShareToken>();
+        }
+    }
+
+    public ShareToken? SaveShareToken(string tenantId, ShareToken token)
+    {
+        if (token is null) return null;
+        lock (_gate)
+        {
+            var tenant = _tenants.FirstOrDefault(t => string.Equals(t.Id, tenantId, StringComparison.OrdinalIgnoreCase));
+            if (tenant is null) return null;
+            tenant.ShareTokens ??= new List<ShareToken>();
+            if (string.IsNullOrWhiteSpace(token.Id))
+                token.Id = "shr_" + Guid.NewGuid().ToString("N")[..10];
+            var index = tenant.ShareTokens.FindIndex(item =>
+                string.Equals(item.Id, token.Id, StringComparison.OrdinalIgnoreCase));
+            if (index >= 0) tenant.ShareTokens[index] = token;
+            else tenant.ShareTokens.Add(token);
+            _repository.Save(tenant);
+            return token;
+        }
+    }
+
+    public bool RevokeShareToken(string tenantId, string id)
+    {
+        lock (_gate)
+        {
+            var tenant = _tenants.FirstOrDefault(t => string.Equals(t.Id, tenantId, StringComparison.OrdinalIgnoreCase));
+            var token = tenant?.ShareTokens?.FirstOrDefault(item =>
+                string.Equals(item.Id, id, StringComparison.OrdinalIgnoreCase));
+            if (token is null) return false;
+            if (token.RevokedAt is null)
+            {
+                token.RevokedAt = DateTime.Now;
+                _repository.Save(tenant!);
+            }
+            return true;
+        }
+    }
+
+    /// <summary>
+    /// Resolves a raw share token to its active tenant and token. Revoked, expired and unknown
+    /// tokens return null; tenants marked disabled are treated as unknown.
+    /// </summary>
+    public (Tenant Tenant, ShareToken Token)? ResolveShareToken(string? rawToken)
+    {
+        if (string.IsNullOrWhiteSpace(rawToken)) return null;
+        var hash = ShareTokenKeys.Hash(rawToken);
+        var now = DateTime.Now;
+        lock (_gate)
+        {
+            foreach (var tenant in _tenants)
+            {
+                if (tenant.Disabled) continue;
+                var token = tenant.ShareTokens?.FirstOrDefault(item =>
+                    !string.IsNullOrEmpty(item.TokenHash) &&
+                    CryptographicOperations.FixedTimeEquals(
+                        Encoding.UTF8.GetBytes(item.TokenHash), Encoding.UTF8.GetBytes(hash)));
+                if (token is not null && token.IsActive(now)) return (tenant, token);
+            }
+        }
+        return null;
     }
 
     public bool Rename(string tenantId, string name)
