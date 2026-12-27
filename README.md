@@ -482,11 +482,17 @@ docker compose up -d --build
 
 - **审计日志与版本历史**：每次保存 / 回滚会写入定义版本历史（每个定义保留最近 50 版）与租户审计日志（最多 5000 条，JSON 后端位于 `data/<租户>/definition-history.json`、`audit-log.json`，PostgreSQL 位于 `definition_history` / `audit_log` 表）。`GET /api/audit?limit=&kind=&entityId=` 仅所有者 / 平台管理员可读；`GET /api/definitions/{kind}/{id}/history` 与 `/history/{version}` 对租户成员开放（`body` 仅数据源管理权限返回）；`POST /api/definitions/{kind}/{id}/rollback` 以 `{ "version": n }` 回滚生成新版本（数据源 / 连接配置仅所有者可回滚），删除定义后历史仍保留。diff 跳过版本号与时间戳、截断长值并对口令 / 密钥 / 连接串等敏感字段脱敏。
 - **OpenAPI 与类型共享**：`GET /api/openapi.json` 返回 OpenAPI 3.1 文档（`OpenApi:Enabled=false` 可关闭）；`dotnet run --project src/ReportStudio.Web -- --export-openapi docs/openapi.json` 可离线导出并更新 `docs/openapi.json`；`cd frontend && yarn api:types` 生成 `frontend/src/lib/api-types.ts`（`ApiSchemas`），CI 的 `api-contract` 任务会校验两者没有漂移。
-- **功能开关**：开关默认值与生命周期元数据（`owner / createdAt / expiresAt / cleanup`）声明在 `FeatureCatalog`，`docs/features.json` 是同步清单；测试会拒绝缺少生命周期字段或已过期的开关，提醒清理旧代码。运行时覆盖保存在 `data/system/features.json`（PostgreSQL 为 `feature_flag` 表）；`GET /api/features` 返回当前账号可见的开关与元数据，平台管理员可通过 `GET /api/admin/features`、`PUT /api/admin/features/{key}`（`{ "enabled": true }`）切换。前端 `useFeatureStore().isEnabled(key, fallback)` 按开关控制入口。
+- **功能开关**：开关默认值与生命周期元数据（`owner / createdAt / expiresAt / cleanup`）声明在 `FeatureCatalog`，`docs/features.json` 是同步清单；测试会拒绝缺少生命周期字段或已过期的开关，提醒清理旧代码。部署时可以在 `appsettings.json` 的 `Features` 节配置默认值（或环境变量 `Features__connectors.enterprise=true`）；运行时覆盖保存在 `data/system/features.json`（PostgreSQL 为 `feature_flag` 表），优先级为 **管理接口覆盖 > `Features` 配置 > 代码目录默认值**。`GET /api/features` 返回当前账号可见的开关与元数据，平台管理员可通过 `GET /api/admin/features`、`PUT /api/admin/features/{key}`（`{ "enabled": true }`）切换。前端 `useFeatureStore().isEnabled(key, fallback)` 按开关控制入口。
 
 ```jsonc
 "OpenApi": {
   "Enabled": true                               // 是否暴露 /api/openapi.json
+},
+"Features": {
+  "connectors.enterprise": true,                // 政企连接器（SQL Server / Oracle / 达梦 / 金仓 …）
+  "notify.webhooks": true,                      // 钉钉 / 飞书 / 通用 Webhook 通知渠道
+  "embed.share": true,                          // 匿名分享 / 嵌入令牌
+  "cli.content-as-code": true                   // reportstudio-cli deploy
 }
 ```
 

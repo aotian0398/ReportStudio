@@ -92,7 +92,17 @@ builder.Services.AddSingleton(new FileLinkService(tenants.SystemDir, builder.Con
 IFeatureFlagRepository featureFlags = postgres is null
     ? new JsonFeatureFlagRepository(Path.Combine(dataRoot, "system", "features.json"))
     : new PostgresFeatureFlagRepository(postgres);
-builder.Services.AddSingleton(new FeatureFlagService(featureFlags));
+// Deployment defaults from the "Features" configuration section (appsettings.json / environment):
+// { "Features": { "connectors.enterprise": true } }. An admin-API override persisted in the
+// feature repository takes precedence over this value.
+var configuredFeatures = builder.Configuration.GetSection("Features").GetChildren()
+    .Select(section => (Key: section.Key, Raw: section.Value))
+    .Where(item => !string.IsNullOrWhiteSpace(item.Key))
+    .Select(item => (item.Key, Ok: bool.TryParse(item.Raw, out var value), Value: value))
+    .Where(item => item.Ok)
+    .GroupBy(item => item.Key, StringComparer.OrdinalIgnoreCase)
+    .ToDictionary(group => group.Key, group => group.Last().Value, StringComparer.OrdinalIgnoreCase);
+builder.Services.AddSingleton(new FeatureFlagService(featureFlags, configuredDefaults: configuredFeatures));
 
 // One queue per process: an in-memory channel for a single instance, or claims on the
 // render_job table so several instances share the work (FOR UPDATE SKIP LOCKED).

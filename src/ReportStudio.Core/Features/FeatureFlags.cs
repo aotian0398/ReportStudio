@@ -205,20 +205,27 @@ public sealed class JsonFeatureFlagRepository : IFeatureFlagRepository
 }
 
 /// <summary>
-/// Evaluates feature flags: catalog defaults merged with runtime overrides. Registered as a
-/// singleton; <see cref="Reload"/> re-reads overrides from storage.
+/// Evaluates feature flags: catalog defaults merged with optional deployment configuration
+/// (<c>Features</c> section in appsettings.json / configuration) and persisted runtime overrides.
+/// Precedence: runtime override (admin API) &gt; configuration value &gt; catalog default.
+/// Registered as a singleton; <see cref="Reload"/> re-reads overrides from storage.
 /// </summary>
 public sealed class FeatureFlagService
 {
     private readonly IFeatureFlagRepository _repository;
     private readonly TimeProvider _clock;
+    private readonly IReadOnlyDictionary<string, bool> _configuredDefaults;
     private readonly object _gate = new();
     private readonly Dictionary<string, FeatureFlagOverride> _overrides = new(StringComparer.OrdinalIgnoreCase);
 
-    public FeatureFlagService(IFeatureFlagRepository repository, TimeProvider? clock = null)
+    public FeatureFlagService(IFeatureFlagRepository repository, TimeProvider? clock = null,
+        IReadOnlyDictionary<string, bool>? configuredDefaults = null)
     {
         _repository = repository;
         _clock = clock ?? TimeProvider.System;
+        _configuredDefaults = configuredDefaults is null
+            ? new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase)
+            : new Dictionary<string, bool>(configuredDefaults, StringComparer.OrdinalIgnoreCase);
         Reload();
     }
 
@@ -256,9 +263,13 @@ public sealed class FeatureFlagService
         {
             if (_overrides.TryGetValue(definition.Key, out var stored) && stored is not null)
                 return stored.Enabled;
-            return definition.DefaultEnabled;
+            return DefaultFor(definition);
         }
     }
+
+    /// <summary>Effective default: the <c>Features</c> configuration value when present, else the catalog default.</summary>
+    private bool DefaultFor(FeatureFlagDefinition definition) =>
+        _configuredDefaults.TryGetValue(definition.Key, out var configured) ? configured : definition.DefaultEnabled;
 
     /// <summary>Persists an override for a known flag; returns the new state, or null for an unknown key.</summary>
     public FeatureFlagState? SetEnabled(string? key, bool enabled, string? actor)
@@ -284,13 +295,14 @@ public sealed class FeatureFlagService
     {
         _overrides.TryGetValue(definition.Key, out var stored);
         var now = _clock.GetUtcNow().UtcDateTime;
+        var defaultEnabled = DefaultFor(definition);
         return new FeatureFlagState
         {
             Key = definition.Key,
             Name = definition.Name,
             Description = definition.Description,
-            Enabled = stored?.Enabled ?? definition.DefaultEnabled,
-            DefaultEnabled = definition.DefaultEnabled,
+            Enabled = stored?.Enabled ?? defaultEnabled,
+            DefaultEnabled = defaultEnabled,
             Expired = definition.ExpiresAt is { } expiry && expiry <= now,
             Owner = definition.Owner,
             CreatedAt = definition.CreatedAt,

@@ -101,6 +101,33 @@ public sealed class FeatureFlagTests : IDisposable
     }
 
     [Fact]
+    public void Configured_defaults_apply_below_persisted_overrides()
+    {
+        var configured = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["connectors.enterprise"] = true,
+            ["charts.registry"] = false,
+            ["unknown.flag"] = true
+        };
+        var service = new FeatureFlagService(new JsonFeatureFlagRepository(_file), configuredDefaults: configured);
+
+        Assert.True(service.IsEnabled("connectors.enterprise"));
+        Assert.False(service.IsEnabled("charts.registry"));
+        Assert.False(service.IsEnabled("notify.webhooks")); // falls back to the catalog default
+        var state = service.Get("connectors.enterprise");
+        Assert.NotNull(state);
+        Assert.True(state!.Enabled);
+        Assert.True(state.DefaultEnabled);
+
+        // An admin-API override persisted in the repository wins over the configuration default.
+        service.SetEnabled("connectors.enterprise", false, "admin@example.com");
+        Assert.False(service.IsEnabled("connectors.enterprise"));
+        var reloaded = new FeatureFlagService(new JsonFeatureFlagRepository(_file), configuredDefaults: configured);
+        Assert.False(reloaded.IsEnabled("connectors.enterprise"));
+        Assert.True(reloaded.Get("connectors.enterprise")!.DefaultEnabled);
+    }
+
+    [Fact]
     public void Expired_flag_is_flagged_in_state()
     {
         var afterExpiry = new DateTimeOffset(2028, 1, 1, 0, 0, 0, TimeSpan.Zero);
