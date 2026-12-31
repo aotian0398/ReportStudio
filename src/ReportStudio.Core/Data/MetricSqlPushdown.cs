@@ -62,12 +62,13 @@ public static class MetricSqlPushdown
         var inner = DatabaseSourceReader.DescribePushDown(merged, parameters, types, optional, rowSecurity);
         var column = string.IsNullOrWhiteSpace(field) ? "*" : dialect.QuoteIdentifier(field);
 
+        var doubleType = dialect.DoubleType;
         var value = agg switch
         {
-            "sum" => $"SUM(CAST({column} AS DOUBLE))",
+            "sum" => $"SUM(CAST({column} AS {doubleType}))",
             "count" => string.IsNullOrWhiteSpace(field) ? "COUNT(*)" : $"COUNT({column})",
             "countdistinct" => $"COUNT(DISTINCT {column})",
-            "avg" => $"AVG(CAST({column} AS DOUBLE))",
+            "avg" => $"AVG(CAST({column} AS {doubleType}))",
             "min" => $"MIN({column})",
             _ => $"MAX({column})"
         };
@@ -80,10 +81,10 @@ public static class MetricSqlPushdown
             if (!string.IsNullOrWhiteSpace(metric.OrderBy)) return null;
 
             var dir = metric.Descending ? "DESC" : "ASC";
-            return $"SELECT CAST({dialect.QuoteIdentifier(group)} AS VARCHAR) AS cat, {value} AS val " +
-                   $"FROM ({inner}) AS __rs_agg GROUP BY {dialect.QuoteIdentifier(group)} ORDER BY cat {dir}";
+            return $"SELECT CAST({dialect.QuoteIdentifier(group)} AS {dialect.TextType}) AS cat, {value} AS val " +
+                   $"FROM ({inner}){dialect.TableAliasSeparator}__rs_agg GROUP BY {dialect.QuoteIdentifier(group)} ORDER BY cat {dir}";
         }
 
-        return $"SELECT {value} AS val FROM ({inner}) AS __rs_agg";
+        return $"SELECT {value} AS val FROM ({inner}){dialect.TableAliasSeparator}__rs_agg";
     }
 }

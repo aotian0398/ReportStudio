@@ -15,6 +15,9 @@ public sealed class RenderJob
     public string TemplateId { get; set; } = "";
     public string? TemplateName { get; set; }
 
+    /// <summary>Project of the template when the job was submitted (used for project-scope authorization).</summary>
+    public string? Project { get; set; }
+
     /// <summary>
     /// Tenant-defined row-security role of the user who submitted the job. Null means the job runs
     /// as a system identity (Owner / Member submissions, API keys, schedules created by them).
@@ -50,6 +53,8 @@ public sealed class RenderJob
     public string? ScheduleId { get; set; }
     public List<string> NotifyEmails { get; set; } = new();
     public List<string> NotifyWeCom { get; set; } = new();
+    /// <summary>Tenant notification subscription ids captured from the schedule when the job was created.</summary>
+    public List<string> NotifySubscriptionIds { get; set; } = new();
 
     public string? DocxFile { get; set; }
     public string? PdfFile { get; set; }

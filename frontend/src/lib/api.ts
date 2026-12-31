@@ -1,4 +1,8 @@
 import { locale, t } from '../i18n'
+import type { components } from './api-types'
+
+/** DTO schemas generated from docs/openapi.json (`yarn api:types`). */
+export type ApiSchemas = components['schemas']
 
 export async function apiFetch<T = any>(url: string, options: RequestInit = {}): Promise<T> {
   const res = await fetch(url, {

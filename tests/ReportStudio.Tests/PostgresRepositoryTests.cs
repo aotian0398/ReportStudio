@@ -149,6 +149,65 @@ public sealed class PostgresRepositoryTests : IDisposable
         Assert.Contains(second.Load(), t => t.Id == id);
     }
 
+    [Fact]
+    public void ProjectGrantsRoundTripThroughPostgres()
+    {
+        if (_db is null) return;
+
+        var id = NewTenantId();
+        var tenant = new Tenant { Id = id, Name = "项目授权", KeyPrefix = "rsk_grant" };
+        tenant.ProjectGrants.Add(new TenantProjectGrant
+        {
+            UserId = "u_member",
+            Scopes = new List<TenantProjectScope>
+            {
+                new() { Project = "项目A", Folders = new List<string> { "财务", "共享" } },
+                new() { Project = "项目B", Folders = new List<string>() }
+            }
+        });
+
+        new PostgresTenantRepository(_db).Save(tenant);
+
+        var loaded = LoadTenant(id);
+        var grant = Assert.Single(loaded.ProjectGrants);
+        Assert.Equal("u_member", grant.UserId);
+        Assert.Equal(2, grant.Scopes.Count);
+        Assert.Equal(new[] { "财务", "共享" },
+            grant.Scopes.Single(scope => scope.Project == "项目A").Folders);
+        Assert.Empty(grant.Scopes.Single(scope => scope.Project == "项目B").Folders);
+    }
+
+    [Fact]
+    public void NotificationSubscriptionsRoundTripThroughPostgres()
+    {
+        if (_db is null) return;
+
+        var id = NewTenantId();
+        var tenant = new Tenant { Id = id, Name = "通知订阅", KeyPrefix = "rsk_ntf" };
+        tenant.NotificationSubscriptions.Add(new ReportStudio.Notifications.NotificationSubscription
+        {
+            Id = "ntf_ops",
+            Name = "运维群",
+            Channel = "dingtalk",
+            Enabled = true,
+            WebhookUrl = "https://oapi.dingtalk.com/robot/send?access_token=tok",
+            Secret = "SEC1",
+            Events = new List<string> { "report", "alert" },
+            Headers = new Dictionary<string, string> { ["X-Trace"] = "t1" }
+        });
+
+        new PostgresTenantRepository(_db).Save(tenant);
+
+        var loaded = Assert.Single(LoadTenant(id).NotificationSubscriptions);
+        Assert.Equal("ntf_ops", loaded.Id);
+        Assert.Equal("运维群", loaded.Name);
+        Assert.Equal("dingtalk", loaded.Channel);
+        Assert.Equal("https://oapi.dingtalk.com/robot/send?access_token=tok", loaded.WebhookUrl);
+        Assert.Equal("SEC1", loaded.Secret);
+        Assert.Equal(new[] { "report", "alert" }, loaded.Events);
+        Assert.Equal("t1", loaded.Headers["X-Trace"]);
+    }
+
     private Tenant LoadTenant(string id) =>
         new PostgresTenantRepository(_db!).Load().Single(t => t.Id == id);
 

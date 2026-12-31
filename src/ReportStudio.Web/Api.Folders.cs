@@ -1,3 +1,4 @@
+using ReportStudio.Models;
 using ReportStudio.Storage;
 using ReportStudio.Storage.Persistence;
 
@@ -29,8 +30,9 @@ public static class FolderApi
     {
         var api = app.MapGroup("/api");
 
-        api.MapGet("/folders", (ReportStore store) => Results.Ok(
+        api.MapGet("/folders", (ReportStore store, TenantAuthorization auth) => Results.Ok(
             store.Folders()
+                .Where(folder => auth.CanAccess(folder.Project, folder.Name))
                 .OrderBy(folder => folder.Kind, StringComparer.Ordinal)
                 .ThenBy(folder => folder.Project, StringComparer.CurrentCulture)
                 .ThenBy(folder => folder.Name, StringComparer.CurrentCulture)
@@ -42,22 +44,37 @@ public static class FolderApi
                     folder.Count
                 })));
 
-        api.MapPost("/folders/move", (FolderMoveRequest request, ReportStore store) =>
+        api.MapPost("/folders/move", (FolderMoveRequest request, ReportStore store, TenantAuthorization auth) =>
         {
             var kind = ParseKind(request.Kind);
             if (kind is null) return Results.BadRequest(new { error = "未知的内容类型" });
             if (string.IsNullOrWhiteSpace(request.Id)) return Results.BadRequest(new { error = "缺少 ID" });
+
+            var existing = store.FindDefinition(kind.Value, request.Id.Trim());
+            if (existing is null) return Results.NotFound(new { error = "内容不存在" });
+            if (auth.GuardWrite(existing, existing.Project, request.Folder) is { } denied) return denied;
 
             return store.SetFolder(kind.Value, request.Id.Trim(), request.Folder)
                 ? Results.Ok(new { moved = 1 })
                 : Results.NotFound(new { error = "内容不存在" });
         });
 
-        api.MapPost("/folders/rename", (FolderRenameRequest request, ReportStore store) =>
+        api.MapPost("/folders/rename", (FolderRenameRequest request, ReportStore store, TenantAuthorization auth) =>
         {
             var kind = ParseKind(request.Kind);
             if (kind is null) return Results.BadRequest(new { error = "未知的内容类型" });
             if (string.IsNullOrWhiteSpace(request.From)) return Results.BadRequest(new { error = "缺少原文件夹名" });
+
+            if (auth.HasProjectRestrictions)
+            {
+                // A restricted member may only rename folders inside the project / folder scopes it
+                // can access, and may not move them into a folder outside those scopes.
+                if (string.IsNullOrWhiteSpace(request.Project))
+                    return auth.Forbidden("请指定要重命名文件夹的项目。");
+                var project = ProjectDefaults.Normalize(request.Project);
+                if (auth.GuardAccess(project, request.From) is { } fromDenied) return fromDenied;
+                if (auth.GuardAccess(project, request.To ?? "") is { } toDenied) return toDenied;
+            }
 
             var moved = store.RenameFolder(kind.Value, request.Project, request.From, request.To ?? "");
             return Results.Ok(new { moved });

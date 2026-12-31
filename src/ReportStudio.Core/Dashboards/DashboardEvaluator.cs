@@ -553,7 +553,7 @@ public sealed class DashboardEvaluator
     }
 
     private static bool IsPointChart(string? chartType) =>
-        (chartType ?? "").Trim().ToLowerInvariant() is "scatter" or "bubble";
+        ReportStudio.Charts.ChartRegistry.IsPointChart(chartType);
 
     /// <summary>A bar / line / pie card is table-driven when it points at a table and no longer at a metric.</summary>
     private static bool UsesTableData(DashboardCard card) =>
@@ -568,7 +568,7 @@ public sealed class DashboardEvaluator
         (card.MetricIds?.Any(id => !string.IsNullOrWhiteSpace(id)) ?? false);
 
     private static bool IsHeatmapChart(string? chartType) =>
-        string.Equals((chartType ?? "").Trim(), "heatmap", StringComparison.OrdinalIgnoreCase);
+        ReportStudio.Charts.ChartRegistry.IsMatrixChart(chartType);
 
     /// <summary>
     /// Heatmap: three columns of a table — X label, Y (row) label and the value. Rows sharing the

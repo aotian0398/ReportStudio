@@ -6,9 +6,9 @@
         <p class="rs-page-subtitle">{{ $t('管理 Excel、MySQL / PostgreSQL / SQLite 数据源，支持列选择、行筛选、SQL 片段、计算列与自定义 SQL 加工。') }}</p>
       </div>
       <div class="rs-page-actions">
-        <v-btn variant="outlined" prepend-icon="mdi-folder-search-outline" @click="openBatchDialog">{{ $t('文件夹批量匹配') }}</v-btn>
+        <v-btn v-if="auth.canManageDatasources && features.isEnabled('ui.datasource-batch-match', true)" variant="outlined" prepend-icon="mdi-folder-search-outline" @click="openBatchDialog">{{ $t('文件夹批量匹配') }}</v-btn>
         <v-btn variant="outlined" prepend-icon="mdi-refresh" :loading="loading" @click="load">{{ $t('刷新') }}</v-btn>
-        <v-btn color="primary" prepend-icon="mdi-plus" @click="openNew">{{ $t('新增数据源') }}</v-btn>
+        <v-btn v-if="auth.canManageDatasources" color="primary" prepend-icon="mdi-plus" @click="openNew">{{ $t('新增数据源') }}</v-btn>
       </div>
     </div>
 
@@ -55,7 +55,7 @@
     <v-card class="rs-list-card">
       <v-card-title class="rs-table-toolbar">
         <span>{{ $t('数据源列表') }}</span>
-        <v-btn size="small" color="primary" variant="flat" prepend-icon="mdi-plus" @click="openNew">{{ $t('新增数据源') }}</v-btn>
+        <v-btn v-if="auth.canManageDatasources" size="small" color="primary" variant="flat" prepend-icon="mdi-plus" @click="openNew">{{ $t('新增数据源') }}</v-btn>
       </v-card-title>
       <v-card-text>
         <v-progress-linear v-if="loading" indeterminate color="primary" rounded />
@@ -66,7 +66,7 @@
           </div>
           <div class="rs-empty-title">{{ keyword || projectFilter !== '全部项目' ? $t('没有匹配的数据源') : $t('还没有数据源') }}</div>
           <div class="rs-empty-text">{{ $t('上传 Excel，或连接 MySQL / SQLite 数据库，即可开始配置度量值。') }}</div>
-          <v-btn class="mt-4" color="primary" prepend-icon="mdi-plus" @click="openNew">{{ $t('新增数据源') }}</v-btn>
+          <v-btn v-if="auth.canManageDatasources" class="mt-4" color="primary" prepend-icon="mdi-plus" @click="openNew">{{ $t('新增数据源') }}</v-btn>
         </div>
         <v-table v-else>
           <thead>
@@ -118,6 +118,7 @@
                       <v-list-item prepend-icon="mdi-tag-outline" :title="$t('复制引用标签')" @click="copyTag(ds)" />
                       <v-divider class="my-1" />
                       <v-list-item
+                        v-if="auth.canManageDatasources"
                         prepend-icon="mdi-delete-outline"
                         :title="$t('删除')"
                         base-color="error"
@@ -220,6 +221,7 @@
                   item-title="title"
                   item-value="value"
                   :label="$t('数据源类型')"
+                  :disabled="editing && !auth.canManageDatasources"
                   class="mb-2"
                   @update:model-value="onTypeChange"
                 />
@@ -233,7 +235,7 @@
                   class="mb-2"
                 />
 
-                <div v-if="isDb && !isDerived && !isInline" class="span-2 rs-form-section">
+                <div v-if="isDb && !isDerived && !isInline && auth.canManageDatasources" class="span-2 rs-form-section">
                   <div class="rs-form-section-title">{{ $t('数据库连接') }}</div>
                   <div class="d-flex ga-2 align-center flex-wrap">
                     <v-select
@@ -281,14 +283,15 @@
                         density="comfortable"
                         hide-details
                         class="flex-grow-1"
+                        :readonly="!auth.canManageDatasources"
                         :placeholder="$t('samples/巡检明细.xlsx')"
                       />
                       <input ref="fileInputRef" type="file" accept=".xlsx,.xlsm,.db,.sqlite,.sqlite3" style="display: none" @change="onFileSelected" />
-                      <v-btn variant="outlined" :loading="uploading" prepend-icon="mdi-upload" @click="triggerUpload">
+                      <v-btn v-if="auth.canManageDatasources" variant="outlined" :loading="uploading" prepend-icon="mdi-upload" @click="triggerUpload">
                         {{ uploading ? $t('上传中…') : $t('上传 Excel') }}
                       </v-btn>
                       <input ref="folderInputRef" type="file" webkitdirectory multiple style="display: none" @change="onFolderSelected" />
-                      <v-btn variant="outlined" :loading="uploadingFolder" prepend-icon="mdi-folder-search-outline" @click="triggerFolderUpload">
+                      <v-btn v-if="auth.canManageDatasources" variant="outlined" :loading="uploadingFolder" prepend-icon="mdi-folder-search-outline" @click="triggerFolderUpload">
                         {{ uploadingFolder ? $t('匹配上传中…') : $t('选择文件夹匹配上传') }}
                       </v-btn>
                     </div>
@@ -559,7 +562,7 @@
                 </template>
 
                 <template v-else>
-                  <template v-if="!form.connectionId">
+                  <template v-if="!form.connectionId && auth.canManageDatasources">
                   <div v-if="form.type === 'sqlite'" class="span-2">
                     <div class="text-body-2 mb-1">{{ $t('SQLite 数据库文件（相对 data 目录或绝对路径）') }}</div>
                     <div class="d-flex ga-2 align-center flex-wrap">
@@ -597,6 +600,10 @@
                     :placeholder="$t('留空时使用上方数据库文件路径')"
                   />
                   </template>
+
+                  <v-alert v-if="!auth.canManageDatasources" type="info" variant="tonal" density="compact" class="span-2 mb-2">
+                    {{ $t('连接与数据文件由租户所有者维护；你可以调整列、行筛选、计算列与 SQL 加工。') }}
+                  </v-alert>
 
                   <v-alert v-if="form.connectionId && selectedConnection" type="info" variant="tonal" density="compact" class="span-2 mb-2">
                     {{ $t('使用连接配置：{name}（{type}）', { name: selectedConnection.name, type: connectionTypeLabel(selectedConnection.type) }) }}
@@ -1099,8 +1106,8 @@
                 <td class="text-medium-emphasis">{{ connectionLocation(conn) }}</td>
                 <td>
                   <div class="rs-row-actions">
-                    <v-btn size="small" variant="text" prepend-icon="mdi-pencil-outline" @click="editConnection(conn)">{{ $t('编辑') }}</v-btn>
-                    <v-btn size="small" variant="text" color="error" icon="mdi-delete-outline" :title="$t('删除')" @click="removeConnection(conn)" />
+                    <v-btn v-if="auth.canManageDatasources" size="small" variant="text" prepend-icon="mdi-pencil-outline" @click="editConnection(conn)">{{ $t('编辑') }}</v-btn>
+                    <v-btn v-if="auth.canManageDatasources" size="small" variant="text" color="error" icon="mdi-delete-outline" :title="$t('删除')" @click="removeConnection(conn)" />
                   </div>
                 </td>
               </tr>
@@ -1144,10 +1151,10 @@
             <v-text-field v-model="connectionForm.description" :label="$t('说明（可选）')" class="span-2" density="compact" variant="outlined" hide-details />
           </div>
           <div class="d-flex ga-2 mt-3 flex-wrap">
-            <v-btn variant="outlined" prepend-icon="mdi-connection" :loading="connectionTesting" @click="testConnectionProfile">{{ $t('测试连接') }}</v-btn>
+            <v-btn v-if="auth.canManageDatasources" variant="outlined" prepend-icon="mdi-connection" :loading="connectionTesting" @click="testConnectionProfile">{{ $t('测试连接') }}</v-btn>
             <v-spacer />
             <v-btn variant="text" @click="connectionDialog = false">{{ $t('关闭') }}</v-btn>
-            <v-btn color="primary" prepend-icon="mdi-content-save-outline" :loading="connectionSaving" @click="saveConnection">{{ $t('保存连接') }}</v-btn>
+            <v-btn v-if="auth.canManageDatasources" color="primary" prepend-icon="mdi-content-save-outline" :loading="connectionSaving" @click="saveConnection">{{ $t('保存连接') }}</v-btn>
           </div>
         </v-card-text>
       </v-card>
@@ -1178,6 +1185,7 @@ import { EXCEL_FOLDER_MAX_FILES, matchExcelFolderFiles } from '../lib/excelFolde
 import { dependentParameterNames, expandReferencedParameterNames, sortParametersForCascade } from '../lib/parameterDeps'
 import { applyParameterOrder, loadParameterOrder, moveParameter, saveParameterOrder } from '../lib/paramOrder'
 import { useAuthStore } from '../stores/auth'
+import { useFeatureStore } from '../stores/features'
 
 type DatabaseConnection = {
   id: string
@@ -1227,6 +1235,7 @@ type DataSource = {
 }
 
 const auth = useAuthStore()
+const features = useFeatureStore()
 
 /// Fallback list: used until /api/datasources/providers answers, so the editor always works.
 const fallbackTypeOptions = computed(() => [
@@ -1975,6 +1984,7 @@ async function load() {
 }
 
 function openNew() {
+  if (!auth.canManageDatasources) return
   editing.value = false
   editingVersion.value = 0
   modalError.value = t('')
@@ -2215,6 +2225,7 @@ function onBatchProjectChange(value: unknown) {
 }
 
 function openBatchDialog() {
+  if (!auth.canManageDatasources) return
   batchError.value = ''
   batchProject.value =
     projectFilter.value !== '全部项目' && projectChoices.value.includes(projectFilter.value)
@@ -2971,6 +2982,7 @@ async function save() {
 }
 
 async function remove(ds: DataSource) {
+  if (!auth.canManageDatasources) return
   if (!confirm(t('删除数据源「{name}」？', { name: ds.name }))) return
   try {
     await apiFetch(`/api/datasources/${encodeURIComponent(ds.id)}`, { method: 'DELETE' })

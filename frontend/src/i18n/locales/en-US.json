@@ -2106,5 +2106,6 @@
   "运行失败": "Run failed",
   "删除定时快照「{name}」？已经保存的快照不会受影响。": "Delete scheduled snapshot \"{name}\"? Snapshots already saved are not affected.",
   "已删除定时快照「{name}」。": "Deleted scheduled snapshot \"{name}\".",
-  "拖拽调整顺序": "Drag to reorder"
+  "拖拽调整顺序": "Drag to reorder",
+  "连接与数据文件由租户所有者维护；你可以调整列、行筛选、计算列与 SQL 加工。": "Connections and data files are maintained by the tenant owner; you can still adjust columns, row filters, calculated columns and SQL transforms."
 }

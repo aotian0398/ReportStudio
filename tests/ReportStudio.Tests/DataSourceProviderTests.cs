@@ -98,8 +98,14 @@ public class DataSourceProviderTests
         Assert.Equal("computed", byId["derived"].Kind);
         Assert.Equal("computed", byId["inline"].Kind);
 
-        Assert.Equal(new[] { "mysql", "postgres", "sqlite" },
-            DataSourceProviders.Databases.Select(provider => provider.Id).OrderBy(id => id));
+        Assert.Equal(new[]
+            {
+                "clickhouse", "dameng", "doris", "kingbase", "mysql", "oceanbase",
+                "oracle", "postgres", "sqlite", "sqlserver", "starrocks"
+            },
+            DataSourceProviders.Databases.Select(provider => provider.Id).OrderBy(id => id, StringComparer.Ordinal));
+        Assert.All(DataSourceProviders.All, provider => Assert.NotNull(provider.Capabilities));
+        Assert.True(byId["sqlserver"].Capabilities!.Enterprise);
     }
 
     [Fact]

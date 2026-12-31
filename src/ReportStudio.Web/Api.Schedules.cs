@@ -21,14 +21,16 @@ public static class ScheduleApi
     {
         var api = app.MapGroup("/api");
 
-        api.MapGet("/schedules", (TenantContext context, RowSecurityContext security) => Results.Ok(context.Store.Schedules
-            .Where(schedule => security.CanSeeScope(schedule.RowSecurityRole))
-            .OrderBy(schedule => schedule.Name, StringComparer.CurrentCulture)
-            .Select(schedule => View(schedule, context.Store, DateTime.Now))));
+        api.MapGet("/schedules", (TenantContext context, RowSecurityContext security, TenantAuthorization auth) =>
+            Results.Ok(auth.Filter(context.Store.Schedules)
+                .Where(schedule => security.CanSeeScope(schedule.RowSecurityRole))
+                .OrderBy(schedule => schedule.Name, StringComparer.CurrentCulture)
+                .Select(schedule => View(schedule, context.Store, DateTime.Now))));
 
-        api.MapPost("/schedules", (ScheduleDefinition input, TenantContext context, RowSecurityContext security) =>
+        api.MapPost("/schedules", (ScheduleDefinition input, TenantContext context, RowSecurityContext security,
+            TenantAuthorization auth) =>
         {
-            var error = Validate(input, context.Store);
+            var error = Validate(input, context.Store, context.Tenant?.NotificationSubscriptions);
             if (error is not null) return Results.BadRequest(new { error });
 
             input.Id = string.IsNullOrWhiteSpace(input.Id)
@@ -39,43 +41,51 @@ public static class ScheduleApi
                 string.Equals(item.Id, input.Id, StringComparison.OrdinalIgnoreCase));
             if (existing is not null && !security.CanSeeScope(existing.RowSecurityRole))
                 return Results.NotFound(new { error = "定时任务不存在" });
+            input.Project = ProjectDefaults.Normalize(input.Project);
+            if (auth.GuardWrite(existing, input.Project, input.Folder) is { } denied) return denied;
+            var template = context.Store.FindDefinition(DefinitionKind.Template, input.TemplateId);
+            if (auth.GuardDefinition(template, "无权引用该项目或文件夹中的模板。") is { } templateDenied)
+                return templateDenied;
             // The row-security scope belongs to the creator. Later edits keep it; a tenant-defined
             // role only ever creates schedules that run with its own scope.
             input.RowSecurityRole = existing is not null
                 ? existing.RowSecurityRole
                 : security.IsRestricted ? security.Role : null;
 
-            input.Project = ProjectDefaults.Normalize(input.Project);
             try { return Results.Ok(View(context.Store.Save(input), context.Store, DateTime.Now)); }
-            catch (Exception ex) { return Results.BadRequest(new { error = ex.Message }); }
+            catch (Exception ex) { return Results.BadRequest(new { error = ApiError.Safe(ex) }); }
         });
 
-        api.MapDelete("/schedules/{id}", (string id, TenantContext context, RowSecurityContext security) =>
+        api.MapDelete("/schedules/{id}", (string id, TenantContext context, RowSecurityContext security,
+            TenantAuthorization auth) =>
         {
             var schedule = context.Store.Schedules.FirstOrDefault(item => item.Id == id);
             if (schedule is null || !security.CanSeeScope(schedule.RowSecurityRole))
                 return Results.NotFound(new { error = "定时任务不存在" });
+            if (auth.GuardDefinition(schedule) is { } denied) return denied;
             return context.Store.DeleteSchedule(id)
                 ? Results.NoContent()
                 : Results.NotFound(new { error = "定时任务不存在" });
         });
 
         api.MapPost("/schedules/{id}/toggle", (string id, ScheduleToggleRequest request, TenantContext context,
-            RowSecurityContext security) =>
+            RowSecurityContext security, TenantAuthorization auth) =>
         {
             var schedule = context.Store.Schedules.FirstOrDefault(item => item.Id == id);
             if (schedule is null || !security.CanSeeScope(schedule.RowSecurityRole))
                 return Results.NotFound(new { error = "定时任务不存在" });
+            if (auth.GuardDefinition(schedule) is { } denied) return denied;
             schedule.Enabled = request.Enabled;
             return Results.Ok(View(context.Store.Save(schedule), context.Store, DateTime.Now));
         });
 
         api.MapPost("/schedules/{id}/run", (string id, TenantContext context, IJobQueue queue,
-            IConfiguration config, RowSecurityContext security) =>
+            IConfiguration config, RowSecurityContext security, TenantAuthorization auth) =>
         {
             var schedule = context.Store.Schedules.FirstOrDefault(item => item.Id == id);
             if (schedule is null || !security.CanSeeScope(schedule.RowSecurityRole))
                 return Results.NotFound(new { error = "定时任务不存在" });
+            if (auth.GuardDefinition(schedule) is { } denied) return denied;
 
             try
             {
@@ -87,24 +97,26 @@ public static class ScheduleApi
                 context.Store.Save(schedule);
                 return Results.Accepted($"/api/jobs/{job.Id}", new { jobId = job.Id });
             }
-            catch (Exception ex) { return Results.BadRequest(new { error = ex.Message }); }
+            catch (Exception ex) { return Results.BadRequest(new { error = ApiError.Safe(ex) }); }
         });
 
         api.MapGet("/schedules/status", (IConfiguration config) =>
         {
-            var options = NotifyOptions.FromConfiguration(config);
+            var options = NotifyOptionsFactory.FromConfiguration(config);
             return Results.Ok(new
             {
                 smtpConfigured = options.SmtpConfigured,
                 smtpFrom = config["Notify:Smtp:From"],
                 smtpHost = config["Notify:Smtp:Host"],
                 publicBaseUrl = config["Notify:PublicBaseUrl"],
-                workerEnabled = config.GetValue("Schedules:WorkerEnabled", true)
+                workerEnabled = config.GetValue("Schedules:WorkerEnabled", true),
+                channels = NotificationChannels.All
             });
         });
     }
 
-    private static string? Validate(ScheduleDefinition input, ReportStore store)
+    private static string? Validate(ScheduleDefinition input, ReportStore store,
+        IReadOnlyList<NotificationSubscription>? subscriptions)
     {
         if (string.IsNullOrWhiteSpace(input.Name)) return "请填写任务名称";
         if (input.Name.Length > 60) return "任务名称最多 60 个字符";
@@ -154,6 +166,10 @@ public static class ScheduleApi
                                            !url.Contains("qyapi.weixin.qq.com", StringComparison.OrdinalIgnoreCase)))
             return "企业微信 Webhook 必须是 qyapi.weixin.qq.com 的 https 地址";
 
+        input.SubscriptionIds = NotificationApi.NormalizeSubscriptionIds(input.SubscriptionIds, subscriptions,
+            out var subscriptionError);
+        if (subscriptionError is not null) return subscriptionError;
+
         input.Params = (input.Params ?? new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase))
             .Where(pair => !string.IsNullOrWhiteSpace(pair.Key))
             .Take(50)
@@ -182,6 +198,7 @@ public static class ScheduleApi
         schedule.PeriodMode,
         schedule.Emails,
         schedule.WeComWebhooks,
+        schedule.SubscriptionIds,
         schedule.Enabled,
         schedule.LastRunAt,
         schedule.LastStatus,

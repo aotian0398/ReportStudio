@@ -660,7 +660,7 @@
                 </template>
 
                 <v-checkbox
-                  v-if="isLineLikeChart"
+                  v-if="chartSupports('smoothLine', isLineLikeChart)"
                   v-model="selectedCard.smoothLine"
                   :label="$t('拟合成曲线（平滑折线）')"
                   density="compact"
@@ -670,10 +670,10 @@
                 />
                 <v-text-field v-model="selectedCard.format" :label="$t('数值格式（可留空）')" density="compact" variant="outlined" hide-details class="prop-field" @update:model-value="touchCardData" />
                 <div class="prop-grid">
-                  <v-checkbox v-if="!isPointChart" v-model="selectedCard.showLegend" :label="$t('图例')" density="compact" hide-details @update:model-value="markDirty" />
-                  <v-checkbox v-model="selectedCard.showValues" :label="$t('显示数值')" density="compact" hide-details @update:model-value="markDirty" />
+                  <v-checkbox v-if="chartSupports('legend', !isPointChart)" v-model="selectedCard.showLegend" :label="$t('图例')" density="compact" hide-details @update:model-value="markDirty" />
+                  <v-checkbox v-if="chartSupports('showValues', true)" v-model="selectedCard.showValues" :label="$t('显示数值')" density="compact" hide-details @update:model-value="markDirty" />
                 </div>
-                <template v-if="!isPointChart && selectedCard.showLegend !== false">
+                <template v-if="chartSupports('legend', !isPointChart) && selectedCard.showLegend !== false">
                   <v-select
                     v-model="selectedCard.legendPosition"
                     :items="legendPositionOptions"
@@ -696,7 +696,7 @@
                   />
                 </template>
                 <v-text-field
-                  v-if="hasCategoryXAxis"
+                  v-if="hasCategoryXAxis && chartSupports('xAxisSkip', true)"
                   :model-value="selectedCard.xAxisSkip ?? 0"
                   type="number"
                   min="0"
@@ -709,7 +709,7 @@
                 />
                 <v-checkbox v-model="chartFollowsTheme" :label="$t('主色跟随主题色')" density="compact" hide-details class="prop-field" />
                 <v-text-field v-model="selectedCard.chartColor" type="color" :label="$t('自定义主色')" :disabled="chartFollowsTheme" density="compact" variant="outlined" hide-details class="prop-field" @update:model-value="markDirty" />
-                <template v-if="supportsMultiSeries && seriesColorRows.length">
+                <template v-if="chartSupports('color', true) && supportsMultiSeries && seriesColorRows.length">
                   <div class="prop-title">{{ $t('后续系列颜色') }}</div>
                   <div v-for="row in seriesColorRows" :key="row.index" class="series-color-row">
                     <span class="series-color-label">{{ row.name }}</span>
@@ -1283,21 +1283,54 @@ function setParamOptions(value: unknown) {
   markDirty()
 }
 
-const chartTypeOptions = computed(() => [
-  { title: t('柱状图'), value: 'bar' },
-  { title: t('横向柱状图'), value: 'barh' },
-  { title: t('折线图'), value: 'line' },
-  { title: t('面积图'), value: 'area' },
-  { title: t('饼图'), value: 'pie' },
-  { title: t('环形图'), value: 'donut' },
-  { title: t('散点图'), value: 'scatter' },
-  { title: t('气泡图'), value: 'bubble' },
-  { title: t('瀑布图'), value: 'waterfall' },
-  { title: t('漏斗图'), value: 'funnel' },
-  { title: t('仪表盘'), value: 'gauge' },
-  { title: t('矩形树图'), value: 'treemap' },
-  { title: t('热力图'), value: 'heatmap' },
-])
+type ChartTypeInfo = {
+  id: string
+  name: string
+  category?: string
+  description?: string
+  aliases?: string[]
+  dataShape?: string
+  capabilities?: Record<string, boolean>
+}
+
+const chartRegistry = computed<ChartTypeInfo[]>(() => {
+  const charts = state.value?.charts
+  return Array.isArray(charts) ? (charts as ChartTypeInfo[]) : []
+})
+
+const chartTypeOptions = computed(() => {
+  // The backend chart registry is the source of truth; the static list is the offline fallback.
+  if (chartRegistry.value.length) {
+    return chartRegistry.value.map((item) => ({ title: t(item.name), value: item.id }))
+  }
+  return [
+    { title: t('柱状图'), value: 'bar' },
+    { title: t('横向柱状图'), value: 'barh' },
+    { title: t('折线图'), value: 'line' },
+    { title: t('面积图'), value: 'area' },
+    { title: t('饼图'), value: 'pie' },
+    { title: t('环形图'), value: 'donut' },
+    { title: t('散点图'), value: 'scatter' },
+    { title: t('气泡图'), value: 'bubble' },
+    { title: t('瀑布图'), value: 'waterfall' },
+    { title: t('漏斗图'), value: 'funnel' },
+    { title: t('仪表盘'), value: 'gauge' },
+    { title: t('矩形树图'), value: 'treemap' },
+    { title: t('热力图'), value: 'heatmap' },
+  ]
+})
+
+const currentChartCaps = computed<Record<string, boolean> | null>(() => {
+  const card = selectedCard.value
+  if (!card || card.type !== 'chart') return null
+  const found = chartRegistry.value.find((item) => item.id === (card.chartType || 'bar'))
+  return found?.capabilities || null
+})
+
+function chartSupports(key: string, fallback: boolean): boolean {
+  const caps = currentChartCaps.value
+  return caps ? !!caps[key] : fallback
+}
 const freezeOptions = computed(() => [
   { title: t('不冻结'), value: 0 },
   { title: t('冻结第 1 列'), value: 1 },

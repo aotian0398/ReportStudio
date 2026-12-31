@@ -7,7 +7,7 @@
       </div>
       <div class="rs-page-actions">
         <v-btn variant="outlined" prepend-icon="mdi-refresh" :loading="loading" @click="load">{{ $t('刷新列表') }}</v-btn>
-        <v-btn color="primary" variant="flat" prepend-icon="mdi-lightning-bolt-outline" :loading="prewarming" @click="prewarm">{{ $t('预热全部') }}</v-btn>
+        <v-btn v-if="auth.canManageDatasources" color="primary" variant="flat" prepend-icon="mdi-lightning-bolt-outline" :loading="prewarming" @click="prewarm">{{ $t('预热全部') }}</v-btn>
       </div>
     </div>
 
@@ -112,6 +112,7 @@
               <td>
                 <div class="rs-row-actions">
                   <v-btn
+                    v-if="auth.canManageDatasources"
                     size="small"
                     variant="text"
                     prepend-icon="mdi-refresh"
@@ -121,6 +122,7 @@
                     @click="refresh(item)"
                   >{{ $t('重建') }}</v-btn>
                   <v-btn
+                    v-if="auth.canManageDatasources"
                     size="small"
                     variant="text"
                     color="error"
@@ -142,7 +144,9 @@
 import { computed, onMounted, ref } from 'vue'
 import { apiFetch } from '../lib/api'
 import { locale, t } from '../i18n'
+import { useAuthStore } from '../stores/auth'
 
+const auth = useAuthStore()
 const loading = ref(true)
 const error = ref('')
 const notice = ref('')

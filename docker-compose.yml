@@ -10,9 +10,19 @@ services:
       Storage__Provider: ${STORAGE_PROVIDER:-json}
       Storage__Postgres__ConnectionString: ${STORAGE_POSTGRES_CONNECTION:-}
       Auth__AdminToken: ${AUTH_ADMIN_TOKEN:-}
+      Auth__CookieSecurePolicy: ${AUTH_COOKIE_SECURE_POLICY:-SameAsRequest}
       Signing__Secret: ${SIGNING_SECRET:-}
+      Security__VerifyOrigin: ${SECURITY_VERIFY_ORIGIN:-true}
+      Security__EnforceContentSecurityPolicy: ${SECURITY_ENFORCE_CSP:-false}
+      OpenApi__Enabled: ${OPENAPI_ENABLED:-true}
+      Notify__TimeoutSeconds: ${NOTIFY_TIMEOUT_SECONDS:-15}
       Tenancy__SelfSignupCreatesTenant: ${TENANCY_SELF_SIGNUP:-true}
       Tenancy__SeedNewTenants: ${TENANCY_SEED_NEW_TENANTS:-false}
+      Tenancy__MembersCanManageDatasources: ${TENANCY_MEMBERS_CAN_MANAGE_DATASOURCES:-false}
+      DuckDb__MemoryLimitMb: ${DUCKDB_MEMORY_LIMIT_MB:-1024}
+      DuckDb__QueryTimeoutSeconds: ${DUCKDB_QUERY_TIMEOUT_SECONDS:-300}
+      DuckDb__TempDirectory: ${DUCKDB_TEMP_DIRECTORY:-}
+      Limits__MaxRowsPerRead: ${LIMITS_MAX_ROWS_PER_READ:-1000000}
       Notify__Enabled: ${NOTIFY_ENABLED:-true}
       Notify__PublicBaseUrl: ${PUBLIC_BASE_URL:-}
       Notify__Smtp__Host: ${SMTP_HOST:-}

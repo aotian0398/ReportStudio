@@ -7,6 +7,7 @@ using ReportStudio.Schedules;
 using ReportStudio.Scheduling;
 using ReportStudio.Security;
 using ReportStudio.Storage;
+using ReportStudio.Storage.Persistence;
 
 namespace ReportStudio;
 
@@ -22,14 +23,16 @@ public static class AlertApi
     {
         var api = app.MapGroup("/api");
 
-        api.MapGet("/alerts", (TenantContext context, RowSecurityContext security) => Results.Ok(context.Store.Alerts
-            .Where(alert => security.CanSeeScope(alert.RowSecurityRole))
-            .OrderBy(alert => alert.Name, StringComparer.CurrentCulture)
-            .Select(alert => View(alert, context.Store, DateTime.Now))));
+        api.MapGet("/alerts", (TenantContext context, RowSecurityContext security, TenantAuthorization auth) =>
+            Results.Ok(auth.Filter(context.Store.Alerts)
+                .Where(alert => security.CanSeeScope(alert.RowSecurityRole))
+                .OrderBy(alert => alert.Name, StringComparer.CurrentCulture)
+                .Select(alert => View(alert, context.Store, DateTime.Now))));
 
-        api.MapPost("/alerts", (AlertDefinition input, TenantContext context, RowSecurityContext security) =>
+        api.MapPost("/alerts", (AlertDefinition input, TenantContext context, RowSecurityContext security,
+            TenantAuthorization auth) =>
         {
-            var error = Validate(input, context.Store);
+            var error = Validate(input, context.Store, context.Tenant?.NotificationSubscriptions);
             if (error is not null) return Results.BadRequest(new { error });
 
             input.Id = string.IsNullOrWhiteSpace(input.Id)
@@ -40,47 +43,55 @@ public static class AlertApi
                 string.Equals(item.Id, input.Id, StringComparison.OrdinalIgnoreCase));
             if (existing is not null && !security.CanSeeScope(existing.RowSecurityRole))
                 return Results.NotFound(new { error = "告警不存在" });
+            input.Project = ProjectDefaults.Normalize(input.Project);
+            if (auth.GuardWrite(existing, input.Project, input.Folder) is { } denied) return denied;
+            var metric = context.Store.FindDefinition(DefinitionKind.Metric, input.MetricId);
+            if (auth.GuardDefinition(metric, "无权引用该项目或文件夹中的度量值。") is { } metricDenied)
+                return metricDenied;
             // Evaluations run with the creator's row-security scope; edits keep the original scope.
             input.RowSecurityRole = existing is not null
                 ? existing.RowSecurityRole
                 : security.IsRestricted ? security.Role : null;
 
-            input.Project = ProjectDefaults.Normalize(input.Project);
-
             // A new alert should not inherit a stale firing state.
             if (string.IsNullOrWhiteSpace(input.LastStatus)) input.LastRunAt = null;
 
             try { return Results.Ok(View(context.Store.Save(input), context.Store, DateTime.Now)); }
-            catch (Exception ex) { return Results.BadRequest(new { error = ex.Message }); }
+            catch (Exception ex) { return Results.BadRequest(new { error = ApiError.Safe(ex) }); }
         });
 
-        api.MapDelete("/alerts/{id}", (string id, TenantContext context, RowSecurityContext security) =>
+        api.MapDelete("/alerts/{id}", (string id, TenantContext context, RowSecurityContext security,
+            TenantAuthorization auth) =>
         {
             var alert = context.Store.Alerts.FirstOrDefault(item => item.Id == id);
             if (alert is null || !security.CanSeeScope(alert.RowSecurityRole))
                 return Results.NotFound(new { error = "告警不存在" });
+            if (auth.GuardDefinition(alert) is { } denied) return denied;
             return context.Store.DeleteAlert(id)
                 ? Results.NoContent()
                 : Results.NotFound(new { error = "告警不存在" });
         });
 
         api.MapPost("/alerts/{id}/toggle", (string id, AlertToggleRequest request, TenantContext context,
-            RowSecurityContext security) =>
+            RowSecurityContext security, TenantAuthorization auth) =>
         {
             var alert = context.Store.Alerts.FirstOrDefault(item => item.Id == id);
             if (alert is null || !security.CanSeeScope(alert.RowSecurityRole))
                 return Results.NotFound(new { error = "告警不存在" });
+            if (auth.GuardDefinition(alert) is { } denied) return denied;
             alert.Enabled = request.Enabled;
             return Results.Ok(View(context.Store.Save(alert), context.Store, DateTime.Now));
         });
 
         // Evaluate immediately; with notify=false this doubles as the designer's "test" button.
         api.MapPost("/alerts/{id}/run", async (string id, bool? notify, TenantContext context,
-            XlsxService xlsx, MetricEngine metrics, NotificationService notifier, RowSecurityContext security) =>
+            XlsxService xlsx, MetricEngine metrics, NotificationService notifier, RowSecurityContext security,
+            TenantAuthorization auth) =>
         {
             var alert = context.Store.Alerts.FirstOrDefault(item => item.Id == id);
             if (alert is null || !security.CanSeeScope(alert.RowSecurityRole))
                 return Results.NotFound(new { error = "告警不存在" });
+            if (auth.GuardDefinition(alert) is { } denied) return denied;
 
             // Evaluate as the alert's own scope so an administrator's manual run produces the same
             // numbers as the scheduled evaluation (and never sees more rows than the owner of the alert).
@@ -98,12 +109,18 @@ public static class AlertApi
                 alert.LastStatus = failed ? "failed" : outcome.Firing ? "firing" : "ok";
 
                 var sent = false;
+                var deliveries = new List<NotificationDeliveryResult>();
                 if (notify == true && !failed && AlertEvaluator.ShouldNotify(alert, outcome, previous))
                 {
-                    await notifier.SendAlertAsync(AlertEvaluator.Subject(alert, outcome), outcome.Message,
-                        alert.Emails, alert.WeComWebhooks);
-                    alert.LastNotifiedAt = DateTime.Now;
-                    sent = true;
+                    deliveries = (await notifier.SendAlertAsync(AlertEvaluator.Subject(alert, outcome), outcome.Message,
+                        context.Tenant?.NotificationSubscriptions, alert.SubscriptionIds, alert.Emails,
+                        alert.WeComWebhooks)).ToList();
+                    var failure = deliveries.FirstOrDefault(item => !item.Ok && !item.Skipped);
+                    if (failure is not null)
+                        alert.LastMessage = outcome.Message + $"（通知发送失败：{failure.Error}）";
+                    else
+                        alert.LastNotifiedAt = DateTime.Now;
+                    sent = deliveries.Any(item => item.Ok);
                 }
 
                 context.Store.Save(alert);
@@ -111,9 +128,18 @@ public static class AlertApi
                 {
                     firing = outcome.Firing,
                     value = outcome.Value,
-                    message = outcome.Message,
+                    message = alert.LastMessage,
                     notified = sent,
-                    status = alert.LastStatus
+                    status = alert.LastStatus,
+                    deliveries = deliveries.Select(item => new
+                    {
+                        item.Channel,
+                        item.SubscriptionId,
+                        item.SubscriptionName,
+                        item.Ok,
+                        item.Skipped,
+                        item.Error
+                    })
                 });
             }
             finally
@@ -124,17 +150,19 @@ public static class AlertApi
 
         api.MapGet("/alerts/status", (IConfiguration config) =>
         {
-            var options = NotifyOptions.FromConfiguration(config);
+            var options = NotifyOptionsFactory.FromConfiguration(config);
             return Results.Ok(new
             {
                 smtpConfigured = options.SmtpConfigured,
                 smtpFrom = config["Notify:Smtp:From"],
-                workerEnabled = config.GetValue("Alerts:WorkerEnabled", true)
+                workerEnabled = config.GetValue("Alerts:WorkerEnabled", true),
+                channels = NotificationChannels.All
             });
         });
     }
 
-    private static string? Validate(AlertDefinition input, ReportStore store)
+    private static string? Validate(AlertDefinition input, ReportStore store,
+        IReadOnlyList<NotificationSubscription>? subscriptions)
     {
         if (string.IsNullOrWhiteSpace(input.Name)) return "请填写告警名称";
         if (input.Name.Length > 60) return "告警名称最多 60 个字符";
@@ -184,6 +212,10 @@ public static class AlertApi
                                            !url.Contains("qyapi.weixin.qq.com", StringComparison.OrdinalIgnoreCase)))
             return "企业微信 Webhook 必须是 qyapi.weixin.qq.com 的 https 地址";
 
+        input.SubscriptionIds = NotificationApi.NormalizeSubscriptionIds(input.SubscriptionIds, subscriptions,
+            out var subscriptionError);
+        if (subscriptionError is not null) return subscriptionError;
+
         input.Params = (input.Params ?? new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase))
             .Where(pair => !string.IsNullOrWhiteSpace(pair.Key))
             .Take(50)
@@ -212,6 +244,7 @@ public static class AlertApi
         alert.Params,
         alert.Emails,
         alert.WeComWebhooks,
+        alert.SubscriptionIds,
         alert.NotifyOnChangeOnly,
         alert.Enabled,
         alert.LastRunAt,

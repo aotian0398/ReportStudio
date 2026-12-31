@@ -10,17 +10,20 @@ namespace ReportStudio.Storage.Persistence.Postgres;
 public sealed class PostgresTenantRepository : ITenantRepository
 {
     private const string UpsertTenant = """
-        insert into tenant (id, name, key_hash, key_salt, key_prefix, created_at, disabled, job_retention, custom_roles)
-        values (@id, @name, @key_hash, @key_salt, @key_prefix, @created_at, @disabled, @job_retention, @custom_roles)
+        insert into tenant (id, name, key_hash, key_salt, key_prefix, created_at, disabled, job_retention, custom_roles, project_grants, notification_subscriptions, share_tokens)
+        values (@id, @name, @key_hash, @key_salt, @key_prefix, @created_at, @disabled, @job_retention, @custom_roles, @project_grants, @notification_subscriptions, @share_tokens)
         on conflict (id) do update set
-            name          = excluded.name,
-            key_hash      = excluded.key_hash,
-            key_salt      = excluded.key_salt,
-            key_prefix    = excluded.key_prefix,
-            created_at    = excluded.created_at,
-            disabled      = excluded.disabled,
-            job_retention = excluded.job_retention,
-            custom_roles  = excluded.custom_roles
+            name                     = excluded.name,
+            key_hash                 = excluded.key_hash,
+            key_salt                 = excluded.key_salt,
+            key_prefix               = excluded.key_prefix,
+            created_at               = excluded.created_at,
+            disabled                 = excluded.disabled,
+            job_retention            = excluded.job_retention,
+            custom_roles             = excluded.custom_roles,
+            project_grants           = excluded.project_grants,
+            notification_subscriptions = excluded.notification_subscriptions,
+            share_tokens             = excluded.share_tokens
         """;
 
     private readonly PostgresDatabase _db;
@@ -34,7 +37,7 @@ public sealed class PostgresTenantRepository : ITenantRepository
 
         using var connection = _db.Open();
         using (var command = new NpgsqlCommand(
-                   "select id, name, key_hash, key_salt, key_prefix, created_at, disabled, job_retention, custom_roles " +
+                   "select id, name, key_hash, key_salt, key_prefix, created_at, disabled, job_retention, custom_roles, project_grants, notification_subscriptions, share_tokens " +
                    "from tenant order by created_at, id", connection))
         using (var reader = command.ExecuteReader())
         {
@@ -53,7 +56,19 @@ public sealed class PostgresTenantRepository : ITenantRepository
                     CustomRoles = reader.IsDBNull(8)
                         ? new List<TenantRoleDefinition>()
                         : JsonSerializer.Deserialize<List<TenantRoleDefinition>>(reader.GetString(8), Json.Options)
-                          ?? new List<TenantRoleDefinition>()
+                          ?? new List<TenantRoleDefinition>(),
+                    ProjectGrants = reader.IsDBNull(9)
+                        ? new List<TenantProjectGrant>()
+                        : JsonSerializer.Deserialize<List<TenantProjectGrant>>(reader.GetString(9), Json.Options)
+                          ?? new List<TenantProjectGrant>(),
+                    NotificationSubscriptions = reader.IsDBNull(10)
+                        ? new List<ReportStudio.Notifications.NotificationSubscription>()
+                        : JsonSerializer.Deserialize<List<ReportStudio.Notifications.NotificationSubscription>>(reader.GetString(10), Json.Options)
+                          ?? new List<ReportStudio.Notifications.NotificationSubscription>(),
+                    ShareTokens = reader.IsDBNull(11)
+                        ? new List<ReportStudio.Tenancy.ShareToken>()
+                        : JsonSerializer.Deserialize<List<ReportStudio.Tenancy.ShareToken>>(reader.GetString(11), Json.Options)
+                          ?? new List<ReportStudio.Tenancy.ShareToken>()
                 };
                 tenants.Add(tenant);
                 byId[tenant.Id] = tenant;
@@ -112,6 +127,21 @@ public sealed class PostgresTenantRepository : ITenantRepository
             command.Parameters.Add(new NpgsqlParameter("@custom_roles", NpgsqlDbType.Jsonb)
             {
                 Value = JsonSerializer.Serialize(tenant.CustomRoles ?? new List<TenantRoleDefinition>(), Json.Options)
+            });
+            command.Parameters.Add(new NpgsqlParameter("@project_grants", NpgsqlDbType.Jsonb)
+            {
+                Value = JsonSerializer.Serialize(tenant.ProjectGrants ?? new List<TenantProjectGrant>(), Json.Options)
+            });
+            command.Parameters.Add(new NpgsqlParameter("@notification_subscriptions", NpgsqlDbType.Jsonb)
+            {
+                Value = JsonSerializer.Serialize(
+                    tenant.NotificationSubscriptions ?? new List<ReportStudio.Notifications.NotificationSubscription>(),
+                    Json.Options)
+            });
+            command.Parameters.Add(new NpgsqlParameter("@share_tokens", NpgsqlDbType.Jsonb)
+            {
+                Value = JsonSerializer.Serialize(
+                    tenant.ShareTokens ?? new List<ReportStudio.Tenancy.ShareToken>(), Json.Options)
             });
             command.ExecuteNonQuery();
         }

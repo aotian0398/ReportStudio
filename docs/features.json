@@ -1,0 +1,72 @@
+[
+  {
+    "key": "ui.datasource-batch-match",
+    "name": "数据源文件夹批量匹配",
+    "description": "数据源列表中的「文件夹批量匹配」入口。",
+    "defaultEnabled": true,
+    "owner": "platform",
+    "createdAt": "2026-12-27T00:00:00Z",
+    "expiresAt": "2027-12-31T00:00:00Z",
+    "cleanup": "移除开关及数据源页按钮上的判断"
+  },
+  {
+    "key": "ui.project-grants",
+    "name": "成员项目权限",
+    "description": "成员的项目 / 文件夹级授权管理界面。",
+    "defaultEnabled": true,
+    "owner": "platform",
+    "createdAt": "2026-12-27T00:00:00Z",
+    "expiresAt": "2027-12-31T00:00:00Z",
+    "cleanup": "移除开关及成员管理页的授权区域"
+  },
+  {
+    "key": "charts.registry",
+    "name": "图表注册表",
+    "description": "图表类型注册表、能力声明与配置兼容层。",
+    "defaultEnabled": true,
+    "owner": "platform",
+    "createdAt": "2026-12-27T00:00:00Z",
+    "expiresAt": "2027-12-31T00:00:00Z",
+    "cleanup": "移除开关，保留注册表"
+  },
+  {
+    "key": "notify.webhooks",
+    "name": "通知 Webhook",
+    "description": "钉钉 / 飞书 / 通用 Webhook 通知渠道。",
+    "defaultEnabled": false,
+    "owner": "platform",
+    "createdAt": "2026-12-27T00:00:00Z",
+    "expiresAt": "2027-12-31T00:00:00Z",
+    "cleanup": "移除开关，保留通知渠道"
+  },
+  {
+    "key": "embed.share",
+    "name": "嵌入与分享",
+    "description": "匿名分享链接与嵌入令牌。",
+    "defaultEnabled": false,
+    "owner": "platform",
+    "createdAt": "2026-12-27T00:00:00Z",
+    "expiresAt": "2027-12-31T00:00:00Z",
+    "cleanup": "移除开关，保留嵌入令牌接口"
+  },
+  {
+    "key": "connectors.enterprise",
+    "name": "政企数据库连接器",
+    "description": "达梦 / 人大金仓 / OceanBase 等企业数据库连接器。",
+    "defaultEnabled": false,
+    "owner": "platform",
+    "createdAt": "2026-12-27T00:00:00Z",
+    "expiresAt": "2027-12-31T00:00:00Z",
+    "cleanup": "移除开关，保留连接器"
+  },
+  {
+    "key": "cli.content-as-code",
+    "name": "Content-as-Code CLI",
+    "description": "validate / lint / deploy 命令行工具。",
+    "defaultEnabled": false,
+    "owner": "platform",
+    "createdAt": "2026-12-27T00:00:00Z",
+    "expiresAt": "2027-12-31T00:00:00Z",
+    "cleanup": "移除开关，保留 CLI"
+  }
+]

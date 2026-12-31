@@ -7,7 +7,7 @@
       </div>
       <div class="rs-page-actions">
         <v-btn variant="outlined" prepend-icon="mdi-refresh" :loading="loading" @click="load">{{ $t('刷新') }}</v-btn>
-        <v-btn color="primary" prepend-icon="mdi-plus" @click="openNew">{{ $t('新建项目') }}</v-btn>
+        <v-btn v-if="auth.canManageTenant" color="primary" prepend-icon="mdi-plus" @click="openNew">{{ $t('新建项目') }}</v-btn>
       </div>
     </div>
 
@@ -52,8 +52,9 @@
             <v-btn size="small" variant="text" prepend-icon="mdi-open-in-new" @click="openProject(project)"> {{ $t('打开') }} </v-btn>
             <v-spacer />
             <v-btn size="small" variant="text" prepend-icon="mdi-tune-variant" @click="openParams(project)">{{ $t('参数') }}</v-btn>
-            <v-btn size="small" variant="text" prepend-icon="mdi-pencil" @click="openEdit(project)">{{ $t('编辑') }}</v-btn>
+            <v-btn v-if="auth.canManageTenant" size="small" variant="text" prepend-icon="mdi-pencil" @click="openEdit(project)">{{ $t('编辑') }}</v-btn>
             <v-btn
+              v-if="auth.canManageTenant"
               size="small"
               variant="text"
               color="error"
@@ -158,9 +159,12 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { apiFetch } from '../lib/api'
+import { apiFetch, type ApiSchemas } from '../lib/api'
 import { ALL_VALUE, dateDefaultSuggestions, parameterOptionTitle, withAllOption } from '../lib/parameters'
 import { t } from '../i18n'
+import { useAuthStore } from '../stores/auth'
+
+const auth = useAuthStore()
 
 type Project = {
   id: string
@@ -230,13 +234,14 @@ async function save() {
   saving.value = true
   formError.value = ''
   try {
+    const payload: ApiSchemas['ProjectDefinition'] = {
+      id: editingId.value || '',
+      name,
+      description: form.value.description.trim(),
+    }
     await apiFetch('/api/projects', {
       method: 'POST',
-      body: JSON.stringify({
-        id: editingId.value || '',
-        name,
-        description: form.value.description.trim(),
-      }),
+      body: JSON.stringify(payload),
     })
     dialogOpen.value = false
     await load()

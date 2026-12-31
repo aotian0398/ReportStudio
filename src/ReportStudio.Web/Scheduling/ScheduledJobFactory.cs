@@ -55,6 +55,11 @@ public static class ScheduledJobFactory
             ScheduleId = schedule.Id,
             NotifyEmails = schedule.Emails.Where(email => !string.IsNullOrWhiteSpace(email)).Distinct().ToList(),
             NotifyWeCom = schedule.WeComWebhooks.Where(url => !string.IsNullOrWhiteSpace(url)).Distinct().ToList(),
+            NotifySubscriptionIds = (schedule.SubscriptionIds ?? new List<string>())
+                .Where(id => !string.IsNullOrWhiteSpace(id))
+                .Select(id => id.Trim())
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList(),
             CreatedAt = now
         };
 

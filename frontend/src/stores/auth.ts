@@ -7,6 +7,18 @@ export type TenantInfo = {
   role?: string
 }
 
+/** What the current account may do in the active tenant (computed by the server). */
+export type AuthCapabilities = {
+  manageTenant: boolean
+  manageDatasources: boolean
+}
+
+/** Project / folder scope granted to a restricted member (folders empty = whole project). */
+export type AuthProjectScope = {
+  project: string
+  folders: string[]
+}
+
 export type AuthUser = {
   authenticated: boolean
   email?: string
@@ -14,6 +26,9 @@ export type AuthUser = {
   defaultTenantId?: string | null
   tenant?: TenantInfo | null
   tenants?: TenantInfo[]
+  capabilities?: AuthCapabilities
+  projectRestricted?: boolean
+  scopes?: AuthProjectScope[]
 }
 
 // Concurrent callers (router guard + App mount) share one /api/auth/me request.
@@ -30,7 +45,18 @@ export const useAuthStore = defineStore('auth', {
     tenants: (s) => s.user?.tenants || [],
     activeTenant: (s) => s.user?.tenant || null,
     canManageTenant: (s) =>
-      s.user?.role === 'PlatformAdmin' || s.user?.tenant?.role === 'Owner',
+      s.user?.capabilities?.manageTenant ??
+      (s.user?.role === 'PlatformAdmin' || s.user?.tenant?.role === 'Owner'),
+    /**
+     * Datasources, shared connections and data uploads are the tenant owner's job: row-level
+     * security can only narrow rows of a datasource that already exists.
+     */
+    canManageDatasources: (s) =>
+      s.user?.capabilities?.manageDatasources ??
+      (s.user?.role === 'PlatformAdmin' || s.user?.tenant?.role === 'Owner'),
+    /** True when the server only exposes a subset of projects/folders to this member. */
+    projectRestricted: (s) => s.user?.projectRestricted === true,
+    projectScopes: (s) => s.user?.scopes || [],
   },
   actions: {
     /** Loads /api/auth/me once; pass force to refresh after login. */

@@ -6,6 +6,19 @@
 
 ### Added
 
+- 图表注册表与配置兼容层：新增 `ChartRegistry`（`ReportStudio.Charts`）集中声明 13 种图表类型的分类、数据形态、别名与能力（`seriesMetric / tableColumns / multiSeries / legend / smoothLine / showValues / horizontal / seriesColumn / xAxisSkip / color`）；`ChartConfigCompat` 把旧配置中的 `column / doughnut / horizontal-bar / tree-map` 等别名与非法图例位置归一化；`GET /api/charts` 与 `/api/state.charts` 暴露注册表；保存报告与导出渲染统一走注册表；报告设计器的图表下拉与属性控件（平滑曲线、图例、显示数值、X 轴跳过、系列颜色）改由注册表能力驱动；旧图表别名在保存时自动规范化。
+- 通知重构（payload × handler × subscription）：新增 `NotificationPayload`、`INotificationHandler`、`NotificationDispatcher` 与 `NotificationSubscription` 模型，支持邮件、企业微信、钉钉（Markdown + HMAC 加签）、飞书 / Lark（交互卡片 + 签名）与通用 Webhook（JSON + 自定义请求头 + Bearer 令牌 + `X-ReportStudio-Signature` 签名）；租户级订阅持久化在租户元数据（JSON / PostgreSQL `005_notifications`），提供 `GET /api/notifications/channels`、`GET/POST /api/notifications/subscriptions`、`DELETE /api/notifications/subscriptions/{id}`（仅所有者可写，成员仅见名称与渠道，密钥 / URL 脱敏，写审计）；计划任务与告警新增 `SubscriptionIds` 并兼容旧 `Emails / WeComWebhooks`，`RenderJob.NotifySubscriptionIds` 随作业下发；告警发送失败原因仍记录到 `LastMessage` 且不重试；Webhook 渠道由 `notify.webhooks` 功能开关控制。
+- 嵌入 / 分享令牌：新增 `ShareToken` 模型（仅保存 SHA-256 哈希与前缀，记录资源、创建人、行级安全角色、过期时间与撤销时间）与租户存储（JSON / PostgreSQL `006_share_tokens`）；`POST /api/share-tokens`（仅 `embed.share` 开关开启后可用，校验可访问的报告、写审计 `share.token.create`）、`GET /api/share-tokens`、`DELETE /api/share-tokens/{id}`（撤销，写审计 `share.token.revoke`）；匿名只读入口 `GET /api/share/{token}` 与 `POST /api/share/{token}/data` 由租户中间件按令牌解析租户与创建者行级安全角色，过期 / 撤销 / 租户禁用 / 开关关闭均返回 404。
+- 连接器 SPI 与政企连接器：`IDataSourceProvider` 新增 `ConnectorCapabilities`（SQL 下推、目录列举、文件型、企业连接器、外部驱动、驱动提示）并随 `/api/datasources/providers` 暴露；`ISqlDialect` 新增 `TextType / DoubleType / TableAliasSeparator` 以正确生成各数据库的下推 SQL；新增 8 个企业连接器：SQL Server（Microsoft.Data.SqlClient）、ClickHouse（ClickHouse.Client）、人大金仓 KingbaseES（Npgsql 协议）、OceanBase / Apache Doris / StarRocks（MySQL 协议）、达梦（运行时加载 `Dm.DmConnection` 驱动）与 Oracle（运行时加载 `Oracle.ManagedDataAccess` 驱动）；整体由 `connectors.enterprise` 开关控制（关闭时列表隐藏且保存 / 测试 / 预览拒绝）；数据源校验改为对所有数据库类型通用。
+- Content-as-Code CLI：新增 `tools/ReportStudio.Cli`（`reportstudio-cli`），支持 `validate <文件或目录>`（ID / 重名 / 引用 / SQL 安全 / 行级安全 / 图表兼容校验）、`lint <文件或目录>`（缺失说明、重复名称、明文连接串、未使用数据源 / 度量值、图表能力不匹配、卡片越界与重叠，`--strict` 将警告视为失败）与 `deploy <文件或目录> --url --api-key [--dry-run]`（按参数 → 连接 → 数据源 → 度量值 → 表格 → 表格布局 → 报告 → 定时任务 → 告警顺序经 HTTP API 创建或更新，自动带版本号处理并发冲突，需服务端开启 `cli.content-as-code` 开关）；支持 `content.json` 清单 + 按类型子目录（`datasources/*.json` 等）与 `kind` 单定义文件；附带 `samples/content/demo/content.json` 示例包。
+
+- 定义契约与迁移框架：所有定义携带 `schemaVersion`（`DefinitionSchema.CurrentVersion=1`）；`DefinitionMigrator` 按类型链式迁移旧文档并在加载后回写；缺步时停留在已达版本，非法迁移被校验拒绝；`ReportStore` 保存时强制写入当前版本。
+- 治理端点与审计日志：`ReportStore` 为每次保存 / 回滚记录定义版本历史（每个定义保留 50 版）与租户审计日志（上限 5000 条）；`DefinitionDiff` 跳过 `version/updatedAt/schemaVersion` 并截断长值、对 `password/secret/token/connectionString` 等敏感字段脱敏（仍记录变更）；新增 `GET /api/audit`、`GET /api/definitions/{kind}/{id}/history[/{version}]`、`POST /api/definitions/{kind}/{id}/rollback`（回滚生成新版本，删除保留历史），成员 / 角色 / 租户 / 项目授权变更同步写入审计。JSON 文件与 PostgreSQL（`002_governance`）双实现。
+- PostgreSQL 版本化迁移：`PostgresDatabase` 按顺序应用 `001_initial_schema`、`002_governance`、`003_project_grants`、`004_features` 并记录到 `schema_migration`，整轮迁移持有 schema advisory lock，幂等可重跑。
+- 项目 / 文件夹级成员权限：`Tenant.ProjectGrants`（`TenantProjectGrant` / `TenantProjectScope`）与统一鉴权入口 `TenantAuthorization`；未配置授权的成员保持全部项目访问，受限成员仅能读取 / 写入被授权项目与文件夹内的定义，跨项目 / 文件夹引用（数据源、表格、布局、度量值、模板）、历史版本与作业均被拒绝；非所有者不能新建 / 删除项目或修改项目周期；新增 `GET /api/tenant/grants` 与 `PUT /api/tenant/members/{userId}/grants`（仅所有者，写审计 `member.grants`）；`/api/auth/me` 与 `/api/state` 返回 `projectRestricted` / `scopes`；提升为 Owner 或移除成员时清理授权。
+- OpenAPI 文档与前后端类型共享：Web 层引入 `Microsoft.AspNetCore.OpenApi`，公开 `GET /api/openapi.json`（OpenAPI 3.1，可用 `OpenApi:Enabled=false` 关闭）；新增 `--export-openapi <path>` 导出命令生成 `docs/openapi.json`，前端通过 `yarn api:types`（`openapi-typescript`）生成 `frontend/src/lib/api-types.ts` 供视图引用；CI 新增 `api-contract` 任务校验提交的文档与生成类型均为最新。
+- 功能开关（Feature Flags）：`FeatureCatalog` 声明开关及生命周期元数据（owner / createdAt / expiresAt / cleanup），`docs/features.json` 为同源清单并由测试校验同步与过期（过期开关使 lifecycle 测试失败）；`FeatureFlagService` 合并目录默认值、`appsettings.json` 的 `Features` 配置节（或环境变量 `Features__<key>`）与运行时覆盖（优先级：管理接口覆盖 > `Features` 配置 > 代码默认值），JSON（`data/system/features.json`）与 PostgreSQL（`004_features` 的 `feature_flag` 表）持久化；`appsettings.json` 预置全部 7 个开关的配置项；新增 `GET /api/features`（登录成员）与 `/api/admin/features`、`PUT /api/admin/features/{key}`（平台管理员）；前端新增 `features` store（认证后加载）并接入数据源页「文件夹批量匹配」入口。
+
 - 共享数据库连接配置：新增 `DatabaseConnection`（`connections.json` / `DefinitionKind.DatabaseConnection`、`ReportStore.DatabaseConnections`、`/api/connections` CRUD）；`DataSourceDefinition.ConnectionId` 引用连接配置，读取时按配置解析类型与连接信息（`DatabaseSourceReader` / `XlsxService` 客户端缓存与抽取 key 随之变化）；API 校验数据源连接引用、保存连接时同步引用数据源类型、拒绝删除仍被引用的连接；数据源编辑页新增「数据库连接」下拉与「管理连接」弹窗（新增/编辑/测试/删除、SQLite 上传），列表显示连接名称；旧版内联连接字符串 / 文件路径保持兼容。
 
 - 报告设计器与预览/检测接口列式迁移：`DashboardEvaluator` 的表格卡片、热力图 / 序列图 / 散点图表格数据、交叉筛选与颜色规则改用 `BuildColumnar` + `TabularTable`（交叉筛选按需构造过滤行视图）；`TableEngine.TakeRowsPreservingSummary` 新增 `TabularTable` 重载；`/api/sources/columns` 与 `/api/tables/test` 改用 `BuildColumnar` / `ReadColumnar`，不再构造 `TableData` 行集。更新文档说明 `TableData` 保留为公开 API 兼容边界与度量/参数/模板扫描路径。
@@ -82,6 +95,7 @@
 - 默认存储改回 JSON（开箱即用，无需数据库）；PostgreSQL 改为显式配置 `Storage__Provider=postgres` 和连接串。
 - Docker Compose 支持通过 `.env` 配置管理员令牌、签名密钥、存储、公开地址和 PDF 转换器路径。
 - CI 增加 PostgreSQL 服务测试，并检查提交的 `src/ReportStudio.Web/wwwroot` 是否与前端源码构建结果一致。
+- 统一许可与文档：许可文件 `MIT + NO CLAUDE` 改名回标准文件名 `LICENSE`（文本与 SPDX 标识不变，MITNC-1.1）；README / README.en.md 的许可徽章与「许可证 / License」章节由 MIT 更正为 MIT + No Capture License（源码可用、非 OSI 开源）的准确说明；THIRD-PARTY-NOTICES.md 的本项目许可引用与 ASP.NET Core 版本（11.0）同步更新。
 
 ### Fixed
 
@@ -89,3 +103,15 @@
 - 兼容 `IN {{p:多选参数}}` 不写括号的 SQL 写法，修复级联选项不生效。
 - 编辑枚举参数时保留已保存的数据源列选择。
 - 日期参数带时间部分时保留时间戳（`yyyy-MM-dd HH:mm:ss`），预览和看板自动使用日期时间输入控件。
+
+### Security
+
+- 数据源治理与凭据脱敏：新增 / 删除数据源、上传数据文件、管理共享连接配置与修改 RLS 规则默认仅限租户所有者或平台管理员（`Tenancy:MembersCanManageDatasources=false` 可显式放开 Member 管理数据源，RLS 仍仅所有者；自定义 RLS 角色永远不可）；非所有者保存已有数据源时服务端从已存定义恢复类型、连接、文件路径与 RLS 规则；预览 / 导出 / 测试接口必须指向已存在的数据源；`/api/state`、`/api/datasources`、`/api/connections` 对非所有者返回脱敏连接串，`/api/auth/me` 返回 `capabilities` 供前端控权。
+- API 错误脱敏与全局异常处理：`ApiError.Safe` 对数据库驱动、IO、网络、超时等基础设施异常返回本地化通用提示 + TraceId 并记日志；未处理异常统一返回 `{ error, code: "internal_error", traceId }`（客户端取消 499）。
+- HTTP 安全基线：`SecurityMiddleware` 追加 `X-Content-Type-Options`、`X-Frame-Options: SAMEORIGIN`、`Referrer-Policy`、`X-Permitted-Cross-Domain-Policies` 与 Content-Security-Policy（默认 report-only，可配置强制）；Cookie 认证的写请求校验同源 `Origin`（`Security:VerifyOrigin`，API Key / Bearer 豁免）；`Auth:CookieSecurePolicy` 默认 `SameAsRequest`。
+- DuckDB 与读取兜底：默认 `DuckDb:MemoryLimitMb=1024`、`DuckDb:QueryTimeoutSeconds=300`、溢写目录 `<data>/tmp/duckdb`（并纳入临时文件清理），进程级 `Limits:MaxRowsPerRead=1000000` 在数据库 / Excel 内存读取超限时截断并给出警告。
+
+### Fixed
+
+- 多实例调度与告警去重：新增 `ISweepLock`（PostgreSQL 会话级 advisory lock / 单实例内存锁），`ScheduleWorker` 与 `AlertWorker` 按租户加锁，避免多实例重复触发；告警先落库再通知，通知失败把原因附加到 `LastMessage` 后保存，不重试刷屏；告警评估按告警的行级安全角色运行。
+- 前端：`DatasourcesView` / `ExtractsView` 按 `capabilities.manageDatasources` 控制新增 / 删除 / 上传 / 连接管理 / 抽取维护入口；补 ESLint（flat config）与 Vitest 单元测试（auth store、参数与格式化工具），修复 `DashChart` 与 props 重名的两个 computed；CI 增加 `yarn lint` 与 `yarn test`。

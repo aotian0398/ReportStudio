@@ -136,9 +136,13 @@ public static class AgentApi
 
         api.MapPost("/chat", async (AgentChatRequest request, AgentRunner runner, AgentOptions options,
             TenantContext context, TenantRegistry tenants, RowSecurityContext security,
-            ILoggerFactory loggerFactory, CancellationToken cancellationToken) =>
+            TenantAuthorization auth, ILoggerFactory loggerFactory, CancellationToken cancellationToken) =>
         {
             var logger = loggerFactory.CreateLogger("ReportStudio.Agent.AgentApi");
+            // The assistant tools read the tenant store directly; project-scoped members are kept out
+            // so they cannot ask the model to read definitions outside their scopes.
+            if (auth.HasProjectRestrictions)
+                return auth.Forbidden("当前账号仅被授权访问部分项目，AI 助手暂不可用。");
             if (!options.Enabled)
                 return Results.Json(new { error = Loc.T("AI 助手已关闭。") }, statusCode: StatusCodes.Status503ServiceUnavailable);
             if (!options.IsConfigured)
@@ -232,13 +236,13 @@ public static class AgentApi
             catch (AgentException ex)
             {
                 logger.LogWarning(ex, "Agent model call failed (model {Model})", options.Model);
-                return Results.Json(new { error = Loc.T("模型调用失败：{0}", ex.Message) },
+                return Results.Json(new { error = Loc.T("模型调用失败：{0}", ApiError.Safe(ex)) },
                     statusCode: StatusCodes.Status502BadGateway);
             }
             catch (Exception ex)
             {
                 logger.LogError(ex, "Agent turn failed (model {Model})", options.Model);
-                return Results.Json(new { error = Loc.T("AI 助手执行失败：{0}", ex.Message) },
+                return Results.Json(new { error = Loc.T("AI 助手执行失败：{0}", ApiError.Safe(ex)) },
                     statusCode: StatusCodes.Status500InternalServerError);
             }
         }).RequireRateLimiting("agent");

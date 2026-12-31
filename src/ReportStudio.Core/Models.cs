@@ -112,6 +112,7 @@ public sealed class ProjectDefinition : IDefinition
     public string? Folder { get; set; }
 
     public int Version { get; set; }
+    public int SchemaVersion { get; set; } = DefinitionSchema.CurrentVersion;
     public DateTime CreatedAt { get; set; } = DateTime.Now;
     public DateTime UpdatedAt { get; set; } = DateTime.Now;
 }
@@ -166,6 +167,7 @@ public sealed class ParameterDefinition : IDefinition
     public string? Description { get; set; }
 
     public int Version { get; set; }
+    public int SchemaVersion { get; set; } = DefinitionSchema.CurrentVersion;
     public DateTime UpdatedAt { get; set; } = DateTime.Now;
 }
 
@@ -192,7 +194,19 @@ public sealed class DatabaseConnection : IDefinition
 
     public string? Description { get; set; }
     public int Version { get; set; }
+    public int SchemaVersion { get; set; } = DefinitionSchema.CurrentVersion;
     public DateTime UpdatedAt { get; set; } = DateTime.Now;
+
+    /// <summary>
+    /// Shallow copy without the connection string, for API responses sent to callers that may not
+    /// see credentials. The stored definition is never modified.
+    /// </summary>
+    public DatabaseConnection WithoutCredentials()
+    {
+        var copy = (DatabaseConnection)MemberwiseClone();
+        copy.ConnectionString = null;
+        return copy;
+    }
 }
 
 public sealed class DataSourceDefinition : IDefinition
@@ -307,6 +321,7 @@ public sealed class DataSourceDefinition : IDefinition
     public string? CustomSql { get; set; }
 
     public int Version { get; set; }
+    public int SchemaVersion { get; set; } = DefinitionSchema.CurrentVersion;
     public DateTime UpdatedAt { get; set; } = DateTime.Now;
 
     /// <summary>Returns a shallow copy with connection fields taken from a shared profile.</summary>
@@ -316,6 +331,17 @@ public sealed class DataSourceDefinition : IDefinition
         copy.Type = connection.Type;
         copy.FilePath = connection.FilePath ?? "";
         copy.ConnectionString = connection.ConnectionString;
+        return copy;
+    }
+
+    /// <summary>
+    /// Shallow copy without the connection string, for API responses sent to callers that may not
+    /// see credentials. The stored definition is never modified.
+    /// </summary>
+    public DataSourceDefinition WithoutCredentials()
+    {
+        var copy = (DataSourceDefinition)MemberwiseClone();
+        copy.ConnectionString = null;
         return copy;
     }
 
@@ -596,6 +622,7 @@ public sealed class TableDefinition : IDefinition
     public string? NumberFormat { get; set; }
 
     public int Version { get; set; }
+    public int SchemaVersion { get; set; } = DefinitionSchema.CurrentVersion;
     public DateTime UpdatedAt { get; set; } = DateTime.Now;
 
     /// <summary>Snapshot comparison: null | prev | yoy | both.</summary>
@@ -648,6 +675,7 @@ public sealed class MetricDefinition : IDefinition
     public string Format { get; set; } = "";
     public string? Unit { get; set; }
     public int Version { get; set; }
+    public int SchemaVersion { get; set; } = DefinitionSchema.CurrentVersion;
     public DateTime UpdatedAt { get; set; } = DateTime.Now;
 
     [JsonIgnore]
@@ -706,6 +734,9 @@ public sealed class AlertDefinition : IDefinition
     public List<string> Emails { get; set; } = new();
     public List<string> WeComWebhooks { get; set; } = new();
 
+    /// <summary>Tenant notification subscription ids to notify in addition to the legacy fields.</summary>
+    public List<string> SubscriptionIds { get; set; } = new();
+
     /// <summary>Notify only when the state changes (ok → firing, firing → ok) instead of every run.</summary>
     public bool NotifyOnChangeOnly { get; set; } = true;
 
@@ -720,6 +751,7 @@ public sealed class AlertDefinition : IDefinition
     public DateTime? LastNotifiedAt { get; set; }
 
     public int Version { get; set; }
+    public int SchemaVersion { get; set; } = DefinitionSchema.CurrentVersion;
     public DateTime UpdatedAt { get; set; } = DateTime.Now;
 }
 
@@ -763,6 +795,9 @@ public sealed class ScheduleDefinition : IDefinition
     /// <summary>WeCom group-robot webhook URLs.</summary>
     public List<string> WeComWebhooks { get; set; } = new();
 
+    /// <summary>Tenant notification subscription ids to notify in addition to the legacy fields.</summary>
+    public List<string> SubscriptionIds { get; set; } = new();
+
     public bool Enabled { get; set; } = true;
 
     public DateTime? LastRunAt { get; set; }
@@ -771,6 +806,7 @@ public sealed class ScheduleDefinition : IDefinition
     public string? LastJobId { get; set; }
 
     public int Version { get; set; }
+    public int SchemaVersion { get; set; } = DefinitionSchema.CurrentVersion;
     public DateTime UpdatedAt { get; set; } = DateTime.Now;
 }
 
@@ -805,6 +841,7 @@ public sealed class MetricSnapshotSchedule : IDefinition
     public string? LastSnapshotId { get; set; }
 
     public int Version { get; set; }
+    public int SchemaVersion { get; set; }
     public DateTime UpdatedAt { get; set; } = DateTime.Now;
 }
 
@@ -823,6 +860,7 @@ public sealed class TemplateDefinition : IDefinition
     public string Type { get; set; } = "docx"; // docx | html | pptx
     public DateTime UploadedAt { get; set; } = DateTime.Now;
     public int Version { get; set; }
+    public int SchemaVersion { get; set; } = DefinitionSchema.CurrentVersion;
 
     /// <summary>Last metadata change (rename / re-project); <see cref="UploadedAt"/> is the original upload.</summary>
     public DateTime UpdatedAt { get; set; } = DateTime.Now;

@@ -290,9 +290,10 @@ public sealed class ReportRunner
 
             // Scheduled jobs push the finished files by email / WeCom; delivery never fails the job.
             var finished = jobs.Get(jobId);
-            if (finished is not null && (finished.NotifyEmails.Count > 0 || finished.NotifyWeCom.Count > 0))
+            if (finished is not null && (finished.NotifyEmails.Count > 0 || finished.NotifyWeCom.Count > 0 ||
+                                         finished.NotifySubscriptionIds.Count > 0))
             {
-                try { await _notify.SendAsync(finished); }
+                try { await _notify.SendAsync(finished, _context.Tenant?.NotificationSubscriptions); }
                 catch (Exception notifyError)
                 {
                     _logger.LogWarning(notifyError, "Job {JobId}: notification failed", jobId);

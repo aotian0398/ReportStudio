@@ -7,6 +7,7 @@ using ReportStudio.Metrics;
 using ReportStudio.Models;
 using ReportStudio.Rendering;
 using ReportStudio.Storage;
+using ReportStudio.Storage.Persistence;
 using ReportStudio.Tables;
 
 namespace ReportStudio;
@@ -53,11 +54,6 @@ public static class DashboardApi
     private static readonly Regex IdPattern = new("^[A-Za-z0-9_-]{1,64}$", RegexOptions.Compiled);
     private static readonly Regex FileNamePattern = new("^[A-Za-z0-9_.-]{1,100}$", RegexOptions.Compiled);
     private static readonly string[] CardTypes = { "metric", "chart", "table", "text", "image", "param" };
-    private static readonly string[] ChartTypes =
-    {
-        "bar", "barh", "line", "area", "pie", "donut", "scatter", "bubble",
-        "waterfall", "funnel", "gauge", "treemap", "heatmap"
-    };
     private static readonly Regex PlaceholderKey = new("^[A-Za-z0-9_.-]{1,40}$", RegexOptions.Compiled);
 
     public static void MapDashboardApi(this WebApplication app)
@@ -67,7 +63,7 @@ public static class DashboardApi
 
         // ------------------------------------------------------------ CRUD
 
-        api.MapGet("/dashboards", (ReportStore store) => Results.Ok(store.Dashboards
+        api.MapGet("/dashboards", (ReportStore store, TenantAuthorization auth) => Results.Ok(auth.Filter(store.Dashboards)
             .OrderByDescending(d => d.UpdatedAt)
             .Select(d => new
             {
@@ -85,25 +81,33 @@ public static class DashboardApi
                 cardCount = (d.Canvases ?? new List<DashboardCanvas>()).Sum(c => c.Cards?.Count ?? 0)
             })));
 
-        api.MapGet("/dashboards/{id}", (string id, ReportStore store) =>
+        api.MapGet("/dashboards/{id}", (string id, ReportStore store, TenantAuthorization auth) =>
         {
             var dashboard = Find(store, id);
-            return dashboard is null ? Results.NotFound(new { error = "报告不存在" }) : Results.Ok(dashboard);
+            if (dashboard is null) return Results.NotFound(new { error = "报告不存在" });
+            if (auth.GuardDefinition(dashboard) is { } denied) return denied;
+            return Results.Ok(dashboard);
         });
 
-        api.MapPost("/dashboards", (DashboardDefinition input, ReportStore store) =>
+        api.MapPost("/dashboards", (DashboardDefinition input, ReportStore store, TenantAuthorization auth) =>
         {
             var error = ValidateAndNormalize(input);
             if (error is not null) return Results.BadRequest(new { error });
+
+            if (auth.GuardWrite(store.FindDefinition(DefinitionKind.Dashboard, input.Id), input.Project, input.Folder)
+                is { } denied) return denied;
+            if (GuardReferences(input, store, auth) is { } referenceDenied) return referenceDenied;
 
             store.Save(input);
             return Results.Ok(input);
         });
 
-        api.MapDelete("/dashboards/{id}", (string id, ReportStore store, IBlobStore blobs) =>
+        api.MapDelete("/dashboards/{id}", (string id, ReportStore store, IBlobStore blobs,
+            TenantAuthorization auth) =>
         {
             var dashboard = Find(store, id);
             if (dashboard is null) return Results.NotFound();
+            if (auth.GuardDefinition(dashboard) is { } denied) return denied;
 
             var images = (dashboard.Canvases ?? new List<DashboardCanvas>())
                 .SelectMany(c => c.Cards ?? new List<DashboardCard>())
@@ -139,20 +143,28 @@ public static class DashboardApi
         api.MapGet("/dashboards/{id}/data", (string id, string? canvasId, string? cards, bool? refresh,
             string? xfCard, string? xfField, string? xfValue, string? xfValues,
             TenantContext context, MetricEngine metrics, TableEngine tables,
-            ParameterOptionsResolver parameterOptions) =>
+            ParameterOptionsResolver parameterOptions, TenantAuthorization auth) =>
         {
             var dashboard = Find(context.Store, id);
             if (dashboard is null) return Results.NotFound(new { error = "报告不存在" });
+            if (auth.GuardDefinition(dashboard) is { } denied) return denied;
             return Evaluate(dashboard, canvasId, context.Store, metrics, tables, parameterOptions, ParseCards(cards),
                 refresh == true, context.Tenant?.Id, ParseCrossFilter(xfCard, xfField, xfValue, SplitValues(xfValues)));
         });
 
         // Evaluates an unsaved dashboard (designer refresh without saving first).
         api.MapPost("/dashboards/data", (DashboardDataRequest request, TenantContext context,
-            MetricEngine metrics, TableEngine tables, ParameterOptionsResolver parameterOptions) =>
-            Evaluate(request.Dashboard, request.CanvasId, context.Store, metrics, tables, parameterOptions,
+            MetricEngine metrics, TableEngine tables, ParameterOptionsResolver parameterOptions,
+            TenantAuthorization auth) =>
+        {
+            var dashboard = request.Dashboard ?? new DashboardDefinition();
+            if (auth.GuardWrite(context.Store.FindDefinition(DefinitionKind.Dashboard, dashboard.Id),
+                    ProjectDefaults.Normalize(dashboard.Project), dashboard.Folder) is { } denied) return denied;
+            if (GuardReferences(dashboard, context.Store, auth) is { } referenceDenied) return referenceDenied;
+            return Evaluate(dashboard, request.CanvasId, context.Store, metrics, tables, parameterOptions,
                 request.CardIds, request.Refresh, context.Tenant?.Id,
-                ParseCrossFilter(request.CrossCardId, request.CrossField, request.CrossValue, request.CrossValues)));
+                ParseCrossFilter(request.CrossCardId, request.CrossField, request.CrossValue, request.CrossValues));
+        });
 
         // ------------------------------------------------------------ layout / theme
 
@@ -236,10 +248,11 @@ public static class DashboardApi
 
         api.MapGet("/dashboards/{id}/export", (string id, string? format, string? canvasId, string? all,
             TenantContext context, MetricEngine metrics, TableEngine tables, IConfiguration configuration,
-            ParameterOptionsResolver parameterOptions) =>
+            ParameterOptionsResolver parameterOptions, TenantAuthorization auth) =>
         {
             var dashboard = Find(context.Store, id);
             if (dashboard is null) return Results.NotFound(new { error = "报告不存在" });
+            if (auth.GuardDefinition(dashboard) is { } denied) return denied;
 
             var kind = (format ?? "html").Trim().ToLowerInvariant();
             if (kind is not ("html" or "pdf" or "png"))
@@ -319,6 +332,40 @@ public static class DashboardApi
     private static DashboardDefinition? Find(ReportStore store, string id) =>
         store.Dashboards.FirstOrDefault(d => string.Equals(d.Id, id, StringComparison.OrdinalIgnoreCase));
 
+    /// <summary>A restricted member may only bind cards to metrics / tables inside its project scopes.</summary>
+    private static IResult? GuardReferences(DashboardDefinition dashboard, ReportStore store, TenantAuthorization auth)
+    {
+        if (!auth.HasProjectRestrictions) return null;
+        foreach (var card in (dashboard.Canvases ?? new List<DashboardCanvas>())
+                     .SelectMany(canvas => canvas.Cards ?? new List<DashboardCard>()))
+        {
+            var metricIds = new List<string?> { card.MetricId };
+            metricIds.AddRange(card.MetricIds ?? new List<string>());
+            metricIds.AddRange((card.Placeholders ?? new List<DashboardTextPlaceholder>())
+                .Select(placeholder => placeholder.MetricId));
+            foreach (var id in metricIds.Where(id => !string.IsNullOrWhiteSpace(id))
+                         .Distinct(StringComparer.OrdinalIgnoreCase))
+            {
+                var metric = store.FindDefinition(DefinitionKind.Metric, id);
+                if (metric is not null && auth.GuardDefinition(metric, "无权引用该项目或文件夹中的度量值。") is { } denied)
+                    return denied;
+            }
+            if (!string.IsNullOrWhiteSpace(card.TableId))
+            {
+                var table = store.FindDefinition(DefinitionKind.Table, card.TableId);
+                if (table is not null && auth.GuardDefinition(table, "无权引用该项目或文件夹中的表格。") is { } tableDenied)
+                    return tableDenied;
+            }
+            if (!string.IsNullOrWhiteSpace(card.TableLayoutId))
+            {
+                var layout = store.FindDefinition(DefinitionKind.TableLayout, card.TableLayoutId);
+                if (layout is not null && auth.GuardDefinition(layout, "无权引用该项目或文件夹中的表格布局。") is { } layoutDenied)
+                    return layoutDenied;
+            }
+        }
+        return null;
+    }
+
     private static List<string>? ParseCards(string? cards) =>
         string.IsNullOrWhiteSpace(cards)
             ? null
@@ -332,7 +379,7 @@ public static class DashboardApi
         ? null
         : values.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList();
 
-    private static DashboardCrossFilter? ParseCrossFilter(string? cardId, string? field, string? value,
+    internal static DashboardCrossFilter? ParseCrossFilter(string? cardId, string? field, string? value,
         IReadOnlyList<string>? values = null)
     {
         if (string.IsNullOrWhiteSpace(cardId) || string.IsNullOrWhiteSpace(field)) return null;
@@ -349,7 +396,7 @@ public static class DashboardApi
         return new DashboardCrossFilter(cardId.Trim(), field.Trim(), picked);
     }
 
-    private static IResult Evaluate(DashboardDefinition dashboard, string? canvasId, ReportStore store,
+    internal static IResult Evaluate(DashboardDefinition dashboard, string? canvasId, ReportStore store,
         MetricEngine metrics, TableEngine tables, ParameterOptionsResolver parameterOptions,
         IReadOnlyCollection<string>? cardIds = null, bool refresh = false, string? cacheScope = null,
         DashboardCrossFilter? crossFilter = null)
@@ -516,9 +563,7 @@ public static class DashboardApi
                     .ToList();
                 while (card.SeriesColors.Count > 0 && card.SeriesColors[^1].Length == 0)
                     card.SeriesColors.RemoveAt(card.SeriesColors.Count - 1);
-                card.ChartType = ChartTypes.Contains((card.ChartType ?? "").ToLowerInvariant())
-                    ? card.ChartType!.ToLowerInvariant()
-                    : "bar";
+                card.ChartType = ReportStudio.Charts.ChartRegistry.Normalize(card.ChartType);
                 card.XAxisSkip = Math.Clamp(card.XAxisSkip, 0, 999);
                 card.Align = NormalizeAlign(card.Align);
                 card.LegendPosition = NormalizeLegendPosition(card.LegendPosition);
