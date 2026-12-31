@@ -75,6 +75,22 @@ public sealed class ProjectStoreTests : IDisposable
     }
 
     [Fact]
+    public void Summary_total_excludes_connection_profiles_when_no_connection_category_is_shown()
+    {
+        _env.Store.Save(Source("ds_total_conn", "统计项目"));
+        _env.Store.Save(new DatabaseConnection
+        {
+            Id = "conn_total", Name = "共享连接", Type = "sqlite", Project = "统计项目", FilePath = "samples/test.db"
+        });
+
+        var summary = _env.Store.ProjectSummaries().Single(project => project.Id == "统计项目");
+
+        Assert.Equal(1, summary.Datasources);
+        Assert.Equal(1, summary.Connections);
+        Assert.Equal(1, summary.Total);
+    }
+
+    [Fact]
     public void Renaming_a_project_moves_its_definitions()
     {
         _env.Store.Save(Source("ds_rename", "旧项目"));

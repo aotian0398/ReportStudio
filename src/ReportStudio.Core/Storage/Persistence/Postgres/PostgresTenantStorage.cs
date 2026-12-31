@@ -28,6 +28,9 @@ public sealed class PostgresTenantStorage : ITenantStorage
 
     public SnapshotStore CreateSnapshots(string tenantId) => new(new PostgresSnapshotRepository(_db, tenantId));
 
+    public MetricSnapshotStore CreateMetricSnapshots(string tenantId) =>
+        new(new PostgresMetricSnapshotRepository(_db, tenantId));
+
     public IBlobStore CreateBlobs(string tenantId) => new FileBlobStore(AppPaths.ForTenant(_dataRoot, tenantId));
 
     public IDataFileStore CreateDataFiles(string tenantId) =>
@@ -35,4 +38,7 @@ public sealed class PostgresTenantStorage : ITenantStorage
 
     public IAgentConversationStore CreateAgentConversations(string tenantId) =>
         new PostgresAgentConversationStore(_db, tenantId);
+
+    public IAgentSkillStore CreateAgentSkills(string tenantId) =>
+        new PostgresAgentSkillStore(_db, tenantId);
 }

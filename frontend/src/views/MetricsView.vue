@@ -6,6 +6,7 @@
         <p class="rs-page-subtitle">{{ $t('维护基础、派生与 SQL 度量值，支持条件筛选、分组序列与在线试算。') }}</p>
       </div>
       <div class="rs-page-actions">
+        <v-btn variant="outlined" prepend-icon="mdi-camera-outline" @click="openSnapshots">{{ $t('保存为快照') }}</v-btn>
         <v-btn variant="outlined" prepend-icon="mdi-refresh" :loading="loading" @click="load">{{ $t('刷新') }}</v-btn>
         <v-btn color="primary" prepend-icon="mdi-plus" @click="openNew">{{ $t('新增度量值') }}</v-btn>
       </div>
@@ -77,10 +78,10 @@
           <div class="rs-empty-text">{{ $t('从数据源中选择聚合方式，或使用派生表达式与 SQL 构建更复杂的指标。') }}</div>
           <v-btn class="mt-4" color="primary" prepend-icon="mdi-plus" @click="openNew">{{ $t('新增度量值') }}</v-btn>
         </div>
-        <v-table v-else>
+        <v-table v-else class="metrics-table">
           <thead>
             <tr>
-              <th style="min-width: 250px">{{ $t('名称') }}</th>
+              <th style="width: 320px">{{ $t('名称') }}</th>
               <th style="width: 150px">ID</th>
               <th style="width: 120px">{{ $t('项目') }}</th>
               <th style="width: 100px">{{ $t('类型') }}</th>
@@ -102,8 +103,8 @@
                     <v-icon :icon="metricIcon(m)" size="18" />
                   </div>
                   <div style="min-width: 0">
-                    <div class="name">{{ m.name }}</div>
-                    <div class="sub">{{ m.description || $t('暂无说明') }}</div>
+                    <div class="name" :title="m.name">{{ m.name }}</div>
+                    <div class="sub" :title="m.description || ''">{{ m.description || $t('暂无说明') }}</div>
                   </div>
                 </div>
               </td>
@@ -533,10 +534,11 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
 import { apiFetch } from '../lib/api'
 import { locale, t } from '../i18n'
 import { metricDisplayText } from '../lib/format'
-import { projectFilterTitle, useProjectFilter } from '../lib/projectFilter'
+import { ALL_PROJECTS, projectFilterTitle, useProjectFilter } from '../lib/projectFilter'
 import { foldersFor, inFolder, loadFolders, useFolderFilter } from '../lib/folders'
 import FolderMoveDialog from '../components/FolderMoveDialog.vue'
 import ParamPicker from '../components/ParamPicker.vue'
@@ -548,6 +550,13 @@ const allParameters = ref<any[]>([])
 const datasources = ref<any[]>([])
 const { projectFilter, projectOptions, projectChoices, setProjectNames, onProjectChange } = useProjectFilter()
 const { folderFilter } = useFolderFilter()
+const router = useRouter()
+
+function openSnapshots() {
+  const query: Record<string, string> = { save: '1' }
+  if (projectFilter.value !== ALL_PROJECTS) query.project = projectFilter.value
+  void router.push({ path: '/metric-snapshots', query })
+}
 
 const folderDialog = ref(false)
 const folderTarget = ref<any>(null)

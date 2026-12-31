@@ -81,4 +81,40 @@ public class ReportStoreTests
     [Fact]
     public void Normalize_caps_long_names_at_40_characters() =>
         Assert.Equal(40, ProjectDefaults.Normalize(new string('项', 60)).Length);
+
+    [Fact]
+    public void Deleting_metrics_including_the_last_does_not_invalidate_concurrent_enumerations()
+    {
+        using var env = new TestEnv();
+        var snapshot = env.Store.Metrics;
+        Assert.NotEmpty(snapshot);
+        using var enumerator = snapshot.GetEnumerator();
+        Assert.True(enumerator.MoveNext());
+        var seen = 1;
+
+        // Delete from the back to the first metric (including the last one) while the
+        // previously captured list is still being enumerated — this used to throw
+        // "Collection was modified; enumeration operation may not execute".
+        foreach (var id in snapshot.Select(metric => metric.Id).Reverse().ToList())
+            Assert.True(env.Store.DeleteMetric(id));
+
+        while (enumerator.MoveNext()) seen++;
+        Assert.Equal(snapshot.Count, seen);
+        Assert.Empty(env.Store.Metrics);
+        Assert.False(env.Store.DeleteMetric(snapshot[^1].Id));
+
+        // Saving publishes a new list instance too, so old snapshots stay stable.
+        env.Store.Save(new MetricDefinition
+        {
+            Id = "m_after_delete",
+            Name = "删除后新增",
+            Project = "测试项目",
+            SourceId = TestEnv.SourceId,
+            Agg = "count"
+        });
+        Assert.Equal(seen, snapshot.Count);
+        var saved = Assert.Single(env.Store.Metrics);
+        Assert.Equal("m_after_delete", saved.Id);
+        Assert.Equal(1, saved.Version);
+    }
 }

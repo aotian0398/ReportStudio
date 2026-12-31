@@ -69,21 +69,35 @@ public sealed class RenderWorker : BackgroundService
             }
         }
 
+        var failures = 0;
         while (!stoppingToken.IsCancellationRequested)
         {
             QueuedJob? claim;
             try
             {
                 claim = await _queue.DequeueAsync(stoppingToken);
+                failures = 0;
             }
-            catch (OperationCanceledException)
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {
                 break;
+            }
+            catch (Exception ex)
+            {
+                // A transient storage error (for example a PostgreSQL timeout) must never fault
+                // this BackgroundService: the default host behaviour would stop the whole web app.
+                failures++;
+                var delay = TimeSpan.FromSeconds(Math.Min(30, Math.Pow(2, Math.Min(failures, 5))));
+                _logger.LogWarning(ex, "Claiming the next render job failed; retrying in {Delay}s", delay.TotalSeconds);
+                try { await Task.Delay(delay, stoppingToken); }
+                catch (OperationCanceledException) { break; }
+                continue;
             }
 
             if (claim is not { } job)
             {
-                await Task.Delay(TimeSpan.FromSeconds(1), stoppingToken);
+                try { await Task.Delay(TimeSpan.FromSeconds(1), stoppingToken); }
+                catch (OperationCanceledException) { break; }
                 continue;
             }
 

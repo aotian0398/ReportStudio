@@ -194,9 +194,29 @@ public sealed class OpenAiCompatibleChatClient : IChatCompletionClient
         {
             var obj = new JsonObject
             {
-                ["role"] = message.Role,
-                ["content"] = message.Content
+                ["role"] = message.Role
             };
+            if (message.ImageDataUrls is { Count: > 0 })
+            {
+                // Multimodal content: a text part plus one image_url part per data URL.
+                var parts = new JsonArray();
+                if (!string.IsNullOrWhiteSpace(message.Content))
+                    parts.Add(new JsonObject { ["type"] = "text", ["text"] = message.Content });
+                foreach (var dataUrl in message.ImageDataUrls)
+                {
+                    if (string.IsNullOrWhiteSpace(dataUrl)) continue;
+                    parts.Add(new JsonObject
+                    {
+                        ["type"] = "image_url",
+                        ["image_url"] = new JsonObject { ["url"] = dataUrl }
+                    });
+                }
+                obj["content"] = parts;
+            }
+            else
+            {
+                obj["content"] = message.Content;
+            }
             if (message.ToolCalls is { Count: > 0 })
             {
                 var calls = new JsonArray();

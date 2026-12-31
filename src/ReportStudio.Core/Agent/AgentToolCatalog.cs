@@ -2,13 +2,17 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+using ReportStudio.Dashboards;
 using ReportStudio.Data;
 using ReportStudio.Docx;
 using ReportStudio.Localization;
 using ReportStudio.Metrics;
 using ReportStudio.Models;
+using ReportStudio.Security;
 using ReportStudio.Storage;
 using ReportStudio.Tables;
+using ReportStudio.Tenancy;
 
 namespace ReportStudio.Agent;
 
@@ -26,13 +30,56 @@ public sealed class AgentToolCatalog
     private readonly List<AgentTool> _tools;
     private readonly Dictionary<string, AgentTool> _byName;
     private readonly List<AgentToolSpec> _specs;
+    private readonly bool _outputSql;
+    private readonly AgentVisionClient? _vision;
+    private readonly AgentUploadStore? _uploads;
+    private readonly MetricSnapshotStore? _metricSnapshots;
+    private readonly MetricHistoryService? _metricHistory;
+    private readonly RowSecurityContext? _security;
+    private readonly int _toolResultChars;
+    private string? _currentProject;
+    private static readonly Regex DashboardIdPattern = new("^[A-Za-z0-9_-]{1,64}$", RegexOptions.Compiled);
+    private static readonly HashSet<string> DashboardCardTypes = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "metric", "chart", "table", "text", "image", "param"
+    };
+    private static readonly HashSet<string> DashboardChartTypes = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "bar", "barh", "line", "area", "pie", "donut", "scatter", "bubble",
+        "waterfall", "funnel", "gauge", "treemap", "heatmap"
+    };
+    /// <summary>Vision-model roles / aliases → ReportStudio card roles (metric | chart | table | text).</summary>
+    private static readonly Dictionary<string, string> DesignRoleAliases = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["metric"] = "metric", ["kpi"] = "metric", ["number"] = "metric", ["value"] = "metric",
+        ["stat"] = "metric", ["indicator"] = "metric", ["card"] = "metric",
+        ["chart"] = "chart", ["graph"] = "chart", ["line"] = "chart", ["line_chart"] = "chart",
+        ["linechart"] = "chart", ["bar"] = "chart", ["bar_chart"] = "chart", ["barchart"] = "chart",
+        ["column"] = "chart", ["area"] = "chart", ["pie"] = "chart", ["donut"] = "chart", ["ring"] = "chart",
+        ["scatter"] = "chart", ["bubble"] = "chart", ["waterfall"] = "chart", ["funnel"] = "chart",
+        ["gauge"] = "chart", ["heatmap"] = "chart", ["treemap"] = "chart",
+        ["table"] = "table", ["grid"] = "table", ["list"] = "table", ["detail"] = "table", ["matrix"] = "table",
+        ["text"] = "text", ["title"] = "text", ["heading"] = "text", ["note"] = "text",
+        ["annotation"] = "text", ["filter"] = "text", ["param"] = "text", ["parameter"] = "text"
+    };
 
-    public AgentToolCatalog(ReportStore store, XlsxService xlsx, MetricEngine metrics, TableEngine tables)
+    private sealed record DesignCatalogEntry(string Id, string Name, string Kind, string? Description);
+
+    public AgentToolCatalog(ReportStore store, XlsxService xlsx, MetricEngine metrics, TableEngine tables,
+        AgentOptions? options = null, AgentVisionClient? vision = null, AgentUploadStore? uploads = null,
+        MetricSnapshotStore? metricSnapshots = null, RowSecurityContext? security = null)
     {
         _store = store;
         _xlsx = xlsx;
         _metrics = metrics;
         _tables = tables;
+        _outputSql = options?.OutputSql ?? true;
+        _vision = vision;
+        _uploads = uploads;
+        _metricSnapshots = metricSnapshots;
+        _metricHistory = metricSnapshots is null ? null : new MetricHistoryService(metricSnapshots);
+        _security = security;
+        _toolResultChars = options?.MaxToolResultChars ?? 6000;
         _tools = BuildTools();
         _byName = _tools.ToDictionary(tool => tool.Name, StringComparer.OrdinalIgnoreCase);
         _specs = _tools.Select(tool => tool.ToSpec()).ToList();
@@ -43,6 +90,37 @@ public sealed class AgentToolCatalog
 
     public AgentTool? Find(string name) =>
         _byName.TryGetValue(name, out var tool) ? tool : null;
+
+    /// <summary>
+    /// Scopes default discovery and name lookups to the project selected in the UI for one turn.
+    /// Explicit tool arguments (for example <c>project</c> on list_definitions) still win.
+    /// </summary>
+    public IDisposable UseProject(string? project)
+    {
+        var previous = _currentProject;
+        _currentProject = string.IsNullOrWhiteSpace(project) ? null : project.Trim();
+        return new ProjectScope(this, previous);
+    }
+
+    private sealed class ProjectScope : IDisposable
+    {
+        private readonly AgentToolCatalog _catalog;
+        private readonly string? _previous;
+        private bool _disposed;
+
+        public ProjectScope(AgentToolCatalog catalog, string? previous)
+        {
+            _catalog = catalog;
+            _previous = previous;
+        }
+
+        public void Dispose()
+        {
+            if (_disposed) return;
+            _disposed = true;
+            _catalog._currentProject = _previous;
+        }
+    }
 
     private List<AgentTool> BuildTools() => new()
     {
@@ -117,6 +195,45 @@ public sealed class AgentToolCatalog
         },
         new AgentTool
         {
+            Name = "list_metric_snapshots",
+            Title = "查看指标快照",
+            Description = "List saved metric snapshots (project-scoped point-in-time captures of metric values, manual or scheduled), newest business date first. Use it to see what history exists before calling get_metric_history. Returns metadata only (id, name, project, business date, source, metric ids/counts, captured parameters are not listed here).",
+            ParametersJson = """
+            {
+              "type": "object",
+              "properties": {
+                "project": {"type": "string", "description": "Optional exact project name; defaults to the current project context when one is selected."},
+                "metric": {"type": "string", "description": "Optional metric id or exact name; only snapshots that captured this metric."},
+                "from": {"type": "string", "description": "Optional start business date (yyyy-MM-dd, inclusive)."},
+                "to": {"type": "string", "description": "Optional end business date (yyyy-MM-dd, inclusive)."},
+                "limit": {"type": "integer", "description": "Maximum snapshots to return, 1-100 (default 30)."}
+              }
+            }
+            """,
+            Execute = (args, _) => Task.FromResult(ListMetricSnapshots(args))
+        },
+        new AgentTool
+        {
+            Name = "get_metric_history",
+            Title = "读取指标历史",
+            Description = "Read the deterministic history of one or more metrics across saved metric snapshots. The engine returns each snapshot's actual value/display, delta and percent change, summary statistics (first/last, min/max, average, up/down counts, longest runs, largest rise/drop, linear trend slope and R2 when there are at least 3 numeric points), category changes for series metrics, and data-quality warnings (missing captures, errors, parameter changes, duplicate dates, too few points). Use the returned facts to analyze problems and trends; never invent values or dates. Long histories are condensed to fit the tool-result budget: summary statistics always cover the full history, `pointsOmitted` tells how many per-snapshot points were left out, and `omittedMetrics` lists metrics that did not fit — narrow from/to or request one metric at a time for detail. Prefer 1-3 metrics per call.",
+            ParametersJson = """
+            {
+              "type": "object",
+              "properties": {
+                "metrics": {"type": "array", "items": {"type": "string"}, "description": "Metric ids or exact names to analyze, 1-8."},
+                "project": {"type": "string", "description": "Optional exact project name filter. Omit it to use the snapshots where the metric was captured."},
+                "from": {"type": "string", "description": "Optional start business date (yyyy-MM-dd, inclusive)."},
+                "to": {"type": "string", "description": "Optional end business date (yyyy-MM-dd, inclusive)."},
+                "limit": {"type": "integer", "description": "Maximum recent snapshots per metric, 1-200 (default 100)."}
+              },
+              "required": ["metrics"]
+            }
+            """,
+            Execute = (args, _) => Task.FromResult(GetMetricHistory(args))
+        },
+        new AgentTool
+        {
             Name = "preview_table",
             Title = "预览表格",
             Description = "Build a stored ReportStudio table (detail, grouped summary or SQL table) with the caller's RLS applied and return columns plus a row preview. Use it to verify the numbers behind a report/dashboard answer.",
@@ -156,13 +273,13 @@ public sealed class AgentToolCatalog
         {
             Name = "test_definition",
             Title = "校验建模草稿",
-            Description = "Evaluate an unsaved MetricDefinition or TableDefinition against the real engines (RLS applied) without saving it. Use this to check field names, formulas and output shape before calling draft_definition.",
+            Description = "Validate an unsaved MetricDefinition, TableDefinition or DashboardDefinition without saving it. Metric/table definitions are evaluated against the real engines (RLS applied); dashboard definitions are checked for canvases, card types, chartType and metric/table bindings. Use it before calling draft_definition. When the definition has an id and name, a saveable draft card is also returned to the UI.",
             ParametersJson = """
             {
               "type": "object",
               "properties": {
-                "kind": {"type": "string", "enum": ["metric", "table"], "description": "Draft kind."},
-                "definition": {"type": "object", "description": "MetricDefinition or TableDefinition JSON object."},
+                "kind": {"type": "string", "enum": ["metric", "table", "dashboard"], "description": "Draft kind."},
+                "definition": {"type": "object", "description": "MetricDefinition, TableDefinition or DashboardDefinition JSON object."},
                 "parameters": {"type": "object", "description": "Optional report parameter values."},
                 "limit": {"type": "integer", "description": "For tables: preview rows, 1-30 (default 10)."}
               },
@@ -175,7 +292,7 @@ public sealed class AgentToolCatalog
         {
             Name = "draft_definition",
             Title = "生成建模草稿",
-            Description = "Create a reviewable definition draft artifact (metric, table, datasource or dashboard) for the user to confirm and save in the UI. This does NOT save anything. The definition must contain at least id and name; include version when updating an existing definition. Call test_definition first for metric/table drafts.",
+            Description = "Create a reviewable definition draft artifact (metric, table, datasource or dashboard) for the user to confirm and save (or cancel) in the UI. This does NOT save anything. The definition must contain at least id and name; include version when updating an existing definition. Call test_definition first for metric, table or dashboard drafts, then call draft_definition for the final proposal. For dashboards pass a complete DashboardDefinition (id, name, project, width, height, canvases with cards and bindings); never describe a dashboard or chart card only in text, because only draft_definition creates the Save/Cancel card. Call it again for every revision so the user always gets a fresh Save/Cancel card.",
             ParametersJson = """
             {
               "type": "object",
@@ -191,16 +308,122 @@ public sealed class AgentToolCatalog
         },
         new AgentTool
         {
-            Name = "create_template_draft",
-            Title = "生成模板初稿",
-            Description = "Generate a downloadable HTML or DOCX template draft artifact (not saved yet; the user can save it as a template). For html pass complete self-contained HTML with ReportStudio placeholders. For docx pass a Markdown outline (headings, paragraphs, '- ' bullets, pipe tables); the server converts it to a real .docx and preserves literal tags like {{m:id}} / {{#t:tableId}}.",
+            Name = "arrange_dashboard",
+            Title = "自动排版看板",
+            Description = "Rearrange one canvas of a saved dashboard (by `id`) or of an unsaved DashboardDefinition (`definition`) on a deterministic 12-column grid, and return a saveable dashboard draft card (not saved until the user confirms it). NEVER hand-write x/y/w/h for layout: call this tool instead. First call get_definition(kind=\"dashboard\") to see the card ids, types and titles. `plan` is optional: `{ \"rows\": [{ \"height\"?: number, \"cards\": [{ \"cardId\": string, \"span\"?: 1-24 }] }] }` — rows are listed top to bottom, each row fills the canvas width and `span` is a relative column weight (e.g. 8 + 4 gives a 2:1 split, four KPIs each 3 fill a row). Cards missing from the plan are appended in automatic rows after the planned rows. Omit `plan` for the automatic type-based arrangement (KPI row, charts in pairs, tables full width). Typical patterns: KPI metrics in one equal row; title/filter strip full width; main trend chart span 8 with a ranking chart or table span 4; detail table full width; small note/text cards share a row.",
             ParametersJson = """
             {
               "type": "object",
               "properties": {
-                "title": {"type": "string", "description": "Template title (used as the file name and suggested template name)."},
+                "id": {"type": "string", "description": "Saved dashboard id or exact name. Required unless `definition` is given."},
+                "definition": {"type": "object", "description": "An unsaved DashboardDefinition (same schema as draft_definition) to arrange instead of a saved dashboard."},
+                "canvasId": {"type": "string", "description": "Canvas id or exact name to arrange; defaults to the start canvas. Other canvases are left unchanged."},
+                "plan": {
+                  "type": "object",
+                  "description": "Optional explicit layout: rows of cards in reading order. Omit for the automatic layout.",
+                  "properties": {
+                    "rows": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "height": {"type": "number", "description": "Optional row height in canvas pixels; otherwise the tallest card in the row decides."},
+                          "cards": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "cardId": {"type": "string", "description": "Card id on the target canvas."},
+                                "span": {"type": "integer", "description": "Relative width in grid columns (1-24); omit to derive from the card type and current width."}
+                              },
+                              "required": ["cardId"]
+                            }
+                          }
+                        },
+                        "required": ["cards"]
+                      }
+                    }
+                  }
+                },
+                "summary": {"type": "string", "description": "Short explanation shown on the draft card."}
+              }
+            }
+            """,
+            Execute = (args, _) => Task.FromResult(ArrangeDashboard(args))
+        },
+        new AgentTool
+        {
+            Name = "style_dashboard",
+            Title = "AI 美化看板",
+            Description = "Restyle a saved dashboard (by `id`) or an unsaved DashboardDefinition (`definition`) with design tokens and return a saveable dashboard draft card (not saved until the user confirms it). The server validates tokens deterministically (hex colours only), applies them to cards (canvas background, card surface, border, text colour, radius, padding, shadow, font, chart primary and series palette) and keeps text readable with a WCAG contrast guard. Prefer a curated `preset` — default (fresh teal), business (blue, white), cockpit (dark slate with bright accents), warm (orange, cream) — and override only a few tokens via `tokens` when the user asks for a specific tweak; do not invent a full random palette. Omit `canvasId` to restyle the whole report (recommended, also sets the canvas background); pass a canvas id only when the user wants a single canvas restyled. NEVER paint individual cards by hand — use this tool instead. Call it again for every revision so the user always gets a fresh Save/Cancel card.",
+            ParametersJson = """
+            {
+              "type": "object",
+              "properties": {
+                "id": {"type": "string", "description": "Saved dashboard id or exact name. Required unless `definition` is given."},
+                "definition": {"type": "object", "description": "An unsaved DashboardDefinition to style instead of a saved dashboard."},
+                "preset": {"type": "string", "enum": ["default", "business", "cockpit", "warm"], "description": "Curated style preset: default (fresh teal), business (blue), cockpit (dark), warm (orange). Start from a preset and override only the tokens the user asked for."},
+                "tokens": {
+                  "type": "object",
+                  "description": "Optional token overrides merged onto the preset (or used alone). Colours must be hex (#rgb / #rrggbb). Only include fields you want to change.",
+                  "properties": {
+                    "primary": {"type": "string", "description": "Main accent and first chart colour."},
+                    "accent": {"type": "string"},
+                    "positive": {"type": "string"},
+                    "negative": {"type": "string"},
+                    "background": {"type": "string", "description": "Canvas background (whole-report scope only)."},
+                    "surface": {"type": "string", "description": "Card background."},
+                    "text": {"type": "string", "description": "Text colour on cards."},
+                    "muted": {"type": "string"},
+                    "border": {"type": "string", "description": "Card border colour."},
+                    "radius": {"type": "number", "description": "Card corner radius 0-48 px."},
+                    "padding": {"type": "number", "description": "Card inner padding 0-64 px (compact ~12, comfortable 16, spacious ~20)."},
+                    "shadow": {"type": "boolean", "description": "Enable or disable card shadows."},
+                    "fontFamily": {"type": "string", "description": "sans | serif | kai | mono, or empty to keep the app font."},
+                    "chartColors": {"type": "array", "items": {"type": "string"}, "description": "Series palette, up to 8 hex colours; the first is the main chart colour."}
+                  }
+                },
+                "canvasId": {"type": "string", "description": "Optional canvas id or name; omit to restyle the whole report."},
+                "summary": {"type": "string", "description": "Short explanation shown on the draft card."}
+              }
+            }
+            """,
+            Execute = (args, _) => Task.FromResult(StyleDashboard(args))
+        },
+        new AgentTool
+        {
+            Name = "create_dashboard_from_image",
+            Title = "按图片生成看板",
+            Description = "Rebuild a NEW dashboard draft from a reference image (a dashboard screenshot or a Figma frame exported as PNG) attached by the user. Pass the `uploadId` from the attachment note in the user's message. A vision model reads the image and returns a design spec (style tokens + rows of blocks); the server deterministically builds the dashboard: theme tokens applied to cards, 12-column grid layout computed by the layout engine, real metric/table bindings resolved ONLY from the workspace catalog (regions that cannot be matched become text cards instead of invented data). Never tell the user the screenshot itself is the dashboard or that it is a pixel-perfect clone — it is a rebuild of the same style and structure bound to real data. Returns a saveable dashboard draft card (not saved until the user confirms). The result lists `mapped` regions (title -> metricId/tableId) and `unmapped` regions; explain them and ask the user to confirm, or call again with the same `uploadId` and `mapping` (an object of region title -> workspace metric/table id) to bind unmatched regions — the cached design spec is reused so the vision model is not called again unless `refresh` is true.",
+            ParametersJson = """
+            {
+              "type": "object",
+              "properties": {
+                "uploadId": {"type": "string", "description": "Upload id of the reference image (img_...), from the attachment note in the user message."},
+                "name": {"type": "string", "description": "Optional dashboard name; defaults to the title read from the image."},
+                "project": {"type": "string", "description": "Optional project name; defaults to the current project context."},
+                "mapping": {"type": "object", "description": "Optional corrections for unmatched regions: keys are region titles, values are workspace metric or table ids.", "additionalProperties": {"type": "string"}},
+                "refresh": {"type": "boolean", "description": "Re-analyze the image instead of reusing the cached design spec (default false)."},
+                "summary": {"type": "string", "description": "Short explanation shown on the draft card."}
+              },
+              "required": ["uploadId"]
+            }
+            """,
+            Execute = (args, cancellationToken) => CreateDashboardFromImageAsync(args, cancellationToken)
+        },
+        new AgentTool
+        {
+            Name = "create_template_draft",
+            Title = "生成模板初稿",
+            Description = "Generate a downloadable HTML or DOCX template draft artifact (not saved yet; the user can save it as a template). Write lively, polished business-report copy (executive summary, section lead-ins, interpretation and recommendations) with dynamic facts as placeholders; never hard-code numbers or period-specific conclusions. For html pass complete self-contained HTML with ReportStudio placeholders. For docx pass a Markdown outline: '# ' / '## ' / '### ' headings, paragraphs, '- ' bullets, '1. ' numbered lists, pipe tables, '> ' quote callouts, '---' dividers and standalone chart lines; the server converts it to a professionally styled Word document (cover, table of contents, themed headings, styled tables with repeating header rows, header/footer with page numbers, coloured native charts) and preserves literal tags like {{m:id}} / {{#t:tableId}}. Pick a DOCX look with `style` (default | business | tech | warm) instead of trying to set colours in Markdown. A standalone `{{chart:type|metricIds|title}}` line (type: bar | barh | line | area | pie | doughnut) becomes a native Word chart bound to the given series-metric ids.",
+            ParametersJson = """
+            {
+              "type": "object",
+              "properties": {
+                "title": {"type": "string", "description": "Template title (used as the file name, cover title and suggested template name)."},
                 "format": {"type": "string", "enum": ["html", "docx"], "description": "Template draft format."},
                 "content": {"type": "string", "description": "HTML source for html; Markdown outline for docx."},
+                "style": {"type": "string", "enum": ["default", "business", "tech", "warm"], "description": "Optional visual style preset for DOCX drafts: default (teal, light), business (blue, formal), tech (cyan, modern), warm (orange, friendly). Defaults to default; ignored for html."},
                 "project": {"type": "string", "description": "Optional project name; defaults to the default project."},
                 "summary": {"type": "string", "description": "Optional short description shown on the draft card."}
               },
@@ -220,6 +443,7 @@ public sealed class AgentToolCatalog
         if (kind is not ("all" or "datasource" or "metric" or "table" or "template" or "dashboard" or "parameter" or "project" or "connection"))
             throw new InvalidOperationException(Loc.T("不支持的查询类型：{0}", kind));
         var project = (ArgString(args, "project") ?? "").Trim();
+        if (project.Length == 0 && !string.IsNullOrWhiteSpace(_currentProject)) project = _currentProject!;
         var search = (ArgString(args, "search") ?? "").Trim();
         bool Has(string value) => kind == "all" || kind == value;
         bool ProjectOk(string? value) => project.Length == 0 || string.Equals((value ?? "").Trim(), project, StringComparison.OrdinalIgnoreCase);
@@ -465,6 +689,7 @@ public sealed class AgentToolCatalog
         height = dashboard.Height,
         unit = dashboard.Unit,
         @params = dashboard.Params,
+        theme = dashboard.Theme,
         canvases = (dashboard.Canvases ?? new List<DashboardCanvas>()).Select(canvas => new
         {
             id = canvas.Id,
@@ -514,10 +739,13 @@ public sealed class AgentToolCatalog
             ["columns"] = preview.Columns.Select(column => new { name = column.Name, type = column.Type }).ToList(),
             ["rows"] = preview.Rows,
             ["totalRows"] = preview.TotalRows,
+            ["truncated"] = preview.Truncated,
             ["returnedRows"] = preview.Rows.Count,
             ["warnings"] = preview.Warnings
         };
-        var summary = Loc.T("数据源「{0}」预览：{1} 行（共 {2} 行）", source.Name, preview.Rows.Count, preview.TotalRows);
+        var summary = preview.TotalRows is { } total
+            ? Loc.T("数据源「{0}」预览：{1} 行（共 {2} 行）", source.Name, preview.Rows.Count, total)
+            : Loc.T("数据源「{0}」预览：{1} 行（已截断，还有更多数据）", source.Name, preview.Rows.Count);
         return Ok(payload, summary);
     }
 
@@ -530,6 +758,325 @@ public sealed class AgentToolCatalog
         var result = _metrics.Evaluate(metric.Id, db, parameters);
         var payload = MetricPayload(result, metric, parameters);
         return Ok(payload, Loc.T("度量值「{0}」：{1}", result.Name, result.Display));
+    }
+
+    private AgentToolResult ListMetricSnapshots(JsonElement args)
+    {
+        var snapshots = RequireMetricSnapshots();
+        var projectArg = (ArgString(args, "project") ?? "").Trim();
+        var project = projectArg.Length > 0 ? projectArg : _currentProject;
+        var metricKey = (ArgString(args, "metric") ?? "").Trim();
+        var metricId = metricKey.Length == 0 ? null : FindMetric(metricKey)?.Id ?? metricKey;
+        var from = ArgDate(args, "from");
+        var to = ArgDate(args, "to");
+        var limit = Math.Clamp(ArgInt(args, "limit", 30), 1, 100);
+
+        var matches = snapshots.List(project, metricId, from, to)
+            .Where(CanSeeSnapshot)
+            .ToList();
+        var entries = matches.Take(limit).ToList();
+
+        var payload = new Dictionary<string, object?>
+        {
+            ["project"] = string.IsNullOrWhiteSpace(project) ? null : project,
+            ["metric"] = string.IsNullOrWhiteSpace(metricKey) ? null : metricId,
+            ["from"] = from?.ToString("yyyy-MM-dd"),
+            ["to"] = to?.ToString("yyyy-MM-dd"),
+            ["count"] = entries.Count,
+            ["totalMatches"] = matches.Count,
+            ["snapshots"] = entries.Select(entry => new
+            {
+                entry.Id,
+                entry.Name,
+                entry.Project,
+                asOf = entry.AsOf.ToString("yyyy-MM-dd"),
+                entry.CreatedAt,
+                entry.Source,
+                entry.ScheduleName,
+                entry.Note,
+                entry.MetricCount,
+                entry.ErrorCount,
+                metricIds = entry.MetricIds.Take(50).ToList(),
+                metricIdsTruncated = entry.MetricIds.Count > 50
+            }).ToList()
+        };
+        var summary = entries.Count == 0
+            ? Loc.T("没有找到符合条件的指标快照")
+            : Loc.T("找到 {0} 份指标快照", entries.Count);
+        return Ok(payload, summary);
+    }
+
+    private AgentToolResult GetMetricHistory(JsonElement args)
+    {
+        var snapshots = RequireMetricSnapshots();
+        var keys = ArgStringList(args, "metrics").Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        if (keys.Count == 0) throw new InvalidOperationException(Loc.T("get_metric_history 需要 metrics（至少一个度量值）"));
+        if (keys.Count > 8) throw new InvalidOperationException(Loc.T("get_metric_history 一次最多分析 8 个度量值"));
+
+        var projectArg = (ArgString(args, "project") ?? "").Trim();
+        var project = projectArg.Length > 0 ? projectArg : null;
+        var from = ArgDate(args, "from");
+        var to = ArgDate(args, "to");
+        var limit = Math.Clamp(ArgInt(args, "limit", 100), 1, 200);
+
+        var ids = new List<string>();
+        var missing = new List<string>();
+        foreach (var key in keys)
+        {
+            var metric = FindMetric(key);
+            if (metric is not null)
+            {
+                if (!ids.Contains(metric.Id, StringComparer.OrdinalIgnoreCase)) ids.Add(metric.Id);
+                continue;
+            }
+            // A deleted metric's values remain in old snapshots; allow lookup by its captured id.
+            var captured = snapshots.List(project, null, from, to)
+                .Where(CanSeeSnapshot)
+                .SelectMany(entry => entry.MetricIds)
+                .FirstOrDefault(id => string.Equals(id, key, StringComparison.OrdinalIgnoreCase));
+            if (captured is null) missing.Add(key);
+            else if (!ids.Contains(captured, StringComparer.OrdinalIgnoreCase)) ids.Add(captured);
+        }
+
+        var histories = ids.Count == 0
+            ? new List<MetricHistory>()
+            : _metricHistory!.Build(ids, project, from, to, CanSeeSnapshot, limit).ToList();
+
+        var payload = new Dictionary<string, object?>
+        {
+            ["from"] = from?.ToString("yyyy-MM-dd"),
+            ["to"] = to?.ToString("yyyy-MM-dd"),
+            ["metrics"] = histories,
+            ["notFound"] = missing
+        };
+        if (missing.Count > 0)
+            payload["note"] = Loc.T("以下度量值在当前项目和快照中都找不到：{0}", string.Join("、", missing));
+        if (histories.Count == 0)
+            payload["note"] = Loc.T("没有找到这些度量值的快照历史。可以先用 list_metric_snapshots 查看已有快照。");
+
+        var totalPoints = histories.Sum(history => history.Quality.SnapshotCount);
+        var names = histories.Take(4).Select(history => history.MetricName).ToList();
+        var summary = histories.Count == 0
+            ? Loc.T("没有可分析的指标历史")
+            : Loc.T("读取 {0} 的快照历史（共 {1} 份快照记录）", string.Join("、", names), totalPoints);
+
+        // Show the underlying points as the usual table card, so every conclusion can be checked.
+        var columns = new List<object>
+        {
+            new { name = Loc.T("度量值") }, new { name = Loc.T("快照日期") }, new { name = Loc.T("快照") },
+            new { name = Loc.T("值") }, new { name = Loc.T("变化量") }, new { name = Loc.T("变化率(%)") },
+            new { name = Loc.T("说明") }
+        };
+        var rows = new List<object?[]>();
+        var truncated = false;
+        foreach (var history in histories)
+        {
+            foreach (var point in history.Points)
+            {
+                if (rows.Count >= 150) { truncated = true; break; }
+                var note = point.Error is not null ? Loc.T("计算失败") : point.IsSeries ? Loc.T("序列度量，见工具结果中的分类历史") : "";
+                rows.Add(new object?[]
+                {
+                    history.MetricName, point.AsOf.ToString("yyyy-MM-dd"), point.SnapshotName,
+                    point.Error is not null ? Loc.T("失败") : point.Display,
+                    point.Delta, point.DeltaPct, note
+                });
+            }
+            if (truncated) break;
+        }
+        var artifactData = new JsonObject
+        {
+            ["columns"] = AgentJson.Node(columns),
+            ["rows"] = AgentJson.Node(rows),
+            ["truncated"] = truncated
+        };
+        var artifact = new AgentArtifact
+        {
+            Id = NewId("history"),
+            Kind = "dataResult",
+            Title = Loc.T("指标历史"),
+            Summary = summary,
+            Data = artifactData
+        };
+        var result = Ok(payload, summary, artifact: artifact);
+        // What the model reads is compact enough for the configured tool-result budget; the full
+        // payload stays in View and every point shown in the artifact table remains available to the UI.
+        var compact = BuildHistoryContent(histories, missing, from, to, _toolResultChars);
+        return new AgentToolResult
+        {
+            Content = AgentJson.Node(compact)!.ToJsonString(AgentJson.Options),
+            Ok = true,
+            Summary = result.Summary,
+            View = result.View,
+            Artifact = result.Artifact
+        };
+    }
+
+    private sealed class HistoryContentState
+    {
+        public MetricHistory History { get; }
+        public List<MetricHistoryPoint> Points { get; set; }
+        public int Omitted { get; set; }
+
+        public HistoryContentState(MetricHistory history)
+        {
+            History = history;
+            Points = history.Points.ToList();
+        }
+    }
+
+    private static Dictionary<string, object?> BuildHistoryContent(List<MetricHistory> histories, List<string> missing,
+        DateTime? from, DateTime? to, int budget)
+    {
+        var states = histories.Select(history => new HistoryContentState(history)).ToList();
+        var omittedMetrics = new List<string>();
+
+        Dictionary<string, object?> Build()
+        {
+            var payload = new Dictionary<string, object?>
+            {
+                ["from"] = from?.ToString("yyyy-MM-dd"),
+                ["to"] = to?.ToString("yyyy-MM-dd"),
+                ["metrics"] = states.Select(state => new
+                {
+                    state.History.MetricId,
+                    state.History.MetricName,
+                    state.History.Project,
+                    state.History.IsSeries,
+                    points = state.Points,
+                    pointsOmitted = state.Omitted,
+                    series = state.History.Series,
+                    summary = state.History.Summary,
+                    quality = state.History.Quality
+                }).ToList(),
+                ["notFound"] = missing,
+                ["omittedMetrics"] = omittedMetrics
+            };
+            if (missing.Count > 0)
+                payload["note"] = Loc.T("以下度量值在当前项目和快照中都找不到：{0}", string.Join("、", missing));
+            else if (states.Count == 0)
+                payload["note"] = Loc.T("没有找到这些度量值的快照历史。可以先用 list_metric_snapshots 查看已有快照。");
+            if (states.Count > 0 && (states.Any(state => state.Omitted > 0) || omittedMetrics.Count > 0))
+                payload["note"] = Loc.T("历史较长时已压缩：pointsOmitted 是省略的逐点数量（summary 仍基于完整历史），omittedMetrics 是本次未放入的度量值；可缩小 from/to 或单独查询一个度量值。");
+            return payload;
+        }
+
+        var payload = Build();
+        if (budget <= 0) return payload;
+
+        while (Length(payload) > budget)
+        {
+            var withPoints = states.Where(state => state.Points.Count > 0)
+                .OrderByDescending(state => state.Points.Count)
+                .FirstOrDefault();
+            if (withPoints is not null)
+            {
+                var target = Math.Max(0, Math.Min(withPoints.Points.Count - 1, withPoints.Points.Count / 2));
+                withPoints.Points = RepresentativePoints(withPoints.History.Points, target);
+                withPoints.Omitted = withPoints.History.Points.Count - withPoints.Points.Count;
+                payload = Build();
+                continue;
+            }
+
+            // Not even a summary for every metric fits: drop from the end and tell the model which ones
+            // to request separately. At least one metric always stays in the payload.
+            if (states.Count <= 1) break;
+            var removed = states[^1];
+            states.RemoveAt(states.Count - 1);
+            omittedMetrics.Add(removed.History.MetricName);
+            payload = Build();
+        }
+        return payload;
+
+        static int Length(Dictionary<string, object?> value) =>
+            AgentJson.Node(value)?.ToJsonString(AgentJson.Options).Length ?? 0;
+    }
+
+    /// <summary>Keeps first/last, extrema and the largest move endpoints, then fills from the newest points.</summary>
+    private static List<MetricHistoryPoint> RepresentativePoints(IReadOnlyList<MetricHistoryPoint> all, int max)
+    {
+        if (max <= 0) return new List<MetricHistoryPoint>();
+        if (all.Count <= max) return all.ToList();
+
+        var priority = new List<int>();
+        void Add(int index)
+        {
+            if (index >= 0 && index < all.Count && !priority.Contains(index)) priority.Add(index);
+        }
+
+        var summary = SummarizeForRepresentative(all);
+        Add(all.Count - 1);
+        Add(0);
+        Add(IndexOfName(summary.MinSnapshotName, summary.MinAsOf));
+        Add(IndexOfName(summary.MaxSnapshotName, summary.MaxAsOf));
+        Add(IndexOfSnapshot(summary.MaxRise?.FromSnapshotId));
+        Add(IndexOfSnapshot(summary.MaxRise?.ToSnapshotId));
+        Add(IndexOfSnapshot(summary.MaxDrop?.FromSnapshotId));
+        Add(IndexOfSnapshot(summary.MaxDrop?.ToSnapshotId));
+        for (var i = all.Count - 1; i >= 0 && priority.Count < max; i--) Add(i);
+        return priority.Take(max).OrderBy(index => index).Select(index => all[index]).ToList();
+
+        int IndexOfSnapshot(string? snapshotId)
+        {
+            if (string.IsNullOrWhiteSpace(snapshotId)) return -1;
+            for (var i = 0; i < all.Count; i++)
+                if (string.Equals(all[i].SnapshotId, snapshotId, StringComparison.OrdinalIgnoreCase)) return i;
+            return -1;
+        }
+
+        int IndexOfName(string? name, DateTime? asOf)
+        {
+            if (string.IsNullOrWhiteSpace(name)) return -1;
+            for (var i = 0; i < all.Count; i++)
+                if ((asOf is null || all[i].AsOf == asOf.Value) &&
+                    string.Equals(all[i].SnapshotName, name, StringComparison.Ordinal)) return i;
+            return -1;
+        }
+    }
+
+    private static MetricHistorySummary SummarizeForRepresentative(IReadOnlyList<MetricHistoryPoint> points)
+    {
+        // Reuse the engine's summary on a shallow snapshot list so the representative points match
+        // exactly the extrema and largest moves the model is told about.
+        var numeric = points.Where(point => point.Error is null && !point.IsSeries && point.Numeric is not null).ToList();
+        var summary = new MetricHistorySummary();
+        if (numeric.Count == 0) return summary;
+        var min = numeric.OrderBy(point => point.Numeric).First();
+        var max = numeric.OrderByDescending(point => point.Numeric).First();
+        summary.MinSnapshotName = min.SnapshotName;
+        summary.MinAsOf = min.AsOf;
+        summary.MaxSnapshotName = max.SnapshotName;
+        summary.MaxAsOf = max.AsOf;
+        MetricHistoryPoint? previous = null;
+        foreach (var current in numeric)
+        {
+            if (previous is not null && current.Delta is { } delta)
+            {
+                var change = new MetricHistoryChange
+                {
+                    FromSnapshotId = previous.SnapshotId, ToSnapshotId = current.SnapshotId, Delta = delta
+                };
+                if (delta > 0 && (summary.MaxRise is null || delta > summary.MaxRise.Delta)) summary.MaxRise = change;
+                if (delta < 0 && (summary.MaxDrop is null || delta < summary.MaxDrop.Delta)) summary.MaxDrop = change;
+            }
+            previous = current;
+        }
+        return summary;
+    }
+
+    private MetricSnapshotStore RequireMetricSnapshots() =>
+        _metricSnapshots ?? throw new InvalidOperationException(Loc.T("当前环境未启用指标快照。"));
+
+    private bool CanSeeSnapshot(MetricSnapshotEntry entry) =>
+        _security?.CanSeeScope(entry.RowSecurityRole) ?? true;
+
+    private static DateTime? ArgDate(JsonElement args, string name)
+    {
+        var raw = (ArgString(args, name) ?? "").Trim();
+        if (raw.Length == 0) return null;
+        if (DateTime.TryParse(raw, CultureInfo.InvariantCulture, DateTimeStyles.AllowWhiteSpaces, out var value))
+            return value.Date;
+        throw new InvalidOperationException(Loc.T("日期格式应为 yyyy-MM-dd：{0}", raw));
     }
 
     private AgentToolResult PreviewTable(JsonElement args)
@@ -582,13 +1129,13 @@ public sealed class AgentToolCatalog
         var payload = new Dictionary<string, object?>
         {
             ["sourceIds"] = sources.Select(source => source.Id).ToList(),
-            ["sql"] = validated,
             ["columns"] = columns.Select(column => new { name = column.Name, type = column.Type }).ToList(),
             ["rows"] = jsonRows,
             ["returnedRows"] = jsonRows.Count,
             ["truncated"] = truncated,
             ["warnings"] = warnings.Distinct().ToList()
         };
+        if (_outputSql) payload["sql"] = validated;
         if (truncated)
             payload["note"] = Loc.T("仅返回前 {0} 行；请增加聚合、缩小筛选条件，或把 limit 提高到最多 100。", limit);
 
@@ -618,6 +1165,9 @@ public sealed class AgentToolCatalog
         if (!TryArg(args, "definition", out var definitionElement) || definitionElement.ValueKind != JsonValueKind.Object)
             throw new InvalidOperationException(Loc.T("test_definition 需要 definition 对象"));
         var parameters = ArgParameters(args);
+        // Every validated complete definition gets a saveable draft card, so the UI always offers
+        // Save even when the model skips the separate draft_definition call.
+        var draft = BuildDefinitionDraftFromJson(kind, definitionElement, Loc.T("校验通过，未保存"));
         using var db = new DuckDbSession();
         switch (kind)
         {
@@ -625,17 +1175,113 @@ public sealed class AgentToolCatalog
                 var metric = JsonSerializer.Deserialize<MetricDefinition>(definitionElement.GetRawText(), AgentJson.Options)
                              ?? throw new InvalidOperationException(Loc.T("无法解析度量值定义"));
                 var result = _metrics.EvaluateDefinition(metric, db, parameters);
-                return Ok(MetricPayload(result, metric, parameters), Loc.T("度量值校验通过：{0}", result.Display));
+                return Ok(MetricPayload(result, metric, parameters), Loc.T("度量值校验通过：{0}", result.Display),
+                    artifact: draft);
             case "table":
                 var definition = JsonSerializer.Deserialize<TableDefinition>(definitionElement.GetRawText(), AgentJson.Options)
                                  ?? throw new InvalidOperationException(Loc.T("无法解析表格定义"));
                 var table = _tables.Build(definition, db, parameters);
                 var limit = Math.Clamp(ArgInt(args, "limit", 10), 1, 30);
                 var payload = TablePayload(table, limit);
-                return Ok(payload, Loc.T("表格校验通过：共 {0} 行", table.Rows.Count));
+                return Ok(payload, Loc.T("表格校验通过：共 {0} 行", table.Rows.Count), artifact: draft);
+            case "dashboard":
+                var dashboard = JsonSerializer.Deserialize<DashboardDefinition>(definitionElement.GetRawText(), AgentJson.Options)
+                                ?? throw new InvalidOperationException(Loc.T("无法解析看板定义"));
+                var check = ValidateDashboardDraft(dashboard);
+                if (check.Error is not null) throw new InvalidOperationException(check.Error);
+                var cardCount = dashboard.Canvases.Sum(canvas => canvas.Cards?.Count ?? 0);
+                var dashboardPayload = new Dictionary<string, object?>
+                {
+                    ["ok"] = true,
+                    ["kind"] = "dashboard",
+                    ["id"] = dashboard.Id,
+                    ["name"] = dashboard.Name,
+                    ["canvasCount"] = dashboard.Canvases.Count,
+                    ["cardCount"] = cardCount,
+                    ["warnings"] = check.Warnings
+                };
+                return Ok(dashboardPayload,
+                    Loc.T("看板校验通过：{0} 个画布 / {1} 张卡片", dashboard.Canvases.Count, cardCount),
+                    artifact: draft);
             default:
-                throw new InvalidOperationException(Loc.T("test_definition 的 kind 只支持 metric 或 table"));
+                throw new InvalidOperationException(Loc.T("test_definition 的 kind 只支持 metric、table 或 dashboard"));
         }
+    }
+
+    /// <summary>
+    /// Structural validation for an unsaved dashboard draft: enough for the model to fix a broken
+    /// definition before the user clicks Save. References to not-yet-saved metrics/tables are
+    /// warnings, not errors (the same turn may contain those drafts).
+    /// </summary>
+    private (string? Error, List<string> Warnings) ValidateDashboardDraft(DashboardDefinition dashboard)
+    {
+        var warnings = new List<string>();
+        if (!DashboardIdPattern.IsMatch(dashboard.Id ?? ""))
+            return (Loc.T("看板 ID 只能包含字母、数字、下划线和短横线（1-64 位）"), warnings);
+        if (string.IsNullOrWhiteSpace(dashboard.Name))
+            return (Loc.T("请填写看板名称"), warnings);
+        var canvases = dashboard.Canvases ?? new List<DashboardCanvas>();
+        if (canvases.Count == 0)
+            return (Loc.T("看板草稿至少需要一个画布（canvases）"), warnings);
+        if (canvases.Count > 20)
+            return (Loc.T("看板草稿最多 20 个画布"), warnings);
+
+        var metricIds = new HashSet<string>(_store.Metrics.Select(item => item.Id), StringComparer.OrdinalIgnoreCase);
+        var tableIds = new HashSet<string>(_store.Tables.Select(item => item.Id), StringComparer.OrdinalIgnoreCase);
+        var cardCount = 0;
+
+        foreach (var canvas in canvases)
+        {
+            if (canvas?.Cards is null) continue;
+            foreach (var card in canvas.Cards)
+            {
+                if (card is null) continue;
+                cardCount++;
+                var label = string.IsNullOrWhiteSpace(card.Title) ? (card.Id ?? "?") : card.Title!.Trim();
+                var type = (card.Type ?? "").Trim().ToLowerInvariant();
+                if (!DashboardCardTypes.Contains(type))
+                    return (Loc.T("看板卡片「{0}」的 type 不支持：{1}（可用：metric / chart / table / text / image / param）",
+                        label, card.Type ?? ""), warnings);
+
+                var hasMetric = !string.IsNullOrWhiteSpace(card.MetricId) ||
+                                (card.MetricIds?.Any(id => !string.IsNullOrWhiteSpace(id)) ?? false);
+                var hasTable = !string.IsNullOrWhiteSpace(card.TableId) ||
+                               !string.IsNullOrWhiteSpace(card.TableLayoutId);
+
+                if (type == "chart")
+                {
+                    var chartType = (card.ChartType ?? "bar").Trim().ToLowerInvariant();
+                    if (!DashboardChartTypes.Contains(chartType))
+                        return (Loc.T("看板图表卡片「{0}」的 chartType 不支持：{1}", label, card.ChartType ?? ""), warnings);
+                }
+                if ((type is "metric" or "chart") && !hasMetric && !hasTable)
+                    return (Loc.T("看板卡片「{0}」缺少数据绑定（metricId / metricIds / tableId）", label), warnings);
+                if (type == "metric" && string.IsNullOrWhiteSpace(card.MetricId))
+                    return (Loc.T("指标卡片「{0}」缺少 metricId", label), warnings);
+                if (type == "table" && !hasTable)
+                    return (Loc.T("表格卡片「{0}」缺少 tableId", label), warnings);
+                if (type == "param" && string.IsNullOrWhiteSpace(card.ParamName))
+                    return (Loc.T("参数卡片「{0}」缺少 paramName", label), warnings);
+                if (type == "text" && string.IsNullOrWhiteSpace(card.Text))
+                    warnings.Add(Loc.T("文本卡片「{0}」的内容为空", label));
+
+                var refs = new List<string>();
+                if (!string.IsNullOrWhiteSpace(card.MetricId)) refs.Add(card.MetricId!.Trim());
+                if (card.MetricIds is not null)
+                    refs.AddRange(card.MetricIds.Where(id => !string.IsNullOrWhiteSpace(id)).Select(id => id.Trim()));
+                foreach (var metricId in refs.Distinct(StringComparer.OrdinalIgnoreCase))
+                {
+                    if (!metricIds.Contains(metricId))
+                        warnings.Add(Loc.T("卡片「{0}」引用的度量值 {1} 尚未保存", label, metricId));
+                }
+                if (!string.IsNullOrWhiteSpace(card.TableId) && !tableIds.Contains(card.TableId!.Trim()))
+                    warnings.Add(Loc.T("卡片「{0}」引用的表格 {1} 尚未保存", label, card.TableId!.Trim()));
+            }
+        }
+
+        if (cardCount == 0)
+            return (Loc.T("看板草稿至少需要一张卡片（画布 cards 不能为空）"), warnings);
+        return (null, warnings.Distinct().Take(20).ToList());
     }
 
     // ---------------------------------------------------------------- drafts
@@ -655,21 +1301,7 @@ public sealed class AgentToolCatalog
             throw new InvalidOperationException(Loc.T("定义草稿必须包含非空的 id 和 name"));
         var summary = (ArgString(args, "summary") ?? "").Trim();
 
-        var data = new JsonObject
-        {
-            ["definitionKind"] = kind,
-            ["definition"] = definition.DeepClone()
-        };
-        if (summary.Length > 0) data["summary"] = summary;
-
-        var artifact = new AgentArtifact
-        {
-            Id = NewId("def"),
-            Kind = "definitionDraft",
-            Title = name!,
-            Summary = summary.Length > 0 ? summary : null,
-            Data = data
-        };
+        var artifact = BuildDefinitionDraft(kind, definition, summary.Length > 0 ? summary : null)!;
         var content = new
         {
             ok = true,
@@ -689,6 +1321,762 @@ public sealed class AgentToolCatalog
         };
     }
 
+    /// <summary>
+    /// Deterministic AI layout: the model proposes rows and relative column spans; the layout
+    /// engine computes exact, non-overlapping geometry and a saveable dashboard draft card is
+    /// returned. The stored dashboard is cloned first, so nothing is modified or saved here.
+    /// </summary>
+    private AgentToolResult ArrangeDashboard(JsonElement args)
+    {
+        var summary = (ArgString(args, "summary") ?? "").Trim();
+        var canvasKey = (ArgString(args, "canvasId") ?? "").Trim();
+        var dashboard = LoadDashboardForDraft(args, "arrange_dashboard");
+
+        var canvases = dashboard.Canvases ?? new List<DashboardCanvas>();
+        DashboardCanvas? canvas;
+        if (canvasKey.Length > 0)
+        {
+            canvas = canvases.FirstOrDefault(c => string.Equals(c.Id, canvasKey, StringComparison.OrdinalIgnoreCase))
+                     ?? canvases.FirstOrDefault(c => string.Equals(c.Name, canvasKey, StringComparison.OrdinalIgnoreCase));
+            if (canvas is null)
+                throw new InvalidOperationException(Loc.T("画布不存在：{0}（可用：{1}）", canvasKey,
+                    string.Join("、", canvases.Select(c => c.Id))));
+        }
+        else
+        {
+            canvas = dashboard.StartCanvas ?? canvases.FirstOrDefault();
+        }
+        if (canvas is null) throw new InvalidOperationException(Loc.T("看板没有任何画布"));
+        canvas.Cards ??= new List<DashboardCard>();
+        if (canvas.Cards.Count == 0)
+            throw new InvalidOperationException(Loc.T("画布「{0}」没有卡片，无法排版", canvas.Name));
+
+        DashboardLayoutPlan? plan = null;
+        if (TryArg(args, "plan", out var planElement) && planElement.ValueKind == JsonValueKind.Object)
+        {
+            plan = JsonSerializer.Deserialize<DashboardLayoutPlan>(planElement.GetRawText(), AgentJson.Options);
+            var validIds = canvas.Cards.Select(card => card.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var unknown = new List<string>();
+            foreach (var row in plan?.Rows ?? new List<DashboardLayoutRow>())
+            foreach (var item in row?.Cards ?? new List<DashboardLayoutItem>())
+            {
+                var id = (item?.CardId ?? "").Trim();
+                if (id.Length > 0 && !validIds.Contains(id) && !unknown.Contains(id, StringComparer.OrdinalIgnoreCase))
+                    unknown.Add(id);
+            }
+            if (unknown.Count > 0)
+                throw new InvalidOperationException(Loc.T(
+                    "布局计划引用了画布上不存在的卡片：{0}。可用卡片 id：{1}",
+                    string.Join("、", unknown), string.Join("、", canvas.Cards.Select(card => card.Id))));
+        }
+
+        var rects = DashboardLayoutEngine.Arrange(canvas.Cards, dashboard.Width, dashboard.Height, null, plan);
+        var placements = new List<object>();
+        foreach (var card in canvas.Cards)
+        {
+            if (!rects.TryGetValue(card.Id, out var rect)) continue;
+            card.X = rect.X;
+            card.Y = rect.Y;
+            card.W = rect.W;
+            card.H = rect.H;
+            placements.Add(new
+            {
+                cardId = card.Id,
+                title = card.Title,
+                type = card.Type,
+                x = Math.Round(rect.X, 2),
+                y = Math.Round(rect.Y, 2),
+                w = Math.Round(rect.W, 2),
+                h = Math.Round(rect.H, 2)
+            });
+        }
+
+        var definitionNode = JsonSerializer.SerializeToNode(dashboard, AgentJson.Options) as JsonObject
+                             ?? throw new InvalidOperationException(Loc.T("无法序列化排版后的看板"));
+        var cardSummary = summary.Length > 0
+            ? summary
+            : Loc.T("已重新排版画布「{0}」，共 {1} 张卡片；确认后保存", canvas.Name, placements.Count);
+        var artifact = BuildDefinitionDraft("dashboard", definitionNode, cardSummary)
+                       ?? throw new InvalidOperationException(Loc.T("看板缺少 id 或 name，无法生成草稿卡片"));
+
+        var content = new
+        {
+            ok = true,
+            artifactId = artifact.Id,
+            dashboardId = dashboard.Id,
+            dashboardName = dashboard.Name,
+            canvasId = canvas.Id,
+            canvasName = canvas.Name,
+            canvasCount = canvases.Count,
+            arranged = placements,
+            note = "Draft created for user review. It is NOT saved; the user must confirm it in the UI."
+        };
+        return new AgentToolResult
+        {
+            Content = AgentJson.Node(content)!.ToJsonString(AgentJson.Options),
+            Ok = true,
+            Summary = Loc.T("看板「{0}」已排版：画布「{1}」{2} 张卡片", dashboard.Name, canvas.Name, placements.Count),
+            Artifact = artifact
+        };
+    }
+
+    /// <summary>
+    /// Resolves the dashboard a draft tool works on: either an unsaved `definition` object or a
+    /// saved dashboard by id/name. Saved dashboards are cloned so the stored definition is never
+    /// mutated by a draft. Definition inputs go through the same structural validation as
+    /// test_definition / draft_definition.
+    /// </summary>
+    private DashboardDefinition LoadDashboardForDraft(JsonElement args, string toolName)
+    {
+        if (TryArg(args, "definition", out var definitionElement) && definitionElement.ValueKind == JsonValueKind.Object)
+        {
+            var definition = JsonSerializer.Deserialize<DashboardDefinition>(definitionElement.GetRawText(), AgentJson.Options)
+                             ?? throw new InvalidOperationException(Loc.T("无法解析看板定义"));
+            var check = ValidateDashboardDraft(definition);
+            if (check.Error is not null) throw new InvalidOperationException(check.Error);
+            return definition;
+        }
+
+        var key = (ArgString(args, "id") ?? "").Trim();
+        if (key.Length == 0)
+            throw new InvalidOperationException(Loc.T("{0} 需要看板 id 或 definition 对象", toolName));
+        var stored = FindByKey(_store.Dashboards, key, item => item.Id, item => item.Name, item => item.Project)
+                     ?? throw new InvalidOperationException(Loc.T("看板不存在：{0}", key));
+        return JsonSerializer.Deserialize<DashboardDefinition>(
+                   JsonSerializer.Serialize(stored, AgentJson.Options), AgentJson.Options)
+               ?? throw new InvalidOperationException(Loc.T("无法解析看板定义"));
+    }
+
+    /// <summary>
+    /// Deterministic AI styling: the model picks a curated preset and/or a few token overrides;
+    /// the server validates them (hex colours only, contrast guard for text), stores the resolved
+    /// theme on the draft dashboard and applies the tokens to the cards. Nothing is saved here.
+    /// </summary>
+    private AgentToolResult StyleDashboard(JsonElement args)
+    {
+        var summary = (ArgString(args, "summary") ?? "").Trim();
+        var canvasKey = (ArgString(args, "canvasId") ?? "").Trim();
+        var dashboard = LoadDashboardForDraft(args, "style_dashboard");
+
+        var presetKey = (ArgString(args, "preset") ?? "").Trim();
+        var preset = DashboardThemePresets.Find(presetKey);
+        if (presetKey.Length > 0 && preset is null)
+            throw new InvalidOperationException(Loc.T("未知的风格预设：{0}（可用：{1}）", presetKey,
+                string.Join("、", DashboardThemePresets.All.Select(item => item.Key))));
+
+        var theme = preset is null
+            ? new DashboardTheme()
+            : JsonSerializer.Deserialize<DashboardTheme>(
+                  JsonSerializer.Serialize(preset.Tokens, AgentJson.Options), AgentJson.Options)!;
+
+        var hasOverrides = TryArg(args, "tokens", out var tokensElement) &&
+                           tokensElement.ValueKind == JsonValueKind.Object;
+        if (hasOverrides)
+        {
+            var overrides = JsonSerializer.Deserialize<DashboardTheme>(tokensElement.GetRawText(), AgentJson.Options)
+                            ?? throw new InvalidOperationException(Loc.T("无法解析主题令牌 tokens"));
+            // Only keys actually present in the JSON override the preset; missing keys keep the preset value.
+            var given = new HashSet<string>(
+                (JsonNode.Parse(tokensElement.GetRawText()) as JsonObject)?.Select(pair => pair.Key) ?? Array.Empty<string>(),
+                StringComparer.OrdinalIgnoreCase);
+            bool Given(string name) => given.Contains(name);
+
+            if (Given("primary")) theme.Primary = overrides.Primary;
+            if (Given("accent")) theme.Accent = overrides.Accent;
+            if (Given("positive")) theme.Positive = overrides.Positive;
+            if (Given("negative")) theme.Negative = overrides.Negative;
+            if (Given("background")) theme.Background = overrides.Background;
+            if (Given("surface")) theme.Surface = overrides.Surface;
+            if (Given("text")) theme.Text = overrides.Text;
+            if (Given("muted")) theme.Muted = overrides.Muted;
+            if (Given("border")) theme.Border = overrides.Border;
+            if (Given("radius")) theme.Radius = overrides.Radius;
+            if (Given("padding")) theme.Padding = overrides.Padding;
+            if (Given("shadow")) theme.Shadow = overrides.Shadow;
+            if (Given("fontFamily")) theme.FontFamily = overrides.FontFamily ?? "";
+            if (Given("chartColors")) theme.ChartColors = overrides.ChartColors ?? new List<string>();
+        }
+
+        if (preset is null && !hasOverrides)
+            throw new InvalidOperationException(Loc.T("style_dashboard 需要 preset 或 tokens（至少提供风格预设或令牌）"));
+
+        var normalized = DashboardThemeRules.Normalize(theme)
+                         ?? throw new InvalidOperationException(Loc.T(
+                             "没有有效的主题令牌：颜色须为 #rgb 或 #rrggbb 十六进制，或半径 / 内边距 / 字体 / 阴影取值无效"));
+
+        var warnings = new List<string>();
+        if (normalized.Surface is not null && normalized.Text is not null &&
+            DashboardThemeRules.ContrastRatio(normalized.Surface, normalized.Text) < DashboardThemeRules.MinTextContrast)
+        {
+            var ink = DashboardThemeRules.ContrastInk(normalized.Surface);
+            warnings.Add(Loc.T("文字颜色 {0} 在底色 {1} 上对比度不足，已改为 {2}",
+                normalized.Text, normalized.Surface, ink));
+            normalized.Text = ink;
+        }
+
+        var canvases = dashboard.Canvases ?? new List<DashboardCanvas>();
+        DashboardCanvas? canvas = null;
+        if (canvasKey.Length > 0)
+        {
+            canvas = canvases.FirstOrDefault(c => string.Equals(c.Id, canvasKey, StringComparison.OrdinalIgnoreCase))
+                     ?? canvases.FirstOrDefault(c => string.Equals(c.Name, canvasKey, StringComparison.OrdinalIgnoreCase));
+            if (canvas is null)
+                throw new InvalidOperationException(Loc.T("画布不存在：{0}（可用：{1}）", canvasKey,
+                    string.Join("、", canvases.Select(c => c.Id))));
+        }
+
+        dashboard.Theme = normalized;
+        var applied = DashboardThemeApplier.Apply(dashboard, normalized, canvas?.Id);
+
+        var definitionNode = JsonSerializer.SerializeToNode(dashboard, AgentJson.Options) as JsonObject
+                             ?? throw new InvalidOperationException(Loc.T("无法序列化排版后的看板"));
+        var cardSummary = summary.Length > 0
+            ? summary
+            : Loc.T("已应用「{0}」风格到 {1} 张卡片；确认后保存", preset?.Title ?? "自定义", applied);
+        var artifact = BuildDefinitionDraft("dashboard", definitionNode, cardSummary)
+                       ?? throw new InvalidOperationException(Loc.T("看板缺少 id 或 name，无法生成草稿卡片"));
+
+        var content = new
+        {
+            ok = true,
+            artifactId = artifact.Id,
+            dashboardId = dashboard.Id,
+            dashboardName = dashboard.Name,
+            preset = preset?.Key,
+            scope = canvas is null ? "whole report" : "canvas:" + canvas.Id,
+            theme = normalized,
+            chartPalette = DashboardThemeRules.ResolveChartColors(normalized),
+            appliedCards = applied,
+            warnings,
+            note = "Draft created for user review. It is NOT saved; the user must confirm it in the UI."
+        };
+        return new AgentToolResult
+        {
+            Content = AgentJson.Node(content)!.ToJsonString(AgentJson.Options),
+            Ok = true,
+            Summary = Loc.T("看板「{0}」已应用风格：{1} 张卡片", dashboard.Name, applied),
+            Artifact = artifact
+        };
+    }
+
+    // ---------------------------------------------------------------- image import
+
+    /// <summary>
+    /// Reference-image import: a vision model reads the attached screenshot / Figma PNG export
+    /// into a design spec (style tokens + rows of blocks, never coordinates); the server builds a
+    /// new dashboard draft deterministically through the layout engine and theme applier, binding
+    /// only real workspace metrics / tables and degrading unmatched regions to text cards.
+    /// </summary>
+    private async Task<AgentToolResult> CreateDashboardFromImageAsync(JsonElement args, CancellationToken cancellationToken)
+    {
+        var uploadId = (ArgString(args, "uploadId") ?? "").Trim();
+        if (uploadId.Length == 0)
+            throw new InvalidOperationException(Loc.T("create_dashboard_from_image 需要 uploadId（用户上传的参考图片）"));
+        if (_uploads is null) throw new InvalidOperationException(Loc.T("图片上传存储不可用"));
+        if (_vision is null || !_vision.Configured)
+            throw new InvalidOperationException(Loc.T(
+                "未配置视觉模型：请在 Agent:Vision 中设置支持图片输入的 Model（以及需要时的 BaseUrl / ApiKey），或让主对话模型支持图片输入。"));
+
+        var imagePath = _uploads.FindImage(uploadId)
+                        ?? throw new InvalidOperationException(Loc.T("图片附件不存在或已过期，请重新上传"));
+        var refresh = args.TryGetProperty("refresh", out var refreshElement) && refreshElement.ValueKind == JsonValueKind.True;
+        var nameArg = (ArgString(args, "name") ?? "").Trim();
+        var projectArg = (ArgString(args, "project") ?? "").Trim();
+        var projectContext = projectArg.Length > 0 ? projectArg : (_currentProject ?? "");
+
+        var warnings = new List<string>();
+        DashboardDesignSpec? spec = null;
+        if (!refresh) spec = ReadCachedDesignSpec(uploadId, warnings);
+        if (spec is null)
+        {
+            spec = await AnalyzeDesignImageAsync(imagePath, projectContext, cancellationToken);
+            _uploads.SaveSpec(uploadId, JsonSerializer.Serialize(spec, AgentJson.Options));
+        }
+
+        // Optional corrections: region title -> workspace metric/table id.
+        var overrides = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (TryArg(args, "mapping", out var mappingElement) && mappingElement.ValueKind == JsonValueKind.Object)
+        {
+            foreach (var property in mappingElement.EnumerateObject())
+            {
+                var key = (property.Name ?? "").Trim();
+                var value = property.Value.ValueKind == JsonValueKind.String
+                    ? (property.Value.GetString() ?? "").Trim()
+                    : "";
+                if (key.Length == 0 || value.Length == 0) continue;
+                if (!_store.Metrics.Any(item => string.Equals(item.Id, value, StringComparison.OrdinalIgnoreCase)) &&
+                    !_store.Tables.Any(item => string.Equals(item.Id, value, StringComparison.OrdinalIgnoreCase)))
+                    throw new InvalidOperationException(Loc.T("mapping 里的 id 不存在：{0}（请使用工作区里度量值或表格的 id）", value));
+                overrides[key] = value;
+            }
+        }
+        var usedOverrides = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        MetricDefinition? FindMetric(string? key)
+        {
+            var k = (key ?? "").Trim();
+            if (k.Length == 0) return null;
+            var byId = _store.Metrics.FirstOrDefault(item => string.Equals(item.Id, k, StringComparison.OrdinalIgnoreCase));
+            if (byId is not null) return byId;
+            return _store.Metrics
+                .Where(item => string.Equals((item.Name ?? "").Trim(), k, StringComparison.OrdinalIgnoreCase))
+                .OrderByDescending(item => projectContext.Length > 0 &&
+                    string.Equals((item.Project ?? "").Trim(), projectContext, StringComparison.OrdinalIgnoreCase))
+                .FirstOrDefault();
+        }
+
+        TableDefinition? FindTable(string? key)
+        {
+            var k = (key ?? "").Trim();
+            if (k.Length == 0) return null;
+            var byId = _store.Tables.FirstOrDefault(item => string.Equals(item.Id, k, StringComparison.OrdinalIgnoreCase));
+            if (byId is not null) return byId;
+            return _store.Tables
+                .Where(item => string.Equals((item.Name ?? "").Trim(), k, StringComparison.OrdinalIgnoreCase))
+                .OrderByDescending(item => projectContext.Length > 0 &&
+                    string.Equals((item.Project ?? "").Trim(), projectContext, StringComparison.OrdinalIgnoreCase))
+                .FirstOrDefault();
+        }
+
+        var theme = BuildDesignTheme(spec, warnings);
+        var dashboard = new DashboardDefinition
+        {
+            Id = "dash_" + Guid.NewGuid().ToString("N")[..8],
+            Name = "",
+            Project = ProjectDefaults.Normalize(projectArg.Length > 0 ? projectArg : _currentProject),
+            Width = 1280,
+            Height = 4000,
+            Theme = theme,
+            Canvases = { new DashboardCanvas { Id = "canvas_main", Name = Loc.T("主画布"), IsStart = true } }
+        };
+        var canvas = dashboard.Canvases[0];
+        var plan = new DashboardLayoutPlan();
+        var items = new List<object>();
+        var unmapped = new List<string>();
+        var cardIndex = 0;
+        var degradedCount = 0;
+        var truncated = false;
+
+        foreach (var row in spec.Rows ?? new List<DashboardDesignRow>())
+        {
+            if (row?.Cards is null || row.Cards.Count == 0) continue;
+            if (plan.Rows.Count >= 10)
+            {
+                truncated = true;
+                break;
+            }
+
+            var planRow = new DashboardLayoutRow { Height = row.Height };
+            foreach (var block in row.Cards)
+            {
+                if (block is null) continue;
+                if (canvas.Cards.Count >= 40)
+                {
+                    truncated = true;
+                    break;
+                }
+
+                var rawRole = (block.Role ?? "").Trim().ToLowerInvariant();
+                var role = DesignRoleAliases.TryGetValue(rawRole, out var mappedRole) ? mappedRole : "text";
+                var title = (block.Title ?? "").Trim();
+                if (title.Length > 80) title = title[..80];
+                var chartType = (block.ChartType ?? "").Trim().ToLowerInvariant();
+                if (!DashboardChartTypes.Contains(chartType))
+                {
+                    if (DashboardChartTypes.Contains(rawRole))
+                    {
+                        chartType = rawRole;
+                    }
+                    else if (rawRole.EndsWith("_chart", StringComparison.Ordinal))
+                    {
+                        var stem = rawRole[..^6];
+                        if (DashboardChartTypes.Contains(stem)) chartType = stem;
+                    }
+                }
+                if (!DashboardChartTypes.Contains(chartType)) chartType = "bar";
+
+                // Apply a user/AI mapping override by region title.
+                if (title.Length > 0 && overrides.TryGetValue(title, out var mappedId))
+                {
+                    usedOverrides.Add(title);
+                    if (_store.Metrics.Any(item => string.Equals(item.Id, mappedId, StringComparison.OrdinalIgnoreCase)))
+                    {
+                        block.MetricId = mappedId;
+                        block.TableId = null;
+                    }
+                    else
+                    {
+                        block.TableId = mappedId;
+                        block.MetricId = null;
+                    }
+                }
+
+                var cardId = "card_" + (++cardIndex).ToString(CultureInfo.InvariantCulture);
+                DashboardCard card;
+                var bound = true;
+                var roleLabel = role switch
+                {
+                    "metric" => Loc.T("指标"),
+                    "chart" => Loc.T("图表"),
+                    "table" => Loc.T("表格"),
+                    _ => Loc.T("文字")
+                };
+
+                if (role == "metric")
+                {
+                    var metric = FindMetric(block.MetricId) ?? FindMetric(title);
+                    if (metric is not null && !metric.IsSeries)
+                    {
+                        card = new DashboardCard
+                        {
+                            Id = cardId, Type = "metric", Title = title.Length > 0 ? title : metric.Name,
+                            MetricId = metric.Id, W = 300, H = 160
+                        };
+                    }
+                    else
+                    {
+                        bound = false;
+                        card = DegradedTextCard(cardId, title, roleLabel, block.Text);
+                    }
+                }
+                else if (role == "chart")
+                {
+                    var metric = FindMetric(block.MetricId) ?? FindMetric(title);
+                    var table = metric is null ? (FindTable(block.TableId) ?? FindTable(title)) : null;
+                    if (metric is not null && (metric.IsSeries || chartType is "waterfall" or "gauge"))
+                    {
+                        card = new DashboardCard
+                        {
+                            Id = cardId, Type = "chart", Title = title.Length > 0 ? title : metric.Name,
+                            MetricId = metric.Id, ChartType = chartType, W = 560, H = 320
+                        };
+                    }
+                    else if (table is not null)
+                    {
+                        card = new DashboardCard
+                        {
+                            Id = cardId, Type = "chart", Title = title.Length > 0 ? title : table.Name,
+                            TableId = table.Id, ChartType = chartType, W = 560, H = 320
+                        };
+                    }
+                    else
+                    {
+                        bound = false;
+                        card = DegradedTextCard(cardId, title, roleLabel, block.Text);
+                    }
+                }
+                else if (role == "table")
+                {
+                    var table = FindTable(block.TableId) ?? FindTable(title);
+                    if (table is not null)
+                    {
+                        card = new DashboardCard
+                        {
+                            Id = cardId, Type = "table", Title = title.Length > 0 ? title : table.Name,
+                            TableId = table.Id, W = 600, H = 340
+                        };
+                    }
+                    else
+                    {
+                        bound = false;
+                        card = DegradedTextCard(cardId, title, roleLabel, block.Text);
+                    }
+                }
+                else
+                {
+                    var text = (block.Text ?? "").Trim();
+                    if (text.Length == 0) text = title;
+                    if (text.Length == 0) continue;
+                    if (text.Length > 2000) text = text[..2000];
+                    card = new DashboardCard
+                    {
+                        Id = cardId, Type = "text", Title = title, Text = text, W = 360, H = 90, FontSize = 14
+                    };
+                }
+
+                if (!bound) degradedCount++;
+                canvas.Cards.Add(card);
+                planRow.Cards.Add(new DashboardLayoutItem
+                {
+                    CardId = card.Id,
+                    Span = block.Span is { } span && span > 0 ? Math.Clamp(span, 1, 24) : null
+                });
+                items.Add(new
+                {
+                    cardId = card.Id,
+                    title = card.Title,
+                    role,
+                    bound,
+                    type = card.Type,
+                    metricId = card.MetricId,
+                    tableId = card.TableId,
+                    chartType = card.Type == "chart" ? card.ChartType : null
+                });
+                if (!bound) unmapped.Add(string.IsNullOrWhiteSpace(card.Title) ? roleLabel : card.Title!);
+            }
+
+            if (planRow.Cards.Count > 0) plan.Rows.Add(planRow);
+            if (canvas.Cards.Count >= 40)
+            {
+                truncated = true;
+                break;
+            }
+        }
+
+        if (truncated) warnings.Add(Loc.T("参考图区块较多，已截取前 10 行 / 40 张卡片"));
+        if (canvas.Cards.Count == 0)
+            throw new InvalidOperationException(Loc.T("参考图中没有可用的区块（请上传包含看板卡片区域的截图）"));
+        foreach (var key in overrides.Keys.Where(key => !usedOverrides.Contains(key)))
+            warnings.Add(Loc.T("mapping 里的「{0}」没有匹配到图片中的区块标题", key));
+
+        // Geometry: the layout engine computes exact non-overlapping rectangles from the rows/spans.
+        var rects = DashboardLayoutEngine.Arrange(canvas.Cards, dashboard.Width, dashboard.Height, null, plan);
+        var bottom = rects.Count > 0 ? rects.Values.Max(rect => rect.Y + rect.H) : 0;
+        var targetHeight = Math.Clamp(Math.Ceiling(bottom + 24), 600, 2400);
+        if (bottom + 24 > 2400)
+            rects = DashboardLayoutEngine.Arrange(canvas.Cards, dashboard.Width, targetHeight, null, plan);
+        dashboard.Height = targetHeight;
+        foreach (var card in canvas.Cards)
+        {
+            if (!rects.TryGetValue(card.Id, out var rect)) continue;
+            card.X = rect.X;
+            card.Y = rect.Y;
+            card.W = rect.W;
+            card.H = rect.H;
+        }
+        if (theme is not null) DashboardThemeApplier.Apply(dashboard, theme);
+
+        var titleText = nameArg.Length > 0 ? nameArg : (spec.Title ?? "").Trim();
+        if (titleText.Length > 80) titleText = titleText[..80];
+        if (titleText.Length == 0) titleText = Loc.T("图片导入看板");
+        dashboard.Name = titleText;
+
+        var definitionNode = JsonSerializer.SerializeToNode(dashboard, AgentJson.Options) as JsonObject
+                             ?? throw new InvalidOperationException(Loc.T("无法序列化生成的看板"));
+        var customSummary = (ArgString(args, "summary") ?? "").Trim();
+        var cardSummary = customSummary.Length > 0
+            ? customSummary
+            : Loc.T("已按参考图重建看板：{0} 张卡片，其中 {1} 张未匹配到数据（已转为文本卡片）",
+                canvas.Cards.Count, degradedCount);
+        var artifact = BuildDefinitionDraft("dashboard", definitionNode, cardSummary)
+                       ?? throw new InvalidOperationException(Loc.T("看板缺少 id 或 name，无法生成草稿卡片"));
+
+        var content = new
+        {
+            ok = true,
+            artifactId = artifact.Id,
+            dashboardId = dashboard.Id,
+            name = dashboard.Name,
+            width = dashboard.Width,
+            height = dashboard.Height,
+            theme = dashboard.Theme,
+            cards = items,
+            unmapped,
+            warnings,
+            note = "Draft created for user review. It is NOT saved. The dashboard is rebuilt with the same style and structure bound to real workspace data; it is not a pixel-perfect copy and the image itself is not placed in the dashboard."
+        };
+        return new AgentToolResult
+        {
+            Content = AgentJson.Node(content)!.ToJsonString(AgentJson.Options),
+            Ok = true,
+            Summary = Loc.T("已从参考图生成看板草稿「{0}」", dashboard.Name),
+            Artifact = artifact
+        };
+    }
+
+    private DashboardDesignSpec? ReadCachedDesignSpec(string uploadId, List<string> warnings)
+    {
+        var json = _uploads?.LoadSpec(uploadId);
+        if (string.IsNullOrWhiteSpace(json)) return null;
+        try
+        {
+            return JsonSerializer.Deserialize<DashboardDesignSpec>(json, AgentJson.Options);
+        }
+        catch (JsonException)
+        {
+            warnings.Add(Loc.T("缓存的图片设计结果无法解析，已重新分析图片"));
+            return null;
+        }
+    }
+
+    private async Task<DashboardDesignSpec> AnalyzeDesignImageAsync(string imagePath, string projectContext,
+        CancellationToken cancellationToken)
+    {
+        var bytes = await File.ReadAllBytesAsync(imagePath, cancellationToken);
+        var dataUrl = $"data:{AgentUploadStore.ContentType(imagePath)};base64,{Convert.ToBase64String(bytes)}";
+
+        bool InScope(string? project) => projectContext.Length == 0 ||
+            string.Equals((project ?? "").Trim(), projectContext, StringComparison.OrdinalIgnoreCase);
+        List<DesignCatalogEntry> MetricEntries(IEnumerable<MetricDefinition> source) => source
+            .Take(150)
+            .Select(item => new DesignCatalogEntry(item.Id, item.Name,
+                item.IsSql ? "sql" : item.IsDerived ? "derived" : item.IsSeries ? "series" : "scalar",
+                AgentJson.Truncate(item.Description, 80)))
+            .ToList();
+        List<DesignCatalogEntry> TableEntries(IEnumerable<TableDefinition> source) => source
+            .Take(80)
+            .Select(item => new DesignCatalogEntry(item.Id, item.Name,
+                item.IsSql ? "sql" : item.IsGrouped ? "grouped" : "detail",
+                AgentJson.Truncate(item.Description, 80)))
+            .ToList();
+
+        var metrics = MetricEntries(_store.Metrics.Where(item => InScope(item.Project)));
+        if (metrics.Count == 0) metrics = MetricEntries(_store.Metrics);
+        var tables = TableEntries(_store.Tables.Where(item => InScope(item.Project)));
+        if (tables.Count == 0) tables = TableEntries(_store.Tables);
+
+        var catalog = AgentJson.Node(new { metrics, tables })!.ToJsonString(AgentJson.Options);
+        var prompt = BuildDesignPrompt(projectContext, catalog);
+        var completion = await _vision!.Client.CompleteAsync(
+            new[] { AgentChatMessage.UserWithImages(prompt, new[] { dataUrl }) },
+            Array.Empty<AgentToolSpec>(), cancellationToken);
+        return ParseDesignSpec(completion.Content);
+    }
+
+    private static string BuildDesignPrompt(string projectContext, string catalogJson) => $$"""
+        You are a BI dashboard design analyst. Analyze the attached dashboard screenshot (it may come from Figma or another BI tool) and describe how to rebuild it in ReportStudio. Return ONLY one JSON object — no markdown fences, no commentary.
+
+        JSON shape:
+        {
+          "title": "short report title read from the image (or a sensible one in the image's language)",
+          "preset": "default | business | cockpit | warm (optional nearest curated style)",
+          "style": {
+            "primary": "#rrggbb", "accent": "#rrggbb", "background": "#rrggbb (page/canvas)", "surface": "#rrggbb (card background)",
+            "text": "#rrggbb", "muted": "#rrggbb", "border": "#rrggbb",
+            "radius": 10, "padding": 16, "shadow": true, "fontFamily": "" | "sans" | "serif" | "kai" | "mono",
+            "chartColors": ["#rrggbb", "up to 8 colours"]
+          },
+          "rows": [
+            { "height": 120, "cards": [
+              { "role": "metric | chart | table | text", "title": "visible title", "span": 3,
+                "metricId": "exact id from the catalog or null", "tableId": "exact id from the catalog or null",
+                "chartType": "bar|barh|line|area|pie|donut|scatter|bubble|waterfall|funnel|gauge|treemap|heatmap",
+                "text": "short body text for text blocks" }
+            ] }
+          ]
+        }
+
+        Rules:
+        - Describe the layout from top to bottom: one entry in `rows` per visual band. Cards in the same row share a band; `span` is the relative width (1-24, about 12 across a row: four equal KPIs use span 3, a 2:1 split uses 8 and 4, a full-width table uses 12). NEVER output x/y/w/h coordinates.
+        - Use role "metric" for KPI number tiles, "chart" for charts, "table" for tables/lists, "text" for titles, notes, filters or any region without data.
+        - Colours: read them from the image as #rrggbb hex (approximate is fine). Pick `preset` as the closest curated style and only override the style fields that differ from it. Omit fields you cannot read.
+        - Bind data ONLY to real catalog entries below, by exact `id`. Match the visible title/caption to a metric/table name or description semantically (translation is fine). If nothing clearly matches, leave `metricId`/`tableId` null — NEVER invent ids and NEVER guess numbers. Regions that cannot be bound are saved as text cards.
+        - For chart blocks choose the best `chartType` for the data shape (trend -> line/area, ranking -> bar, share -> pie/donut, target -> gauge). A chart bound to a scalar metric only works with waterfall or gauge; otherwise bind a series metric or a table.
+        - At most 10 rows and 40 cards. Write titles and text in the image's language.
+
+        Current project context: {{(projectContext.Length > 0 ? projectContext : "(all projects)")}}
+
+        Workspace catalog (metrics and tables you may bind):
+        {{catalogJson}}
+        """;
+
+    private static DashboardDesignSpec ParseDesignSpec(string? content)
+    {
+        var text = (content ?? "").Trim();
+        if (text.Length == 0) throw new InvalidOperationException(Loc.T("视觉模型没有返回设计内容"));
+        if (text.StartsWith("```", StringComparison.Ordinal))
+        {
+            var firstLine = text.IndexOf('\n');
+            if (firstLine >= 0) text = text[(firstLine + 1)..];
+            var fence = text.LastIndexOf("```", StringComparison.Ordinal);
+            if (fence >= 0) text = text[..fence];
+        }
+        var start = text.IndexOf('{');
+        var end = text.LastIndexOf('}');
+        if (start < 0 || end <= start)
+            throw new InvalidOperationException(Loc.T("视觉模型没有返回可解析的设计 JSON：{0}", AgentJson.Truncate(text, 200)));
+        try
+        {
+            return JsonSerializer.Deserialize<DashboardDesignSpec>(text[start..(end + 1)], AgentJson.Options)
+                   ?? throw new InvalidOperationException(Loc.T("视觉模型返回的设计 JSON 为空"));
+        }
+        catch (JsonException ex)
+        {
+            throw new InvalidOperationException(Loc.T("视觉模型返回的设计 JSON 无法解析：{0}", AgentJson.Truncate(ex.Message, 200)));
+        }
+    }
+
+    /// <summary>Merges the spec's style over the nearest preset (or a blank theme), validates it and guards text contrast.</summary>
+    private static DashboardTheme? BuildDesignTheme(DashboardDesignSpec spec, List<string> warnings)
+    {
+        var preset = DashboardThemePresets.Find(spec.Preset);
+        var theme = preset is null
+            ? new DashboardTheme()
+            : JsonSerializer.Deserialize<DashboardTheme>(
+                  JsonSerializer.Serialize(preset.Tokens, AgentJson.Options), AgentJson.Options)!;
+        var style = spec.Style;
+        if (style is not null)
+        {
+            if (style.Primary is not null) theme.Primary = style.Primary;
+            if (style.Accent is not null) theme.Accent = style.Accent;
+            if (style.Positive is not null) theme.Positive = style.Positive;
+            if (style.Negative is not null) theme.Negative = style.Negative;
+            if (style.Background is not null) theme.Background = style.Background;
+            if (style.Surface is not null) theme.Surface = style.Surface;
+            if (style.Text is not null) theme.Text = style.Text;
+            if (style.Muted is not null) theme.Muted = style.Muted;
+            if (style.Border is not null) theme.Border = style.Border;
+            if (style.Radius is not null) theme.Radius = style.Radius;
+            if (style.Padding is not null) theme.Padding = style.Padding;
+            if (style.Shadow is not null) theme.Shadow = style.Shadow;
+            if (!string.IsNullOrWhiteSpace(style.FontFamily)) theme.FontFamily = style.FontFamily;
+            if (style.ChartColors is { Count: > 0 }) theme.ChartColors = style.ChartColors;
+        }
+
+        var normalized = DashboardThemeRules.Normalize(theme);
+        if (normalized is null) return null;
+        if (normalized.Surface is not null && normalized.Text is not null &&
+            DashboardThemeRules.ContrastRatio(normalized.Surface, normalized.Text) < DashboardThemeRules.MinTextContrast)
+        {
+            var ink = DashboardThemeRules.ContrastInk(normalized.Surface);
+            warnings.Add(Loc.T("文字颜色 {0} 在底色 {1} 上对比度不足，已改为 {2}",
+                normalized.Text, normalized.Surface, ink));
+            normalized.Text = ink;
+        }
+        return normalized;
+    }
+
+    private static DashboardCard DegradedTextCard(string id, string title, string roleLabel, string? text)
+    {
+        var body = string.IsNullOrWhiteSpace(text)
+            ? Loc.T("参考图中的{0}区域未匹配到工作区数据，请在设计器中绑定度量值或表格。", roleLabel)
+            : text!.Trim();
+        if (body.Length > 2000) body = body[..2000];
+        return new DashboardCard
+        {
+            Id = id, Type = "text", Title = title, Text = body, W = 360, H = 90, FontSize = 13
+        };
+    }
+
+    private static AgentArtifact? BuildDefinitionDraftFromJson(string kind, JsonElement definitionElement, string? summary)
+    {
+        if (definitionElement.ValueKind != JsonValueKind.Object) return null;
+        if (JsonNode.Parse(definitionElement.GetRawText()) is not JsonObject definition) return null;
+        return BuildDefinitionDraft(kind, definition, summary);
+    }
+
+    private static AgentArtifact? BuildDefinitionDraft(string kind, JsonObject definition, string? summary)
+    {
+        var name = ReadString(definition, "name");
+        var id = ReadString(definition, "id");
+        if (string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(id)) return null;
+        var trimmedSummary = (summary ?? "").Trim();
+        var data = new JsonObject
+        {
+            ["definitionKind"] = kind,
+            ["definition"] = definition.DeepClone()
+        };
+        if (trimmedSummary.Length > 0) data["summary"] = trimmedSummary;
+        return new AgentArtifact
+        {
+            Id = NewId("def"),
+            Kind = "definitionDraft",
+            Title = name!,
+            Summary = trimmedSummary.Length > 0 ? trimmedSummary : null,
+            Data = data
+        };
+    }
+
     private AgentToolResult CreateTemplateDraft(JsonElement args)
     {
         var title = (ArgString(args, "title") ?? "").Trim();
@@ -703,6 +2091,15 @@ public sealed class AgentToolCatalog
             throw new InvalidOperationException(Loc.T("HTML 模板初稿过长（最多 300000 字符）"));
         if (format == "docx" && content.Length > 100_000)
             throw new InvalidOperationException(Loc.T("DOCX 模板初稿大纲过长（最多 100000 字符）"));
+
+        DocxStylePreset? preset = null;
+        if (format == "docx")
+        {
+            var requested = (ArgString(args, "style") ?? "").Trim();
+            preset = requested.Length == 0 ? DocxStylePresets.Default : DocxStylePresets.Find(requested);
+            if (preset is null)
+                throw new InvalidOperationException(Loc.T("模板风格只支持 default、business、tech 或 warm"));
+        }
 
         var project = ProjectDefaults.Normalize(ArgString(args, "project"));
         var fileName = SafeDraftFileName(title) + "." + format;
@@ -720,9 +2117,10 @@ public sealed class AgentToolCatalog
         }
         else
         {
-            var binary = DocxDraftBuilder.Build(title, content);
+            var binary = DocxDraftBuilder.Build(title, content, preset!.Key);
             bytes = binary.Length;
             data["base64"] = Convert.ToBase64String(binary);
+            data["style"] = preset.Key;
         }
         data["bytes"] = bytes;
 
@@ -741,6 +2139,7 @@ public sealed class AgentToolCatalog
             artifactId = artifact.Id,
             format,
             fileName,
+            style = preset?.Key,
             bytes,
             saved = false,
             note = "Template draft generated for the user to download or save as a template. It is NOT saved yet."
@@ -757,16 +2156,34 @@ public sealed class AgentToolCatalog
     // ---------------------------------------------------------------- helpers
 
     private DataSourceDefinition? FindSource(string key) =>
-        _store.DataSources.FirstOrDefault(item => string.Equals(item.Id, key, StringComparison.OrdinalIgnoreCase))
-        ?? _store.DataSources.FirstOrDefault(item => string.Equals(item.Name, key, StringComparison.OrdinalIgnoreCase));
+        FindByKey(_store.DataSources, key, item => item.Id, item => item.Name, item => item.Project);
 
     private MetricDefinition? FindMetric(string key) =>
-        _store.Metrics.FirstOrDefault(item => string.Equals(item.Id, key, StringComparison.OrdinalIgnoreCase))
-        ?? _store.Metrics.FirstOrDefault(item => string.Equals(item.Name, key, StringComparison.OrdinalIgnoreCase));
+        FindByKey(_store.Metrics, key, item => item.Id, item => item.Name, item => item.Project);
 
     private TableDefinition? FindTable(string key) =>
-        _store.Tables.FirstOrDefault(item => string.Equals(item.Id, key, StringComparison.OrdinalIgnoreCase))
-        ?? _store.Tables.FirstOrDefault(item => string.Equals(item.Name, key, StringComparison.OrdinalIgnoreCase));
+        FindByKey(_store.Tables, key, item => item.Id, item => item.Name, item => item.Project);
+
+    /// <summary>
+    /// Finds a definition by exact id first, then by exact name. When several definitions share
+    /// a name across projects, the project selected in the UI wins.
+    /// </summary>
+    private T? FindByKey<T>(IEnumerable<T> items, string key, Func<T, string?> id, Func<T, string?> name,
+        Func<T, string?> project) where T : class
+    {
+        var list = items.ToList();
+        var byId = list.FirstOrDefault(item => string.Equals(id(item), key, StringComparison.OrdinalIgnoreCase));
+        if (byId is not null) return byId;
+        var matches = list.Where(item => string.Equals(name(item), key, StringComparison.OrdinalIgnoreCase)).ToList();
+        if (matches.Count == 0) return null;
+        if (!string.IsNullOrWhiteSpace(_currentProject))
+        {
+            var preferred = matches.FirstOrDefault(item =>
+                string.Equals((project(item) ?? "").Trim(), _currentProject, StringComparison.OrdinalIgnoreCase));
+            if (preferred is not null) return preferred;
+        }
+        return matches[0];
+    }
 
     private static Dictionary<string, object?> MetricPayload(MetricResult result, MetricDefinition? metric,
         IReadOnlyDictionary<string, string>? parameters)

@@ -14,6 +14,7 @@ public interface ITenantStorage
     ReportStore CreateStore(string tenantId);
     JobStore CreateJobs(string tenantId);
     SnapshotStore CreateSnapshots(string tenantId);
+    MetricSnapshotStore CreateMetricSnapshots(string tenantId);
 
     /// <summary>Templates / reports / images / uploads. Always local files for now.</summary>
     IBlobStore CreateBlobs(string tenantId);
@@ -23,6 +24,9 @@ public interface ITenantStorage
 
     /// <summary>Per-account AI assistant conversation history for one tenant.</summary>
     IAgentConversationStore CreateAgentConversations(string tenantId);
+
+    /// <summary>Workspace-configured AI skills (business terminology) for one tenant.</summary>
+    IAgentSkillStore CreateAgentSkills(string tenantId);
 }
 
 /// <summary>Definitions, job history and snapshots as JSON files (single-instance default).</summary>
@@ -38,6 +42,9 @@ public sealed class JsonTenantStorage : ITenantStorage
 
     public SnapshotStore CreateSnapshots(string tenantId) => new(AppPaths.ForTenant(_dataRoot, tenantId).DataDir);
 
+    public MetricSnapshotStore CreateMetricSnapshots(string tenantId) =>
+        new(AppPaths.ForTenant(_dataRoot, tenantId).DataDir);
+
     public IBlobStore CreateBlobs(string tenantId) => new FileBlobStore(AppPaths.ForTenant(_dataRoot, tenantId));
 
     public IDataFileStore CreateDataFiles(string tenantId) =>
@@ -46,4 +53,7 @@ public sealed class JsonTenantStorage : ITenantStorage
     public IAgentConversationStore CreateAgentConversations(string tenantId) =>
         new JsonAgentConversationStore(
             Path.Combine(AppPaths.ForTenant(_dataRoot, tenantId).DataDir, "agent", "history"));
+
+    public IAgentSkillStore CreateAgentSkills(string tenantId) =>
+        new JsonAgentSkillStore(Path.Combine(AppPaths.ForTenant(_dataRoot, tenantId).DataDir, "agent"));
 }

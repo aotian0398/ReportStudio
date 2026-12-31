@@ -942,8 +942,35 @@
           </div>
         </v-card-title>
         <v-card-text>
-          <div v-if="previewParamDefs.length" class="d-flex ga-2 flex-wrap align-center mb-3">
-            <template v-for="parameter in previewParamDefs" :key="parameter.id">
+          <div v-if="previewParamDefs.length" class="preview-param-row">
+            <div
+              v-for="(parameter, index) in previewParamDefs"
+              :key="parameter.id"
+              class="preview-param-item"
+              :class="{
+                dragging: dragParamIndex === index,
+                'drag-over': dragOverParamIndex === index && dragParamIndex !== null && dragParamIndex !== index,
+              }"
+              @dragover.prevent="onPreviewParamDragOver(index)"
+              @dragleave="onPreviewParamDragLeave(index, $event)"
+              @drop.prevent="dropPreviewParam(index, $event)"
+            >
+              <span
+                class="preview-param-handle"
+                draggable="true"
+                role="button"
+                tabindex="0"
+                :title="$t('拖拽调整顺序')"
+                :aria-label="$t('拖拽调整顺序')"
+                @dragstart="startPreviewParamDrag(index, $event)"
+                @dragend="endPreviewParamDrag"
+                @keydown.up.prevent="movePreviewParam(index, -1)"
+                @keydown.left.prevent="movePreviewParam(index, -1)"
+                @keydown.down.prevent="movePreviewParam(index, 1)"
+                @keydown.right.prevent="movePreviewParam(index, 1)"
+              >
+                <v-icon icon="mdi-drag-vertical" size="18" />
+              </span>
               <v-switch
                 v-if="parameter.type === 'bool'"
                 :model-value="previewParams[parameter.name] === 'true'"
@@ -980,16 +1007,27 @@
                 style="max-width: 200px"
                 @update:model-value="(value) => setPreviewScalar(parameter, value)"
               />
-            </template>
+            </div>
             <v-btn size="small" variant="tonal" :loading="previewLoading" @click="reloadPreview">{{ $t('应用参数') }}</v-btn>
           </div>
           <v-progress-linear v-if="previewLoading" indeterminate color="primary" class="mb-4" />
           <v-alert v-else-if="previewError" type="error" variant="tonal">{{ previewError }}</v-alert>
           <div v-else>
             <div class="d-flex align-center justify-space-between flex-wrap ga-2 mb-3">
-              <span class="rs-count"> {{ $t('共') }} <b>{{ previewData?.totalRows ?? 0 }}</b> {{ $t('行，当前显示前') }} <b>{{ previewData?.rows?.length ?? 0 }}</b> {{ $t('行') }} </span>
-              <v-chip size="x-small" variant="tonal" color="primary">{{ previewData?.columns?.length ?? 0 }} {{ $t('列') }}</v-chip>
+              <span class="rs-count">
+                <template v-if="previewData?.truncated && previewData?.totalRows == null">
+                  {{ $t('数据量较大，仅显示前') }} <b>{{ previewData?.rows?.length ?? 0 }}</b> {{ $t('行') }}
+                </template>
+                <template v-else>
+                  {{ $t('共') }} <b>{{ previewData?.totalRows ?? 0 }}</b> {{ $t('行，当前显示前') }} <b>{{ previewData?.rows?.length ?? 0 }}</b> {{ $t('行') }}
+                </template>
+              </span>
+              <div class="d-flex align-center ga-2">
+                <v-chip v-if="previewData?.fromCache" size="x-small" variant="tonal" color="success" :title="previewData?.cacheAt ? formatDateTime(previewData.cacheAt) : ''">{{ $t('来自抽取缓存') }}</v-chip>
+                <v-chip size="x-small" variant="tonal" color="primary">{{ previewData?.columns?.length ?? 0 }} {{ $t('列') }}</v-chip>
+              </div>
             </div>
+            <v-alert v-for="(warning, wi) in previewData?.warnings || []" :key="wi" type="warning" variant="tonal" density="compact" class="mb-2">{{ warning }}</v-alert>
             <div class="preview-scroll">
               <v-table density="compact" class="preview-table">
                 <thead>
@@ -1011,8 +1049,8 @@
         </v-card-text>
         <v-card-actions>
           <v-spacer />
-          <v-btn variant="outlined" prepend-icon="mdi-microsoft-excel" :loading="exporting" @click="exportPreview('xlsx')">{{ $t('导出 Excel') }}</v-btn>
-          <v-btn variant="outlined" prepend-icon="mdi-file-delimited-outline" :loading="exporting" @click="exportPreview('csv')">{{ $t('导出 CSV') }}</v-btn>
+          <v-btn variant="outlined" prepend-icon="mdi-microsoft-excel" :loading="exporting" :disabled="!previewData || previewLoading || !!previewError" @click="exportPreview('xlsx')">{{ $t('导出 Excel') }}</v-btn>
+          <v-btn variant="outlined" prepend-icon="mdi-file-delimited-outline" :loading="exporting" :disabled="!previewData || previewLoading || !!previewError" @click="exportPreview('csv')">{{ $t('导出 CSV') }}</v-btn>
           <v-btn variant="text" @click="previewOpen = false">{{ $t('关闭') }}</v-btn>
         </v-card-actions>
       </v-card>
@@ -1126,7 +1164,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { apiFetch } from '../lib/api'
 import { projectFilterTitle, useProjectFilter } from '../lib/projectFilter'
 import { foldersFor, inFolder, loadFolders, useFolderFilter } from '../lib/folders'
@@ -1138,6 +1176,7 @@ import { ALL_VALUE, dateParamHasTime, dateParamInputValue, normalizeAllSelection
 import { collectDatasourceParameterRefs } from '../lib/datasourceParams'
 import { EXCEL_FOLDER_MAX_FILES, matchExcelFolderFiles } from '../lib/excelFolder'
 import { dependentParameterNames, expandReferencedParameterNames, sortParametersForCascade } from '../lib/parameterDeps'
+import { applyParameterOrder, loadParameterOrder, moveParameter, saveParameterOrder } from '../lib/paramOrder'
 import { useAuthStore } from '../stores/auth'
 
 type DatabaseConnection = {
@@ -1530,9 +1569,28 @@ const previewDefinition = ref<any>(null)
 const exporting = ref(false)
 const previewParamDefs = ref<any[]>([])
 const previewParams = ref<Record<string, string>>({})
+/// Parameter values that produced the preview currently on screen; export reuses exactly these
+/// so the downloaded file matches the displayed rows (even if a field was edited but not applied).
+const previewAppliedParams = ref<Record<string, string>>({})
+const previewOrderProject = ref('默认项目')
+const dragParamIndex = ref<number | null>(null)
+const dragOverParamIndex = ref<number | null>(null)
+const PREVIEW_PARAM_ORDER_PREFIX = 'rs:preview-param-order:datasources:'
 const resolvedParameterDefaults = ref<Record<string, string>>({})
 const previewTarget = ref<any>(null)
+let previewAbort: AbortController | null = null
 const optionCache = new Map<string, string[]>()
+
+function cancelPreviewRequest() {
+  if (previewAbort) {
+    previewAbort.abort()
+    previewAbort = null
+  }
+}
+
+watch(previewOpen, (open) => {
+  if (!open) cancelPreviewRequest()
+})
 
 const optionRequestSeq = new Map<string, number>()
 
@@ -1566,6 +1624,7 @@ async function resolvePreviewOptions(names?: string[]) {
 /// Each one is prefilled with its default.
 function preparePreviewParams(project: string) {
   const target = previewTarget.value
+  previewOrderProject.value = project || '默认项目'
   const root = target?.kind === 'draft'
     ? target.definition
     : (previewDefinition.value || (datasources.value || []).find((item: any) => item?.id === target?.id))
@@ -1612,6 +1671,71 @@ function preparePreviewParams(project: string) {
       ? JSON.stringify(parameter.defaultValue ? [parameter.defaultValue] : [])
       : (parameter.defaultValue || '')
   }
+  applySavedPreviewParamOrder()
+}
+
+// ------------------------------------------------------------ preview parameter order
+
+function previewParamOrderKey() {
+  return PREVIEW_PARAM_ORDER_PREFIX + (previewOrderProject.value || '默认项目')
+}
+
+function applySavedPreviewParamOrder() {
+  const order = loadParameterOrder(previewParamOrderKey())
+  if (order.length) previewParamDefs.value = applyParameterOrder(previewParamDefs.value, order)
+}
+
+function persistPreviewParamOrder() {
+  saveParameterOrder(previewParamOrderKey(), previewParamDefs.value.map((parameter: any) => String(parameter.name || '')))
+}
+
+function reorderPreviewParam(from: number, to: number) {
+  const next = moveParameter(previewParamDefs.value, from, to)
+  if (next === previewParamDefs.value) return
+  previewParamDefs.value = next
+  persistPreviewParamOrder()
+}
+
+function startPreviewParamDrag(index: number, event: DragEvent) {
+  dragParamIndex.value = index
+  dragOverParamIndex.value = index
+  if (event.dataTransfer) {
+    event.dataTransfer.effectAllowed = 'move'
+    event.dataTransfer.setData('text/plain', String(index))
+    const handle = event.currentTarget as HTMLElement | null
+    if (handle?.parentElement && typeof event.dataTransfer.setDragImage === 'function') {
+      event.dataTransfer.setDragImage(handle.parentElement, 14, 18)
+    }
+  }
+}
+
+function onPreviewParamDragOver(index: number) {
+  if (dragParamIndex.value === null) return
+  dragOverParamIndex.value = index
+}
+
+function onPreviewParamDragLeave(index: number, event?: DragEvent) {
+  if (dragOverParamIndex.value !== index) return
+  const next = event?.relatedTarget as Node | null
+  const current = event?.currentTarget as HTMLElement | null
+  if (next && current?.contains(next)) return
+  dragOverParamIndex.value = null
+}
+
+function endPreviewParamDrag() {
+  dragParamIndex.value = null
+  dragOverParamIndex.value = null
+}
+
+function dropPreviewParam(index: number, event?: DragEvent) {
+  const raw = dragParamIndex.value ?? Number(event?.dataTransfer?.getData('text/plain'))
+  endPreviewParamDrag()
+  if (!Number.isInteger(raw) || raw < 0 || raw === index) return
+  reorderPreviewParam(raw, index)
+}
+
+function movePreviewParam(index: number, delta: number) {
+  reorderPreviewParam(index, index + delta)
 }
 
 function previewEnumValue(parameter: any) {
@@ -1686,24 +1810,35 @@ function enumOptions(parameter: any) {
 async function reloadPreview() {
   const target = previewTarget.value
   if (!target) return
+  cancelPreviewRequest()
+  const controller = new AbortController()
+  previewAbort = controller
   previewLoading.value = true
   previewError.value = t('')
+  const applied = { ...previewParams.value }
   try {
     if (target.kind === 'saved') {
       previewData.value = await apiFetch(`/api/datasources/${encodeURIComponent(target.id)}/preview?limit=30`, {
         method: 'POST',
-        body: JSON.stringify({ params: previewParams.value }),
+        body: JSON.stringify({ params: applied }),
+        signal: controller.signal,
       })
     } else {
       previewData.value = await apiFetch('/api/datasources/preview', {
         method: 'POST',
-        body: JSON.stringify({ definition: target.definition, limit: 50, params: previewParams.value }),
+        body: JSON.stringify({ definition: target.definition, limit: 50, params: applied }),
+        signal: controller.signal,
       })
     }
+    previewAppliedParams.value = applied
   } catch (e: any) {
+    if (e?.name === 'AbortError') return
     previewError.value = e?.message || (typeof e === 'string' ? e : t('预览失败'))
   } finally {
-    previewLoading.value = false
+    if (previewAbort === controller) {
+      previewAbort = null
+      previewLoading.value = false
+    }
   }
 }
 
@@ -2383,9 +2518,9 @@ async function loadColumns() {
       incrementalColumn: null,
       customSql: null,
     }
-    const res = await apiFetch<any>('/api/datasources/preview', {
+    const res = await apiFetch<any>('/api/datasources/schema', {
       method: 'POST',
-      body: JSON.stringify({ definition: def, limit: 0, params: previewParams.value }),
+      body: JSON.stringify({ definition: def, params: previewParams.value }),
     })
     const cols = Array.isArray(res?.columns) ? res.columns.map((c: any) => c.name) : []
     sourceColumns.value = cols
@@ -2414,6 +2549,9 @@ async function previewFromForm() {
     modalError.value = t('请先选择数据库表或填写查询 SQL')
     return
   }
+  cancelPreviewRequest()
+  const controller = new AbortController()
+  previewAbort = controller
   previewLoading.value = true
   modalError.value = t('')
   try {
@@ -2421,18 +2559,25 @@ async function previewFromForm() {
     previewTarget.value = { kind: 'draft', definition: def }
     preparePreviewParams(form.value.project || '默认项目')
     void resolvePreviewOptions()
+    const applied = { ...previewParams.value }
     const res = await apiFetch<any>('/api/datasources/preview', {
       method: 'POST',
-      body: JSON.stringify({ definition: def, limit: 50, params: previewParams.value }),
+      body: JSON.stringify({ definition: def, limit: 50, params: applied }),
+      signal: controller.signal,
     })
     previewTitle.value = form.value.name || form.value.id || t('草稿')
     previewData.value = res
+    previewAppliedParams.value = applied
     previewDefinition.value = def
     previewOpen.value = true
   } catch (e: any) {
+    if (e?.name === 'AbortError') return
     modalError.value = e?.message || (typeof e === 'string' ? e : t('预览失败'))
   } finally {
-    previewLoading.value = false
+    if (previewAbort === controller) {
+      previewAbort = null
+      previewLoading.value = false
+    }
   }
 }
 
@@ -2844,6 +2989,7 @@ async function exportPreview(format: 'xlsx' | 'csv') {
   try {
     await downloadExport('/api/datasources/export', {
       definition: previewDefinition.value,
+      params: { ...previewAppliedParams.value },
       format,
     }, format)
   } catch (e: any) {
@@ -2892,6 +3038,7 @@ async function preview(ds: DataSource) {
   previewOpen.value = true
   previewError.value = t('')
   previewData.value = null
+  previewAppliedParams.value = {}
   previewDefinition.value = ds
   previewTarget.value = { kind: 'saved', id: ds.id }
   preparePreviewParams(ds.project || '默认项目')
@@ -2980,5 +3127,56 @@ onMounted(load)
 
 .column-type-check {
   flex: 0 0 auto;
+}
+
+.preview-param-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+
+.preview-param-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 1px 4px 1px 2px;
+  border: 1px dashed transparent;
+  border-radius: 8px;
+  transition: border-color 0.12s ease, background 0.12s ease, opacity 0.12s ease;
+}
+
+.preview-param-item.dragging {
+  opacity: 0.4;
+}
+
+.preview-param-item.drag-over {
+  border-color: var(--rs-primary);
+  background: var(--rs-primary-lighter);
+}
+
+.preview-param-handle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 22px;
+  height: 36px;
+  border-radius: 4px;
+  color: var(--rs-text-secondary);
+  cursor: grab;
+  user-select: none;
+}
+
+.preview-param-handle:hover,
+.preview-param-handle:focus-visible {
+  color: var(--rs-primary);
+  background: var(--rs-primary-light);
+  outline: none;
+}
+
+.preview-param-handle:active {
+  cursor: grabbing;
 }
 </style>

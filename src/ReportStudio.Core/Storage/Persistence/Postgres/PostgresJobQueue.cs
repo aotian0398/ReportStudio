@@ -59,9 +59,9 @@ public sealed class PostgresJobQueue : IJobQueue, IJobQueueStats
         while (true)
         {
             ct.ThrowIfCancellationRequested();
-            var claim = TryClaim();
+            var claim = await TryClaimAsync(ct).ConfigureAwait(false);
             if (claim is not null) return claim;
-            await Task.Delay(_pollInterval, ct);
+            await Task.Delay(_pollInterval, ct).ConfigureAwait(false);
         }
     }
 
@@ -69,10 +69,27 @@ public sealed class PostgresJobQueue : IJobQueue, IJobQueueStats
     public QueuedJob? TryClaim()
     {
         using var connection = _db.Open();
-        using var command = new NpgsqlCommand(ClaimSql, connection);
-        command.Parameters.AddWithValue("@worker", _workerId);
+        using var command = CreateClaimCommand(connection);
         using var reader = command.ExecuteReader();
         return reader.Read() ? new QueuedJob(reader.GetString(0), reader.GetString(1)) : null;
+    }
+
+    private async Task<QueuedJob?> TryClaimAsync(CancellationToken ct)
+    {
+        using var connection = await _db.OpenAsync(ct).ConfigureAwait(false);
+        using var command = CreateClaimCommand(connection);
+        using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        return await reader.ReadAsync(ct).ConfigureAwait(false)
+            ? new QueuedJob(reader.GetString(0), reader.GetString(1))
+            : null;
+    }
+
+    private NpgsqlCommand CreateClaimCommand(NpgsqlConnection connection)
+    {
+        var command = new NpgsqlCommand(ClaimSql, connection);
+        if (_db.CommandTimeoutSeconds > 0) command.CommandTimeout = _db.CommandTimeoutSeconds;
+        command.Parameters.AddWithValue("@worker", _workerId);
+        return command;
     }
 
     /// <summary>Puts jobs stuck in running (worker crashed) back in the queue.</summary>
@@ -82,6 +99,7 @@ public sealed class PostgresJobQueue : IJobQueue, IJobQueueStats
         using var command = new NpgsqlCommand(
             "update render_job set status = 'queued', started_at = null, claimed_by = null, updated_at = now() " +
             "where status = 'running' and coalesce(started_at, updated_at, created_at) < @cutoff", connection);
+        if (_db.CommandTimeoutSeconds > 0) command.CommandTimeout = _db.CommandTimeoutSeconds;
         command.Parameters.AddWithValue("@cutoff", PostgresDatabase.ToDb(DateTime.Now - olderThan));
         return command.ExecuteNonQuery();
     }
@@ -94,6 +112,7 @@ public sealed class PostgresJobQueue : IJobQueue, IJobQueueStats
             "       count(*) filter (where status = 'running')::int, " +
             "       min(created_at) filter (where status = 'queued') " +
             "from render_job", connection);
+        if (_db.CommandTimeoutSeconds > 0) command.CommandTimeout = _db.CommandTimeoutSeconds;
 
         using var reader = command.ExecuteReader();
         if (!reader.Read()) return new JobQueueDepth(0, 0, null);

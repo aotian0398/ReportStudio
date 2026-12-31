@@ -49,9 +49,17 @@ public sealed class AgentChatMessage
     public List<AgentToolCall>? ToolCalls { get; set; }
     public string? ToolCallId { get; set; }
     public string? Name { get; set; }
+    /// <summary>Optional image data URLs (data:image/png;base64,...) sent as OpenAI content parts.</summary>
+    public List<string>? ImageDataUrls { get; set; }
 
     public static AgentChatMessage System(string content) => new() { Role = "system", Content = content };
     public static AgentChatMessage User(string content) => new() { Role = "user", Content = content };
+    public static AgentChatMessage UserWithImages(string content, IEnumerable<string> imageDataUrls) => new()
+    {
+        Role = "user",
+        Content = content,
+        ImageDataUrls = imageDataUrls.ToList()
+    };
     public static AgentChatMessage Assistant(string? content, List<AgentToolCall>? toolCalls = null) =>
         new() { Role = "assistant", Content = content, ToolCalls = toolCalls };
     public static AgentChatMessage Tool(string callId, string name, string content) =>

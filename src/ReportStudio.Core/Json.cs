@@ -69,6 +69,7 @@ public sealed class ReportStore
     public List<ParameterDefinition> Parameters { get; private set; } = new();
     public List<ScheduleDefinition> Schedules { get; private set; } = new();
     public List<AlertDefinition> Alerts { get; private set; } = new();
+    public List<MetricSnapshotSchedule> MetricSnapshotSchedules { get; private set; } = new();
     public List<DatabaseConnection> DatabaseConnections { get; private set; } = new();
 
     /// <summary>Reloads every definition from the repository, replacing the in-memory lists.</summary>
@@ -87,6 +88,7 @@ public sealed class ReportStore
             Parameters = Materialize<ParameterDefinition>(documents, DefinitionKind.Parameter);
             Schedules = Materialize<ScheduleDefinition>(documents, DefinitionKind.Schedule);
             Alerts = Materialize<AlertDefinition>(documents, DefinitionKind.Alert);
+            MetricSnapshotSchedules = Materialize<MetricSnapshotSchedule>(documents, DefinitionKind.MetricSnapshotSchedule);
             DatabaseConnections = Materialize<DatabaseConnection>(documents, DefinitionKind.DatabaseConnection);
 
             // Existing data only carries a project *name*; register one project per name so the
@@ -97,55 +99,77 @@ public sealed class ReportStore
 
     // ---------------------------------------------------------------- writes
 
+    // Writes use copy-on-write: a mutation publishes a *new* list instead of modifying the
+    // list instance readers may still be enumerating (for example /api/metrics/values while a
+    // metric is deleted). Without this, concurrent delete + read throws
+    // "Collection was modified; enumeration operation may not execute".
     public DataSourceDefinition Save(DataSourceDefinition definition) =>
-        SaveCore(DefinitionKind.DataSource, definition, DataSources);
+        SaveCore(DefinitionKind.DataSource, definition, () => DataSources, value => DataSources = value);
 
     public MetricDefinition Save(MetricDefinition definition) =>
-        SaveCore(DefinitionKind.Metric, definition, Metrics);
+        SaveCore(DefinitionKind.Metric, definition, () => Metrics, value => Metrics = value);
 
     public TableDefinition Save(TableDefinition definition) =>
-        SaveCore(DefinitionKind.Table, definition, Tables);
+        SaveCore(DefinitionKind.Table, definition, () => Tables, value => Tables = value);
 
     public ReportTableLayout Save(ReportTableLayout definition) =>
-        SaveCore(DefinitionKind.TableLayout, definition, TableLayouts);
+        SaveCore(DefinitionKind.TableLayout, definition, () => TableLayouts, value => TableLayouts = value);
 
     public TemplateDefinition Save(TemplateDefinition definition) =>
-        SaveCore(DefinitionKind.Template, definition, Templates);
+        SaveCore(DefinitionKind.Template, definition, () => Templates, value => Templates = value);
 
     public DashboardDefinition Save(DashboardDefinition definition) =>
-        SaveCore(DefinitionKind.Dashboard, definition, Dashboards);
+        SaveCore(DefinitionKind.Dashboard, definition, () => Dashboards, value => Dashboards = value);
 
     public ParameterDefinition Save(ParameterDefinition definition) =>
-        SaveCore(DefinitionKind.Parameter, definition, Parameters);
+        SaveCore(DefinitionKind.Parameter, definition, () => Parameters, value => Parameters = value);
 
-    public bool DeleteParameter(string id) => DeleteCore(DefinitionKind.Parameter, Parameters, id);
+    public bool DeleteParameter(string id) =>
+        DeleteCore(DefinitionKind.Parameter, () => Parameters, value => Parameters = value, id);
 
     public ScheduleDefinition Save(ScheduleDefinition definition) =>
-        SaveCore(DefinitionKind.Schedule, definition, Schedules);
+        SaveCore(DefinitionKind.Schedule, definition, () => Schedules, value => Schedules = value);
 
-    public bool DeleteSchedule(string id) => DeleteCore(DefinitionKind.Schedule, Schedules, id);
+    public bool DeleteSchedule(string id) =>
+        DeleteCore(DefinitionKind.Schedule, () => Schedules, value => Schedules = value, id);
 
     public AlertDefinition Save(AlertDefinition definition) =>
-        SaveCore(DefinitionKind.Alert, definition, Alerts);
+        SaveCore(DefinitionKind.Alert, definition, () => Alerts, value => Alerts = value);
 
-    public bool DeleteAlert(string id) => DeleteCore(DefinitionKind.Alert, Alerts, id);
+    public bool DeleteAlert(string id) =>
+        DeleteCore(DefinitionKind.Alert, () => Alerts, value => Alerts = value, id);
 
-    public bool DeleteDataSource(string id) => DeleteCore(DefinitionKind.DataSource, DataSources, id);
+    public MetricSnapshotSchedule Save(MetricSnapshotSchedule definition) =>
+        SaveCore(DefinitionKind.MetricSnapshotSchedule, definition, () => MetricSnapshotSchedules,
+            value => MetricSnapshotSchedules = value);
 
-    public bool DeleteMetric(string id) => DeleteCore(DefinitionKind.Metric, Metrics, id);
+    public bool DeleteMetricSnapshotSchedule(string id) =>
+        DeleteCore(DefinitionKind.MetricSnapshotSchedule, () => MetricSnapshotSchedules,
+            value => MetricSnapshotSchedules = value, id);
 
-    public bool DeleteTable(string id) => DeleteCore(DefinitionKind.Table, Tables, id);
-    public bool DeleteTableLayout(string id) => DeleteCore(DefinitionKind.TableLayout, TableLayouts, id);
+    public bool DeleteDataSource(string id) =>
+        DeleteCore(DefinitionKind.DataSource, () => DataSources, value => DataSources = value, id);
 
-    public bool DeleteTemplate(string id) => DeleteCore(DefinitionKind.Template, Templates, id);
+    public bool DeleteMetric(string id) =>
+        DeleteCore(DefinitionKind.Metric, () => Metrics, value => Metrics = value, id);
 
-    public bool DeleteDashboard(string id) => DeleteCore(DefinitionKind.Dashboard, Dashboards, id);
+    public bool DeleteTable(string id) =>
+        DeleteCore(DefinitionKind.Table, () => Tables, value => Tables = value, id);
+
+    public bool DeleteTableLayout(string id) =>
+        DeleteCore(DefinitionKind.TableLayout, () => TableLayouts, value => TableLayouts = value, id);
+
+    public bool DeleteTemplate(string id) =>
+        DeleteCore(DefinitionKind.Template, () => Templates, value => Templates = value, id);
+
+    public bool DeleteDashboard(string id) =>
+        DeleteCore(DefinitionKind.Dashboard, () => Dashboards, value => Dashboards = value, id);
 
     public DatabaseConnection Save(DatabaseConnection definition) =>
-        SaveCore(DefinitionKind.DatabaseConnection, definition, DatabaseConnections);
+        SaveCore(DefinitionKind.DatabaseConnection, definition, () => DatabaseConnections, value => DatabaseConnections = value);
 
     public bool DeleteConnection(string id) =>
-        DeleteCore(DefinitionKind.DatabaseConnection, DatabaseConnections, id);
+        DeleteCore(DefinitionKind.DatabaseConnection, () => DatabaseConnections, value => DatabaseConnections = value, id);
 
     /// <summary>Returns a datasource with its shared connection profile applied (or itself when none).</summary>
     public DataSourceDefinition ResolveDataSource(DataSourceDefinition source)
@@ -458,7 +482,11 @@ public sealed class ReportStore
             summaries.Add(new ProjectSummary(
                 project.Id, project.Name, project.Description,
                 string.Equals(project.Id, ProjectDefaults.DefaultName, StringComparison.OrdinalIgnoreCase),
-                datasources + metrics + tables + templates + dashboards + parameters + schedules + alerts + tableLayouts + connections,
+                // Total matches the content categories shown in the sidebar and project cards.
+                // Shared connection profiles are a datasource-editor helper (Datasources page),
+                // not a visible project-tree category; counting them here made the badge larger
+                // than the sum of its children. Connections stays available as its own field.
+                datasources + metrics + tables + templates + dashboards + parameters + schedules + alerts + tableLayouts,
                 datasources, metrics, tables, templates, dashboards, parameters, schedules, alerts,
                 PeriodCycleDefinition.Normalize(project.PeriodCycle), project.UpdatedAt, tableLayouts, connections));
         }
@@ -490,7 +518,7 @@ public sealed class ReportStore
                     Description = ProjectDescription(project.Description),
                     Version = 1, CreatedAt = DateTime.Now, UpdatedAt = DateTime.Now
                 };
-                Projects.Add(created);
+                AddProject(created);
                 _repository.Save(ToDocument(DefinitionKind.Project, created));
                 return created;
             }
@@ -526,7 +554,7 @@ public sealed class ReportStore
                 throw new InvalidOperationException("默认项目不能删除，可以把其它项目的内容移到这里。");
 
             ReassignDefinitions(project.Id, ProjectDefaults.DefaultName);
-            Projects.Remove(project);
+            RemoveProject(project);
             _repository.Delete(DefinitionKind.Project, project.Id);
             return true;
         }
@@ -547,7 +575,7 @@ public sealed class ReportStore
             Id = name, Name = name, Project = name,
             Version = 1, CreatedAt = DateTime.Now, UpdatedAt = DateTime.Now
         };
-        Projects.Add(created);
+        AddProject(created);
         _repository.Save(ToDocument(DefinitionKind.Project, created));
         return name;
     }
@@ -562,6 +590,7 @@ public sealed class ReportStore
         foreach (var item in TableLayouts) names.Add(ProjectDefaults.Normalize(item.Project));
         foreach (var item in Templates) names.Add(ProjectDefaults.Normalize(item.Project));
         foreach (var item in Dashboards) names.Add(ProjectDefaults.Normalize(item.Project));
+        foreach (var item in MetricSnapshotSchedules) names.Add(ProjectDefaults.Normalize(item.Project));
         foreach (var name in names) EnsureProjectName(name);
     }
 
@@ -586,6 +615,8 @@ public sealed class ReportStore
             Reassign(DefinitionKind.Schedule, item, to);
         foreach (var item in Alerts.Where(item => SameProject(item.Project, from)))
             Reassign(DefinitionKind.Alert, item, to);
+        foreach (var item in MetricSnapshotSchedules.Where(item => SameProject(item.Project, from)))
+            Reassign(DefinitionKind.MetricSnapshotSchedule, item, to);
         foreach (var item in DatabaseConnections.Where(item => SameProject(item.Project, from)))
             Reassign(DefinitionKind.DatabaseConnection, item, to);
     }
@@ -609,10 +640,12 @@ public sealed class ReportStore
 
     // ---------------------------------------------------------------- internals
 
-    private T SaveCore<T>(DefinitionKind kind, T definition, List<T> list) where T : class, IDefinition
+    private T SaveCore<T>(DefinitionKind kind, T definition, Func<List<T>> getList,
+        Action<List<T>> setList) where T : class, IDefinition
     {
         lock (_gate)
         {
+            var list = getList();
             var id = (definition.Id ?? "").Trim();
             if (id.Length == 0) throw new InvalidOperationException("ID 不能为空。");
             definition.Id = id;
@@ -633,21 +666,47 @@ public sealed class ReportStore
             definition.UpdatedAt = DateTime.Now;
 
             _repository.Save(ToDocument(kind, definition));
-            if (existingIndex >= 0) list[existingIndex] = definition;
-            else list.Add(definition);
+            var updated = new List<T>(list);
+            if (existingIndex >= 0) updated[existingIndex] = definition;
+            else updated.Add(definition);
+            setList(updated);
             return definition;
         }
     }
 
-    private bool DeleteCore<T>(DefinitionKind kind, List<T> list, string id) where T : class, IDefinition
+    private bool DeleteCore<T>(DefinitionKind kind, Func<List<T>> getList, Action<List<T>> setList,
+        string id) where T : class, IDefinition
     {
         lock (_gate)
         {
-            var removed = list.RemoveAll(item =>
-                string.Equals(item.Id, id, StringComparison.OrdinalIgnoreCase)) > 0;
-            if (removed) _repository.Delete(kind, id);
-            return removed;
+            var list = getList();
+            var updated = new List<T>(list.Count);
+            var removed = false;
+            foreach (var item in list)
+            {
+                if (string.Equals(item.Id, id, StringComparison.OrdinalIgnoreCase))
+                {
+                    removed = true;
+                    continue;
+                }
+                updated.Add(item);
+            }
+            if (!removed) return false;
+            _repository.Delete(kind, id);
+            setList(updated);
+            return true;
         }
+    }
+
+    private void AddProject(ProjectDefinition project) =>
+        Projects = new List<ProjectDefinition>(Projects) { project };
+
+    private bool RemoveProject(ProjectDefinition project)
+    {
+        var updated = new List<ProjectDefinition>(Projects);
+        if (!updated.Remove(project)) return false;
+        Projects = updated;
+        return true;
     }
 
     private static List<T> Materialize<T>(IReadOnlyList<DefinitionDocument> documents, DefinitionKind kind)

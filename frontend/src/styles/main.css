@@ -1113,6 +1113,28 @@ a:hover {
   font-size: 12.5px;
 }
 
+/* Fixed column widths: a long description must ellipsize inside the name column instead of
+   stretching the table and squeezing / overflowing the other columns. */
+.metrics-table .v-table__wrapper > table {
+  table-layout: fixed;
+  min-width: 1220px;
+}
+
+.metrics-table td,
+.metrics-table th {
+  overflow: hidden;
+}
+
+.metrics-table .rs-name-cell {
+  max-width: 100%;
+  overflow: hidden;
+}
+
+.metrics-table .rs-name-cell > div:last-child {
+  min-width: 0;
+  overflow: hidden;
+}
+
 .metric-value-cell {
   width: 170px;
   min-width: 170px;

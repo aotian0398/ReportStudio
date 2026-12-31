@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using ReportStudio.Localization;
 
 namespace ReportStudio.Agent;
@@ -14,12 +15,15 @@ public sealed class AgentRunner
     private readonly IChatCompletionClient _client;
     private readonly AgentToolCatalog _catalog;
     private readonly AgentOptions _options;
+    private readonly IAgentSkillStore? _skills;
 
-    public AgentRunner(IChatCompletionClient client, AgentToolCatalog catalog, AgentOptions options)
+    public AgentRunner(IChatCompletionClient client, AgentToolCatalog catalog, AgentOptions options,
+        IAgentSkillStore? skills = null)
     {
         _client = client;
         _catalog = catalog;
         _options = options;
+        _skills = skills;
     }
 
     public async Task<AgentTurnResult> RunAsync(
@@ -34,9 +38,20 @@ public sealed class AgentRunner
             ? "ses_" + Guid.NewGuid().ToString("N")
             : sessionId.Trim();
         var result = new AgentTurnResult { Model = _client.Model, SessionId = resolvedSessionId };
+        IReadOnlyList<AgentSkill> skills;
+        try
+        {
+            skills = _skills is null ? Array.Empty<AgentSkill>() : AgentSkills.Applicable(_skills.List(), project);
+        }
+        catch
+        {
+            // A broken skills file must never block the assistant; the turn proceeds without skills.
+            skills = Array.Empty<AgentSkill>();
+        }
+        using var projectScope = _catalog.UseProject(project);
         var messages = new List<AgentChatMessage>
         {
-            AgentChatMessage.System(AgentPrompt.Build(project, DateTime.Now, _options.Instructions))
+            AgentChatMessage.System(AgentPrompt.Build(project, DateTime.Now, _options.Instructions, skills, _options.OutputSql))
         };
 
         var historyLimit = Math.Clamp(_options.MaxHistoryMessages, 0, 40);
@@ -95,13 +110,28 @@ public sealed class AgentRunner
 
         var specs = _catalog.Specs;
         var maxSteps = Math.Clamp(_options.MaxSteps, 1, 12);
-        for (var round = 0; round < maxSteps; round++)
+        var extraRounds = 0;
+        var draftRetryUsed = false;
+        for (var round = 0; round < maxSteps + extraRounds; round++)
         {
             var completion = await _client.CompleteAsync(messages, specs, cancellationToken, resolvedSessionId);
             if (completion.ToolCalls.Count == 0)
             {
-                result.Reply = (completion.Content ?? "").Trim();
+                var reply = (completion.Content ?? "").Trim();
+                // Some models describe a "dashboard draft card" in prose without calling any tool.
+                // No tool call means no artifact, so the UI has no card and no Save button. Give the
+                // model exactly one corrective round to actually call draft_definition.
+                if (!draftRetryUsed && ClaimsMissingDraftCard(reply, result))
+                {
+                    draftRetryUsed = true;
+                    extraRounds = 1;
+                    messages.Add(AgentChatMessage.Assistant(completion.Content));
+                    messages.Add(AgentChatMessage.User(DraftRetryPrompt));
+                    continue;
+                }
+                result.Reply = reply;
                 if (result.Reply.Length == 0) result.Reply = Loc.T("模型没有返回回答，请重试。");
+                if (!_options.OutputSql) AgentSqlOutput.Redact(result);
                 result.ElapsedMs = watch.ElapsedMilliseconds;
                 return result;
             }
@@ -153,7 +183,7 @@ public sealed class AgentRunner
                     Arguments = argumentsNode,
                     Result = toolResult.View ?? ParseNode(toolResult.Content)
                 });
-                if (toolResult.Artifact is not null) result.Artifacts.Add(toolResult.Artifact);
+                if (toolResult.Artifact is not null) AddArtifact(result, toolResult.Artifact);
             }
         }
 
@@ -162,9 +192,83 @@ public sealed class AgentRunner
         var final = await _client.CompleteAsync(messages, Array.Empty<AgentToolSpec>(), cancellationToken, resolvedSessionId);
         result.Reply = (final.Content ?? "").Trim();
         if (result.Reply.Length == 0) result.Reply = AgentPrompt.MaxStepsFallback;
+        if (!_options.OutputSql) AgentSqlOutput.Redact(result);
         result.Truncated = true;
         result.ElapsedMs = watch.ElapsedMilliseconds;
         return result;
+    }
+
+    private const string DraftRetryPrompt =
+        "System check: your previous message claimed a draft/card was generated, but no such card was " +
+        "returned by any tool in this turn, so the UI shows no card and no Save button. Do not answer " +
+        "in text only. If the user asked for a dashboard or chart/card, call test_definition with " +
+        "kind=\"dashboard\" (optional), then call draft_definition with kind=\"dashboard\" and a complete " +
+        "DashboardDefinition JSON (id, name, project, width, height, canvases with id/name/cards; each " +
+        "card has id, type, title, x, y, w, h and its metricId/metricIds/tableId/chartType bindings). " +
+        "For other drafts call draft_definition, and for templates call create_template_draft. If you " +
+        "truly cannot create the draft, say clearly that no card was generated and never tell the user " +
+        "to click Save/Cancel.";
+
+    private static bool ClaimsMissingDraftCard(string reply, AgentTurnResult result)
+    {
+        if (string.IsNullOrWhiteSpace(reply)) return false;
+        if (!Regex.IsMatch(reply, @"已生成|已创建|已重新生成|已返回.{0,10}卡片|请在卡片|点「Save|点「保存|点击.{0,6}保存|确认并保存"))
+            return false;
+
+        var claimsDashboard = reply.Contains("看板草稿", StringComparison.Ordinal) ||
+                              reply.Contains("看板卡片", StringComparison.Ordinal) ||
+                              reply.Contains("dashboard draft", StringComparison.OrdinalIgnoreCase) ||
+                              reply.Contains("dashboard card", StringComparison.OrdinalIgnoreCase);
+        if (claimsDashboard)
+        {
+            var hasDashboardDraft = result.Artifacts.Any(artifact => artifact.Kind == "definitionDraft" &&
+                string.Equals(artifact.Data?["definitionKind"]?.GetValue<string>(), "dashboard",
+                    StringComparison.OrdinalIgnoreCase));
+            return !hasDashboardDraft;
+        }
+
+        var hasDraft = result.Artifacts.Any(artifact => artifact.Kind is "definitionDraft" or "templateDraft");
+        return !hasDraft && Regex.IsMatch(reply, @"已生成.{0,20}(草稿|卡片)|已返回.{0,10}(草稿|卡片)|草稿卡片");
+    }
+
+    /// <summary>
+    /// Adds one artifact to the turn. A definition validated by test_definition and then drafted
+    /// by draft_definition in the same turn is the same proposal: keep only the latest card.
+    /// </summary>
+    private static void AddArtifact(AgentTurnResult result, AgentArtifact artifact)
+    {
+        if (artifact.Kind == "definitionDraft")
+        {
+            var index = result.Artifacts.FindIndex(existing => SameDefinitionDraft(existing, artifact));
+            if (index >= 0)
+            {
+                result.Artifacts[index] = artifact;
+                return;
+            }
+        }
+        result.Artifacts.Add(artifact);
+    }
+
+    private static bool SameDefinitionDraft(AgentArtifact left, AgentArtifact right)
+    {
+        if (left.Kind != "definitionDraft" || right.Kind != "definitionDraft") return false;
+        var leftKind = left.Data?["definitionKind"]?.GetValue<string>();
+        var rightKind = right.Data?["definitionKind"]?.GetValue<string>();
+        if (!string.Equals(leftKind, rightKind, StringComparison.OrdinalIgnoreCase)) return false;
+        var leftDefinition = left.Data?["definition"];
+        var rightDefinition = right.Data?["definition"];
+        if (leftDefinition is null || rightDefinition is null) return false;
+        // A later proposal for the same definition in one turn supersedes the earlier one
+        // (for example: draft_definition, then arrange_dashboard to clean up its layout).
+        if (leftDefinition is JsonObject leftObject && rightDefinition is JsonObject rightObject)
+        {
+            var leftId = leftObject["id"]?.GetValue<string>();
+            var rightId = rightObject["id"]?.GetValue<string>();
+            if (!string.IsNullOrWhiteSpace(leftId) &&
+                string.Equals(leftId, rightId, StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+        return JsonNode.DeepEquals(leftDefinition, rightDefinition);
     }
 
     private static (JsonNode? Node, string Json, string? Error) NormalizeArguments(string? raw)

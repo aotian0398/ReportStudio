@@ -554,7 +554,10 @@ public sealed class TableEngine
         {
             var source = _store.DataSources.FirstOrDefault(item =>
                 string.Equals(item.Id, definition.SourceId, StringComparison.OrdinalIgnoreCase));
-            if (source is not null && source.IsDatabase)
+            // When a fresh DuckDB/Parquet extract already exists, serve the table from it instead
+            // of going back to the source database (the regular path below prefers the cache).
+            if (source is not null && source.IsDatabase &&
+                _xlsx.TryGetFreshDatabaseExtract(source, parameters) is null)
             {
                 var built = DatabaseTablePushdown.TryBuild(source, definition, parameters,
                     _store.ParameterTypes(source.Project), _store.OptionalParameterNames(source.Project),
@@ -733,11 +736,25 @@ public sealed class TableEngine
         SnapshotContext? snapshots, HashSet<string> tablePath, out IReadOnlyDictionary<string, double>? hiddenTotals)
     {
         hiddenTotals = null;
+        // Cached parquet extracts are the first choice for large detail tables: the DuckDB view
+        // runs filters / grouping / expressions / LIMIT without touching the source database.
+        if (HasFreshPrimaryExtract(definition, parameters) &&
+            TryExtractBackedStructured(definition, parameters, snapshots, tablePath, out var cached, out hiddenTotals))
+            return cached;
         if (TryPushdownStructured(definition, parameters, out var pushed, out hiddenTotals))
             return pushed;
         if (TryExtractBackedStructured(definition, parameters, snapshots, tablePath, out pushed, out hiddenTotals))
             return pushed;
         return BuildStructuredCore(definition, db, parameters, snapshots, tablePath, out hiddenTotals);
+    }
+
+    private bool HasFreshPrimaryExtract(TableDefinition definition, IReadOnlyDictionary<string, string>? parameters)
+    {
+        if (definition.IsSql || IsTableKind(definition.SourceKind)) return false;
+        var source = _store.DataSources.FirstOrDefault(item =>
+            string.Equals(item.Id, definition.SourceId, StringComparison.OrdinalIgnoreCase));
+        return source is { IsDatabase: true } &&
+               _xlsx.TryGetFreshDatabaseExtract(source, parameters) is not null;
     }
 
     /// <summary>

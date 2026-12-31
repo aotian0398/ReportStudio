@@ -42,7 +42,8 @@ public sealed class HeavyRequestGate
             or "/api/tables/export"
             or "/api/table-layouts/preview"
             or "/api/dashboards/data"
-            or "/api/agent/chat")
+            or "/api/agent/chat"
+            or "/api/agent/export")
             return true;
         if (value.StartsWith("/api/datasources/", StringComparison.Ordinal) &&
             value.EndsWith("/preview", StringComparison.Ordinal)) return true;

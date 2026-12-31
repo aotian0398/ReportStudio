@@ -30,11 +30,13 @@ public sealed class DatabaseSourceReader
     private readonly List<IDataFileLease> _leases = new();
 
     private readonly ReportStore? _store;
+    private readonly int _commandTimeoutSeconds;
 
-    public DatabaseSourceReader(IDataFileStore files, ReportStore? store = null)
+    public DatabaseSourceReader(IDataFileStore files, ReportStore? store = null, int commandTimeoutSeconds = 60)
     {
         _files = files;
         _store = store;
+        _commandTimeoutSeconds = commandTimeoutSeconds > 0 ? commandTimeoutSeconds : 60;
     }
 
     private DataSourceDefinition Resolve(DataSourceDefinition source) =>
@@ -50,7 +52,7 @@ public sealed class DatabaseSourceReader
         var sql = ResolveSql(source, parameters, types, optional, pushdown: true, rowSecurity);
         using var command = connection.CreateCommand();
         command.CommandText = sql;
-        command.CommandTimeout = 60;
+        command.CommandTimeout = _commandTimeoutSeconds;
 
         using var reader = command.ExecuteReader(CommandBehavior.SequentialAccess);
         var table = new TableData { Name = source.Name };
@@ -75,6 +77,97 @@ public sealed class DatabaseSourceReader
     }
 
     /// <summary>
+    /// Preview read: ask the source database for at most <paramref name="maxRows"/> rows
+    /// (wrapped with the dialect's LIMIT) and stop reading once one extra row proves the result
+    /// is truncated. Never materialises the whole result just to show a page.
+    /// </summary>
+    public async Task<(TableData Table, bool Truncated)> ReadLimitedAsync(DataSourceDefinition source,
+        IReadOnlyDictionary<string, string>? parameters, IReadOnlyDictionary<string, string>? types,
+        IReadOnlySet<string>? optional, IReadOnlyList<string>? rowSecurity, int maxRows,
+        CancellationToken cancellationToken = default)
+    {
+        source = Resolve(source);
+        maxRows = Math.Max(1, maxRows);
+        using var connection = CreateConnection(source);
+        await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+        var sql = ResolveSql(source, parameters, types, optional, pushdown: true, rowSecurity);
+        sql = DataSourceProviders.DialectFor(source.Type).ApplyLimit(sql, maxRows + 1);
+        using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        command.CommandTimeout = _commandTimeoutSeconds;
+        using var reader = await command.ExecuteReaderAsync(CommandBehavior.SequentialAccess, cancellationToken)
+            .ConfigureAwait(false);
+
+        var table = new TableData { Name = source.Name };
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        for (var i = 0; i < reader.FieldCount; i++)
+        {
+            var name = MakeUnique(reader.GetName(i), seen);
+            table.Columns.Add(new ColumnInfo { Name = name, Type = MapType(reader.GetFieldType(i)) });
+        }
+
+        var truncated = false;
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            if (table.Rows.Count >= maxRows)
+            {
+                truncated = true;
+                break;
+            }
+            var row = new object?[reader.FieldCount];
+            for (var i = 0; i < reader.FieldCount; i++)
+                row[i] = ConvertValue(reader.IsDBNull(i) ? null : reader.GetValue(i), table.Columns[i].Type);
+            table.Rows.Add(row);
+        }
+
+        if (table.Rows.Count == 0 && !truncated)
+            table.Warnings.Add($"数据源「{source.Name}」的查询没有返回数据。");
+        return (table, truncated);
+    }
+
+    /// <summary>Schema-only read: returns the output columns without transferring any data rows.</summary>
+    public List<ColumnInfo> ReadSchema(DataSourceDefinition source,
+        IReadOnlyDictionary<string, string>? parameters = null,
+        IReadOnlyDictionary<string, string>? types = null,
+        IReadOnlySet<string>? optional = null,
+        IReadOnlyList<string>? rowSecurity = null)
+    {
+        source = Resolve(source);
+        using var connection = CreateConnection(source);
+        connection.Open();
+        var sourceSql = ResolveSql(source, parameters, types, optional, pushdown: true, rowSecurity);
+        var wrapped = $"SELECT * FROM ({sourceSql}) AS __rs_columns LIMIT 0";
+        try
+        {
+            return ReadSchemaColumns(connection, wrapped);
+        }
+        catch
+        {
+            // Some providers do not support wrapping CTEs.
+            return ReadSchemaColumns(connection, sourceSql);
+        }
+    }
+
+    private List<ColumnInfo> ReadSchemaColumns(DbConnection connection, string sql)
+    {
+        using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        command.CommandTimeout = _commandTimeoutSeconds;
+        using var reader = command.ExecuteReader(CommandBehavior.SchemaOnly);
+        var columns = new List<ColumnInfo>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        for (var i = 0; i < reader.FieldCount; i++)
+        {
+            var name = MakeUnique(reader.GetName(i), seen);
+            string type;
+            try { type = MapType(reader.GetFieldType(i)); }
+            catch { type = "Text"; }
+            columns.Add(new ColumnInfo { Name = name, Type = type });
+        }
+        return columns;
+    }
+
+    /// <summary>
     /// Streams a query result into columnar batches (typed arrays + dictionary-encoded text)
     /// instead of materialising one object array per row. Used by table pushdown and callers
     /// that want a memory-bounded result.
@@ -87,7 +180,7 @@ public sealed class DatabaseSourceReader
         connection.Open();
         using var command = connection.CreateCommand();
         command.CommandText = sql;
-        command.CommandTimeout = 60;
+        command.CommandTimeout = _commandTimeoutSeconds;
         using var reader = command.ExecuteReader(CommandBehavior.SequentialAccess);
 
         List<ColumnInfo> columns;
@@ -296,7 +389,7 @@ public sealed class DatabaseSourceReader
         var sql = ResolveSql(source, parameters, types, optional, pushdown: true, rowSecurity, extraCondition);
         using var command = connection.CreateCommand();
         command.CommandText = sql;
-        command.CommandTimeout = 60;
+        command.CommandTimeout = _commandTimeoutSeconds;
         using var reader = command.ExecuteReader(CommandBehavior.SequentialAccess);
 
         var columns = new List<ColumnInfo>();
@@ -485,7 +578,7 @@ public sealed class DatabaseSourceReader
         connection.Open();
         using var command = connection.CreateCommand();
         command.CommandText = sql;
-        command.CommandTimeout = 60;
+        command.CommandTimeout = _commandTimeoutSeconds;
 
         using var reader = command.ExecuteReader(CommandBehavior.SequentialAccess);
         var table = new TableData { Name = source.Name };

@@ -89,6 +89,63 @@ public class DatabaseSourceTests
     }
 
     [Fact]
+    public void Database_preview_stops_at_the_limit_and_marks_truncated()
+    {
+        using var env = new TestEnv();
+        CreateSqlite(env);
+
+        var preview = new XlsxService(env.Files).Preview(Source(), 2);
+
+        Assert.Equal(new[] { "id", "name", "amount", "created_at" }, preview.Columns.Select(c => c.Name));
+        Assert.Equal(2, preview.Rows.Count);
+        Assert.Equal(1d, preview.Rows[0][0]);
+        Assert.True(preview.Truncated);
+        Assert.Null(preview.TotalRows);
+    }
+
+    [Fact]
+    public void Small_database_preview_reports_the_exact_total()
+    {
+        using var env = new TestEnv();
+        CreateSqlite(env);
+
+        var preview = new XlsxService(env.Files).Preview(Source(), 10);
+
+        Assert.Equal(3, preview.Rows.Count);
+        Assert.False(preview.Truncated);
+        Assert.Equal(3, preview.TotalRows);
+    }
+
+    [Fact]
+    public void Database_preview_applies_post_read_row_filter_on_a_bounded_scan()
+    {
+        using var env = new TestEnv();
+        CreateSqlite(env);
+        var source = Source();
+        source.RowFilterSql = "\"amount\" >= 2";
+
+        var preview = new XlsxService(env.Files).Preview(source, 10);
+
+        Assert.Equal(2, preview.Rows.Count);
+        Assert.Equal("乙", Convert.ToString(preview.Rows[0][1]));
+        Assert.False(preview.Truncated);
+        Assert.Equal(2, preview.TotalRows);
+    }
+
+    [Fact]
+    public void Database_schema_read_returns_columns_without_rows()
+    {
+        using var env = new TestEnv();
+        CreateSqlite(env);
+
+        var columns = new XlsxService(env.Files).ReadSchema(Source());
+
+        Assert.Equal(new[] { "id", "name", "amount", "created_at" }, columns.Select(c => c.Name));
+        Assert.Equal("Number", columns[0].Type);
+        Assert.Equal("Text", columns[1].Type);
+    }
+
+    [Fact]
     public void Sqlite_query_and_filters_are_applied()
     {
         using var env = new TestEnv();

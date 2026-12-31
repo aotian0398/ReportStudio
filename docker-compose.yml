@@ -29,7 +29,14 @@ services:
       Agent__TimeoutSeconds: ${AGENT_TIMEOUT_SECONDS:-90}
       Agent__Temperature: ${AGENT_TEMPERATURE:-0.2}
       Agent__MaxStoredTurns: ${AGENT_MAX_STORED_TURNS:-20}
+      Agent__OutputSql: ${AGENT_OUTPUT_SQL:-true}
       Agent__SessionHeaderName: ${AGENT_SESSION_HEADER:-x-opencode-session}
+      Agent__Vision__Enabled: ${AGENT_VISION_ENABLED:-true}
+      Agent__Vision__BaseUrl: ${AGENT_VISION_BASE_URL:-}
+      Agent__Vision__ApiKey: ${AGENT_VISION_API_KEY:-}
+      Agent__Vision__Model: ${AGENT_VISION_MODEL:-}
+      Agent__Vision__TimeoutSeconds: ${AGENT_VISION_TIMEOUT_SECONDS:-120}
+      Agent__Vision__MaxImageBytes: ${AGENT_VISION_MAX_IMAGE_BYTES:-8388608}
       Limits__AgentPerMinute: ${LIMITS_AGENT_PER_MINUTE:-10}
       Pdf__LibreOfficePath: ${PDF_LIBREOFFICE_PATH:-}
       Pdf__ChromiumPath: ${PDF_CHROMIUM_PATH:-}

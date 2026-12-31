@@ -16,6 +16,7 @@ public sealed class XlsxService
     private readonly ConcurrentDictionary<string, byte> _loadedFiles = new(StringComparer.OrdinalIgnoreCase);
     private readonly DatabaseSourceReader _database;
     private readonly ColumnarExtractStore _extracts;
+    private readonly PreviewOptions _previewOptions;
 
     private sealed record CacheEntry(string Signature, TableData Table, DateTime At);
 
@@ -32,16 +33,18 @@ public sealed class XlsxService
 
     public XlsxService(IDataFileStore files, ReportStore? store = null,
         Security.RowSecurityContext? security = null, AppPaths? paths = null,
-        ExtractStoreOptions? extractOptions = null)
+        ExtractStoreOptions? extractOptions = null, PreviewOptions? previewOptions = null)
     {
         _files = files;
         _store = store;
         _security = security;
-        _database = new DatabaseSourceReader(files, store);
+        _previewOptions = previewOptions ?? new PreviewOptions();
+        _database = new DatabaseSourceReader(files, store, _previewOptions.CommandTimeoutSeconds);
         var extractDir = paths?.ExtractsDir;
         if (string.IsNullOrWhiteSpace(extractDir) && !string.IsNullOrWhiteSpace(files.CacheScope))
             extractDir = Path.Combine(files.CacheScope!, "data", "extracts");
-        _extracts = new ColumnarExtractStore(extractDir, extractOptions?.MaxBytesPerTenant ?? 0);
+        _extracts = new ColumnarExtractStore(extractDir, extractOptions?.MaxBytesPerTenant ?? 0,
+            extractOptions?.TtlMinutes ?? 0);
     }
 
     public long ExtractCacheBytes => _extracts.TotalBytes();
@@ -96,7 +99,7 @@ public sealed class XlsxService
     /// back to the regular read path.
     /// </summary>
     public ColumnarExtractInfo? EnsureDatabaseExtract(DataSourceDefinition source,
-        IReadOnlyDictionary<string, string>? parameters = null)
+        IReadOnlyDictionary<string, string>? parameters = null, bool forceRefresh = false)
     {
         if (!_extracts.Enabled || !CanMaterializeDatabaseSource(source)) return null;
         source = _store?.ResolveDataSource(source) ?? source;
@@ -107,6 +110,7 @@ public sealed class XlsxService
         if (incrementalColumn.Length > 0)
         {
             if (!CanIncrementalExtract(source)) return null;
+            if (forceRefresh) _extracts.Remove(key);
             return _extracts.GetOrCreateIncremental(key, incrementalColumn, (watermark, existingColumns, tempPath) =>
             {
                 string? extraCondition = null;
@@ -140,10 +144,25 @@ public sealed class XlsxService
         }
         return _extracts.GetOrCreate(key, tempPath =>
             _database.ExtractToParquet(source, tempPath, effective, types, optional, rowSecurity,
-                _extracts.TempDirectory), source.Id, source.Name, source.Project);
+                _extracts.TempDirectory), source.Id, source.Name, source.Project, forceRefresh);
     }
 
-    /// <summary>Drops the cached extract for this source/parameter set and recreates it immediately.</summary>
+    /// <summary>Returns the existing extract when present and still within its TTL.</summary>
+    public ColumnarExtractInfo? TryGetFreshDatabaseExtract(DataSourceDefinition source,
+        IReadOnlyDictionary<string, string>? parameters = null)
+    {
+        if (!_extracts.Enabled || !CanMaterializeDatabaseSource(source)) return null;
+        source = _store?.ResolveDataSource(source) ?? source;
+        var key = DatabaseExtractKey(source, parameters, out _, out _, out _, out _);
+        if (key is null) return null;
+        var info = _extracts.TryGet(key);
+        return _extracts.IsFresh(info) ? info : null;
+    }
+
+    /// <summary>
+    /// Recreates the cached extract immediately. Non-incremental extracts are rebuilt to a temp
+    /// file and swapped atomically, so readers never see a missing cache window.
+    /// </summary>
     public ColumnarExtractInfo? RefreshDatabaseExtract(DataSourceDefinition source,
         IReadOnlyDictionary<string, string>? parameters = null)
     {
@@ -151,8 +170,9 @@ public sealed class XlsxService
         source = _store?.ResolveDataSource(source) ?? source;
         var key = DatabaseExtractKey(source, parameters, out _, out _, out _, out _);
         if (key is null) return null;
-        _extracts.Remove(key);
-        return EnsureDatabaseExtract(source, parameters);
+        var incrementalColumn = (source.IncrementalColumn ?? "").Trim();
+        if (incrementalColumn.Length > 0 && CanIncrementalExtract(source)) _extracts.Remove(key);
+        return EnsureDatabaseExtract(source, parameters, forceRefresh: true);
     }
 
     private string? DatabaseExtractKey(DataSourceDefinition source,
@@ -168,18 +188,58 @@ public sealed class XlsxService
         rowSecurity = Security.RowSecurity.Clauses(source, Role);
         if (!DatabaseSourceReader.CanPushDownAllFilters(source, effective, types, optional)) return null;
 
-        var paramList = (effective ?? new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase))
-            .OrderBy(pair => pair.Key, StringComparer.OrdinalIgnoreCase)
-            .Select(pair => new[] { pair.Key, pair.Value }).ToList();
-        var typeList = (types ?? new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase))
-            .OrderBy(pair => pair.Key, StringComparer.OrdinalIgnoreCase)
-            .Select(pair => new[] { pair.Key, pair.Value }).ToList();
-        var optionalList = (optional ?? new HashSet<string>(StringComparer.OrdinalIgnoreCase))
-            .OrderBy(name => name, StringComparer.OrdinalIgnoreCase).ToList();
+        // Parameters only need to be part of the key when the extraction-time SQL itself depends on
+        // them (query SQL, pushed-down visual filters, row security). Post-read transforms such as
+        // RowFilterSql / computed columns / CustomSql are replayed in the DuckDB view per request,
+        // so several parameter values can share one Parquet extract instead of one copy each.
+        var dependsOnParameters =
+            SqlText.References(source.DbSql).Count > 0 ||
+            (source.Filters ?? new List<FilterDefinition>())
+                .Any(filter => filter is not null && SqlText.References(filter.Value).Count > 0) ||
+            (source.RowSecurity ?? new List<RowSecurityRule>())
+                .Any(rule => rule is not null && SqlText.References(rule.Clause).Count > 0);
+
+        List<string[]>? paramList = null;
+        List<string[]>? typeList = null;
+        List<string>? optionalList = null;
+        if (dependsOnParameters)
+        {
+            paramList = (effective ?? new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase))
+                .OrderBy(pair => pair.Key, StringComparer.OrdinalIgnoreCase)
+                .Select(pair => new[] { pair.Key, pair.Value }).ToList();
+            typeList = (types ?? new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase))
+                .OrderBy(pair => pair.Key, StringComparer.OrdinalIgnoreCase)
+                .Select(pair => new[] { pair.Key, pair.Value }).ToList();
+            optionalList = (optional ?? new HashSet<string>(StringComparer.OrdinalIgnoreCase))
+                .OrderBy(name => name, StringComparer.OrdinalIgnoreCase).ToList();
+        }
+        // Only fields that change the source-side extraction SQL / connection belong in the key.
+        // Metadata such as Name, Description, Folder, Project, Version, UpdatedAt, SelectedColumns,
+        // ComputedColumns, RowFilterSql and CustomSql is replayed on the trusted DuckDB view (or
+        // does not affect extracted rows), so editing it must not rebuild the Parquet cache.
+        // Column types are kept because filter pushdown uses the column snapshot to build WHERE.
+        var filterColumns = (source.Columns ?? new List<DataSourceColumn>())
+            .Where(column => column is not null && !string.IsNullOrWhiteSpace(column.Name))
+            .OrderBy(column => column.Name, StringComparer.OrdinalIgnoreCase)
+            .Select(column => new { name = column.Name.Trim(), type = column.Type })
+            .ToList();
         var payload = JsonSerializer.Serialize(new
         {
-            v = 1,
-            source,
+            v = 3,
+            source.Id,
+            source.Type,
+            source.ConnectionId,
+            source.ConnectionString,
+            source.FilePath,
+            source.Table,
+            source.DbSql,
+            source.MaxRows,
+            source.GroupBy,
+            source.Aggregates,
+            source.Filters,
+            source.IncrementalColumn,
+            columns = filterColumns,
+            dependsOnParameters,
             parameters = paramList,
             types = typeList,
             optional = optionalList,
@@ -972,16 +1032,165 @@ public sealed class XlsxService
         return table;
     }
 
-    public PreviewInfo Preview(DataSourceDefinition ds, int limit = 30,
-        IReadOnlyDictionary<string, string>? parameters = null)
+    /// <summary>Column metadata without transferring data rows (schema-only).</summary>
+    public List<ColumnInfo> ReadSchema(DataSourceDefinition ds, IReadOnlyDictionary<string, string>? parameters = null)
     {
-        var table = Read(ds, parameters);
+        ds = _store?.ResolveDataSource(ds) ?? ds;
+        if (ds.IsDatabase)
+        {
+            var effective = _store?.EffectiveParameters(ds.Project, parameters) ?? parameters;
+            var types = _store?.ParameterTypes(ds.Project);
+            var optional = _store?.OptionalParameterNames(ds.Project);
+            return _database.ReadSchema(ds, effective, types, optional, Security.RowSecurity.Clauses(ds, Role));
+        }
+        return Read(ds, parameters).Columns.ToList();
+    }
+
+    public PreviewInfo Preview(DataSourceDefinition ds, int limit = 30,
+        IReadOnlyDictionary<string, string>? parameters = null) =>
+        PreviewAsync(ds, limit, parameters, CancellationToken.None).GetAwaiter().GetResult();
+
+    /// <summary>
+    /// Reads a datasource preview. A database source is queried with a pushed-down row limit
+    /// (no full-table materialisation); post-read transforms run over a capped scan only.
+    /// </summary>
+    public async Task<PreviewInfo> PreviewAsync(DataSourceDefinition ds, int limit = 30,
+        IReadOnlyDictionary<string, string>? parameters = null,
+        CancellationToken cancellationToken = default)
+    {
+        ds = _store?.ResolveDataSource(ds) ?? ds;
+        limit = Math.Clamp(limit, 1, 200);
+        if (!ds.IsDatabase)
+        {
+            var table = Read(ds, parameters);
+            var truncated = table.Rows.Count > limit;
+            return new PreviewInfo
+            {
+                Columns = table.Columns,
+                Rows = table.Rows.Take(limit).Select(r => r.Select(ToJsonValue).ToArray()).ToList(),
+                TotalRows = table.Rows.Count,
+                Truncated = truncated,
+                Warnings = table.Warnings
+            };
+        }
+
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        if (_previewOptions.TimeoutSeconds > 0)
+            timeoutCts.CancelAfter(TimeSpan.FromSeconds(_previewOptions.TimeoutSeconds));
+        try
+        {
+            return await PreviewDatabaseAsync(ds, limit, parameters, timeoutCts.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw new TimeoutException(
+                $"预览超时（超过 {_previewOptions.TimeoutSeconds} 秒）。请添加筛选条件或为数据源设置行数上限后重试。");
+        }
+    }
+
+    private async Task<PreviewInfo> PreviewDatabaseAsync(DataSourceDefinition ds, int limit,
+        IReadOnlyDictionary<string, string>? parameters, CancellationToken cancellationToken)
+    {
+        var key = DatabaseExtractKey(ds, parameters, out var effective, out var types, out var optional,
+            out var rowSecurity);
+        var extractEligible = _extracts.Enabled && key is not null;
+        var extractStale = false;
+        if (extractEligible)
+        {
+            var cached = _extracts.TryGet(key!);
+            if (cached is not null)
+            {
+                if (_extracts.IsFresh(cached))
+                    return ReadExtractPreview(ds, cached, limit, effective);
+                extractStale = true;
+            }
+        }
+
+        var hasCustom = !string.IsNullOrWhiteSpace(ds.CustomSql);
+        var hasRowFilter = !string.IsNullOrWhiteSpace(ds.RowFilterSql);
+        var hasComputed = (ds.ComputedColumns ?? new List<ComputedColumn>())
+            .Any(column => column is not null &&
+                           (!string.IsNullOrWhiteSpace(column.Name) || !string.IsNullOrWhiteSpace(column.Expression)));
+        var filtersPushable = DatabaseSourceReader.CanPushDownAllFilters(ds, effective, types, optional);
+        // Only a source whose filters / RLS / pre-aggregation are all pushed down and which has no
+        // post-read row transforms can be limited at the source before reading.
+        var direct = !hasCustom && !hasRowFilter && !hasComputed && filtersPushable;
+        var maxScan = Math.Max(limit, _previewOptions.MaxScanRows);
+        var minExtractRows = Math.Max(0, _previewOptions.AutoBuildExtractMinRows);
+        // Direct previews normally push down LIMIT = page size. To decide whether a background
+        // extract is worthwhile, read up to the configured row threshold (bounded) once on a
+        // cache miss; when auto-build is off keep the original fast LIMIT. The preview response
+        // still returns only `limit` rows.
+        var probeForExtract = direct && extractEligible && _previewOptions.AutoBuildExtract && minExtractRows > 0;
+        var scan = direct
+            ? (probeForExtract ? Math.Max(limit, minExtractRows) : limit)
+            : maxScan;
+
+        var (table, scanTruncated) = await _database.ReadLimitedAsync(
+            ds, effective, types, optional, rowSecurity, scan, cancellationToken).ConfigureAwait(false);
+        // Threshold applies to the extracted (source-side) row count, before post-read transforms.
+        var rawRowCount = table.Rows.Count;
+        var extractLargeEnough = extractEligible &&
+            (minExtractRows <= 0 || scanTruncated || rawRowCount >= minExtractRows);
+
+        var warnings = new List<string>(table.Warnings);
+        if (!direct)
+        {
+            table = ApplyComputedColumns(table, ds, effective, types);
+            table = ApplyPostProcessing(table, ds, effective, types, optional, Role);
+            if (hasCustom)
+                table = ApplyCustomSqlOnRaw(table, SqlText.Substitute(ds.CustomSql!, effective, types), ds.Name);
+            if (scanTruncated)
+                warnings.Add(
+                    $"数据量较大：预览仅扫描了前 {scan:N0} 行源数据，结果可能不完整；请添加筛选条件或为数据源设置行数上限。");
+        }
+        else
+        {
+            table = ApplySelectedColumns(table, ds);
+        }
+
+        var truncated = scanTruncated || table.Rows.Count > limit;
+        var rows = table.Rows.Take(limit).Select(r => r.Select(ToJsonValue).ToArray()).ToList();
         return new PreviewInfo
         {
             Columns = table.Columns,
-            Rows = table.Rows.Take(limit).Select(r => r.Select(ToJsonValue).ToArray()).ToList(),
-            TotalRows = table.Rows.Count,
-            Warnings = table.Warnings
+            Rows = rows,
+            // The total is only unknown when we stopped before the end of the result.
+            TotalRows = truncated && (direct || scanTruncated) ? null : table.Rows.Count,
+            Truncated = truncated,
+            Warnings = warnings,
+            ExtractEligible = extractEligible,
+            ExtractStale = extractStale,
+            ExtractLargeEnough = extractLargeEnough
+        };
+    }
+
+    /// <summary>
+    /// Serves a preview from the persistent DuckDB/Parquet extract: the view replays computed
+    /// columns, column selection, RowFilterSql and CustomSql for the current parameters, then
+    /// DuckDB returns only the requested page of rows.
+    /// </summary>
+    private PreviewInfo ReadExtractPreview(DataSourceDefinition ds, ColumnarExtractInfo info, int limit,
+        IReadOnlyDictionary<string, string>? parameters)
+    {
+        using var db = new DuckDbSession(allowExternalAccess: true, tempDirectory: _extracts.TempDirectory);
+        var (view, _) = BuildExtractSourceView(db, ds, info, parameters);
+        var (columns, rows) = db.Table($"SELECT * FROM {DuckDbSession.Q(view)} LIMIT {limit + 1}");
+        var truncated = rows.Count > limit;
+        var warnings = new List<string>();
+        if (rows.Count == 0)
+            warnings.Add($"数据源「{ds.Name}」的查询没有返回数据。");
+        return new PreviewInfo
+        {
+            Columns = columns.Select(column => new ColumnInfo { Name = column.Name, Type = column.Type }).ToList(),
+            Rows = rows.Take(limit).Select(row => row.Select(ToJsonValue).ToArray()).ToList(),
+            TotalRows = truncated ? null : rows.Count,
+            Truncated = truncated,
+            Warnings = warnings,
+            FromCache = true,
+            CacheAt = ColumnarExtractStore.LastUpdated(info),
+            ExtractEligible = true,
+            ExtractLargeEnough = true
         };
     }
 
@@ -1200,6 +1409,32 @@ public sealed class XlsxService
         }
     }
 
+    private static TableData ApplySelectedColumns(TableData table, DataSourceDefinition ds)
+    {
+        if (ds.SelectedColumns is not { Count: > 0 }) return table;
+        var selected = ds.SelectedColumns
+            .Where(s => !string.IsNullOrWhiteSpace(s))
+            .Select(s => s.Trim())
+            .ToList();
+        var keepIdx = new List<int>();
+        foreach (var name in selected)
+        {
+            var idx = table.Columns.FindIndex(c => string.Equals(c.Name, name, StringComparison.OrdinalIgnoreCase));
+            if (idx >= 0) keepIdx.Add(idx);
+            else table.Warnings.Add($"列选择中未找到列：{name}");
+        }
+        if (keepIdx.Count == 0)
+            throw new InvalidOperationException("所选列在数据源中均不存在。");
+        var newCols = keepIdx.Select(i => table.Columns[i]).ToList();
+        var newRows = table.Rows.Select(r =>
+        {
+            var nr = new object?[keepIdx.Count];
+            for (var k = 0; k < keepIdx.Count; k++) nr[k] = keepIdx[k] < r.Length ? r[keepIdx[k]] : null;
+            return nr;
+        }).ToList();
+        return new TableData { Name = table.Name, Columns = newCols, Rows = newRows, Warnings = table.Warnings };
+    }
+
     private static TableData ApplyPostProcessing(TableData table, DataSourceDefinition ds,
         IReadOnlyDictionary<string, string>? parameters = null,
         IReadOnlyDictionary<string, string>? types = null,
@@ -1215,30 +1450,7 @@ public sealed class XlsxService
         }
 
         // 1) Column selection
-        if (ds.SelectedColumns != null && ds.SelectedColumns.Count > 0)
-        {
-            var selected = ds.SelectedColumns
-                .Where(s => !string.IsNullOrWhiteSpace(s))
-                .Select(s => s.Trim())
-                .ToList();
-            var keepIdx = new List<int>();
-            foreach (var name in selected)
-            {
-                var idx = table.Columns.FindIndex(c => string.Equals(c.Name, name, StringComparison.OrdinalIgnoreCase));
-                if (idx >= 0) keepIdx.Add(idx);
-                else table.Warnings.Add($"列选择中未找到列：{name}");
-            }
-            if (keepIdx.Count == 0)
-                throw new InvalidOperationException("所选列在数据源中均不存在。");
-            var newCols = keepIdx.Select(i => table.Columns[i]).ToList();
-            var newRows = table.Rows.Select(r =>
-            {
-                var nr = new object?[keepIdx.Count];
-                for (var k = 0; k < keepIdx.Count; k++) nr[k] = keepIdx[k] < r.Length ? r[keepIdx[k]] : null;
-                return nr;
-            }).ToList();
-            table = new TableData { Name = table.Name, Columns = newCols, Rows = newRows, Warnings = table.Warnings };
-        }
+        table = ApplySelectedColumns(table, ds);
 
         // 2) In-memory filters — a filter that only uses an optional parameter left empty is skipped,
         // so "全部" means no filter instead of comparing against ''.

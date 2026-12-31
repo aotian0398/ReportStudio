@@ -291,6 +291,173 @@ public class ColumnarExtractTests
     }
 
     [Fact]
+    public void Preview_reads_from_cached_extract_when_available()
+    {
+        using var env = new TestEnv();
+        var source = Source(env);
+        env.Store.DataSources.Add(source);
+        var xlsx = new XlsxService(env.Files, env.Store, null, env.Paths);
+
+        // Cache miss: the first preview reads the source with a pushed-down LIMIT.
+        var cold = xlsx.Preview(source, 2);
+        Assert.False(cold.FromCache);
+        Assert.True(cold.ExtractEligible);
+        Assert.Equal(2, cold.Rows.Count);
+        Assert.True(cold.Truncated);
+
+        var info = xlsx.EnsureDatabaseExtract(source, null);
+        Assert.NotNull(info);
+
+        var warm = xlsx.Preview(source, 2);
+        Assert.True(warm.FromCache);
+        Assert.NotNull(warm.CacheAt);
+        Assert.Equal(2, warm.Rows.Count);
+        Assert.True(warm.Truncated);
+        Assert.Null(warm.TotalRows);
+        Assert.Equal(1d, Convert.ToDouble(warm.Rows[0][0]));
+    }
+
+    [Fact]
+    public void Preview_extract_threshold_only_marks_large_enough_sources_for_auto_build()
+    {
+        using var env = new TestEnv();
+        var source = Source(env); // 5 rows
+        env.Store.DataSources.Add(source);
+
+        var below = new XlsxService(env.Files, env.Store, null, env.Paths, null,
+            new PreviewOptions { AutoBuildExtractMinRows = 6 }).Preview(source, 2);
+        Assert.True(below.ExtractEligible);
+        Assert.False(below.ExtractLargeEnough);
+        Assert.False(below.FromCache);
+        Assert.Equal(2, below.Rows.Count);
+        Assert.True(below.Truncated);
+
+        var atThreshold = new XlsxService(env.Files, env.Store, null, env.Paths, null,
+            new PreviewOptions { AutoBuildExtractMinRows = 5 }).Preview(source, 2);
+        Assert.True(atThreshold.ExtractEligible);
+        Assert.True(atThreshold.ExtractLargeEnough);
+
+        // Threshold 0 keeps the previous "always auto-build eligible sources" behaviour.
+        var unlimited = new XlsxService(env.Files, env.Store, null, env.Paths, null,
+            new PreviewOptions { AutoBuildExtractMinRows = 0 }).Preview(source, 2);
+        Assert.True(unlimited.ExtractLargeEnough);
+    }
+
+    [Fact]
+    public void Extract_key_ignores_metadata_edits_but_changes_when_extraction_sql_changes()
+    {
+        using var env = new TestEnv();
+        var source = Source(env);
+        env.Store.DataSources.Add(source);
+        var xlsx = new XlsxService(env.Files, env.Store, null, env.Paths);
+        var first = xlsx.EnsureDatabaseExtract(source, null);
+        Assert.NotNull(first);
+
+        // Name/description/version/update time and post-read transforms do not change what is
+        // extracted, so the same Parquet cache is reused.
+        source.Name = "改名后的列式测试";
+        source.Description = "描述变化";
+        source.UpdatedAt = DateTime.Now.AddDays(1);
+        source.Version = 7;
+        source.SelectedColumns = new List<string> { "company", "qty" };
+        source.RowFilterSql = "\"qty\" >= 20";
+        var second = xlsx.EnsureDatabaseExtract(source, null);
+        Assert.NotNull(second);
+        Assert.Equal(first!.Key, second!.Key);
+        Assert.Single(Directory.GetFiles(env.Paths.ExtractsDir, "*.parquet"));
+
+        // A field that changes the extraction SQL must produce a different key.
+        source.MaxRows = 2;
+        var third = xlsx.EnsureDatabaseExtract(source, null);
+        Assert.NotNull(third);
+        Assert.NotEqual(first.Key, third!.Key);
+        Assert.Equal(2, third.RowCount);
+    }
+
+    [Fact]
+    public void Extract_key_does_not_depend_on_parameters_used_only_in_post_read_transforms()
+    {
+        using var env = new TestEnv();
+        var source = Source(env);
+        source.RowFilterSql = "\"qty\" >= {{p:min}}";
+        env.Store.DataSources.Add(source);
+        var xlsx = new XlsxService(env.Files, env.Store, null, env.Paths);
+
+        var first = xlsx.EnsureDatabaseExtract(source, new Dictionary<string, string> { ["min"] = "30" });
+        var second = xlsx.EnsureDatabaseExtract(source, new Dictionary<string, string> { ["min"] = "40" });
+
+        Assert.NotNull(first);
+        Assert.NotNull(second);
+        Assert.Equal(first!.Key, second!.Key);
+        Assert.Single(Directory.GetFiles(env.Paths.ExtractsDir, "*.parquet"));
+
+        var preview = xlsx.Preview(source, 10, new Dictionary<string, string> { ["min"] = "45" });
+        Assert.True(preview.FromCache);
+        var row = Assert.Single(preview.Rows);
+        Assert.Equal(50d, Convert.ToDouble(row[3]));
+    }
+
+    [Fact]
+    public void Expired_extract_is_marked_stale_and_preview_falls_back_to_the_source()
+    {
+        using var env = new TestEnv();
+        var source = Source(env);
+        env.Store.DataSources.Add(source);
+        var options = new ExtractStoreOptions { TtlMinutes = 5 };
+        var xlsx = new XlsxService(env.Files, env.Store, null, env.Paths, options);
+        var info = xlsx.EnsureDatabaseExtract(source, null);
+        Assert.NotNull(info);
+
+        var metaPath = Path.Combine(env.Paths.ExtractsDir, info!.Key + ".json");
+        var node = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(metaPath))!;
+        var old = DateTime.Now.AddHours(-2);
+        node["createdAt"] = old;
+        node["updatedAt"] = old;
+        File.WriteAllText(metaPath, node.ToJsonString());
+
+        var preview = xlsx.Preview(source, 10);
+
+        Assert.False(preview.FromCache);
+        Assert.True(preview.ExtractEligible);
+        Assert.True(preview.ExtractStale);
+        Assert.Equal(5, preview.Rows.Count);
+    }
+
+    [Fact]
+    public void Detail_table_prefers_a_fresh_extract_cache_over_the_source_database()
+    {
+        using var env = new TestEnv();
+        var source = Source(env);
+        env.Store.DataSources.Add(source);
+        var xlsx = new XlsxService(env.Files, env.Store, null, env.Paths);
+        Assert.NotNull(xlsx.EnsureDatabaseExtract(source, null));
+
+        using (var connection = new SqliteConnection($"Data Source={env.PathOf("samples/columnar.db")}"))
+        {
+            connection.Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = "INSERT INTO sales VALUES (6, '浦东', '抢修', 100)";
+            command.ExecuteNonQuery();
+        }
+
+        using var db = new DuckDbSession();
+        var table = new TableEngine(env.Store, xlsx).Build(GroupedTable(), db, null);
+
+        // Served from the DuckDB/Parquet cache: the new source row is not visible until refresh.
+        var pudo = table.Rows.Single(row => Convert.ToString(row[0]) == "浦东");
+        Assert.Equal(80d, Convert.ToDouble(pudo[1]));
+        Assert.Equal(3d, Convert.ToDouble(pudo[2]));
+
+        // After a refresh the table reads the updated snapshot.
+        Assert.NotNull(xlsx.RefreshDatabaseExtract(source, null));
+        using var db2 = new DuckDbSession();
+        var refreshed = new TableEngine(env.Store, xlsx).Build(GroupedTable(), db2, null);
+        var updated = refreshed.Rows.Single(row => Convert.ToString(row[0]) == "浦东");
+        Assert.Equal(180d, Convert.ToDouble(updated[1]));
+        Assert.Equal(4d, Convert.ToDouble(updated[2]));
+    }
+
+    [Fact]
     public void Table_join_over_database_sources_uses_parquet_extracts()
     {
         using var env = new TestEnv();

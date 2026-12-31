@@ -79,6 +79,24 @@
           @click="ui.themeDrawer = true"
         />
         <LocaleSwitcher />
+        <template v-if="!preview">
+          <v-btn
+            icon="mdi-undo"
+            variant="text"
+            :disabled="!canUndo"
+            :title="$t('撤销 (Ctrl+Z)')"
+            :aria-label="$t('撤销')"
+            @click="undo"
+          />
+          <v-btn
+            icon="mdi-redo"
+            variant="text"
+            :disabled="!canRedo"
+            :title="$t('重做 (Ctrl+Shift+Z / Ctrl+Y)')"
+            :aria-label="$t('重做')"
+            @click="redo"
+          />
+        </template>
         <v-btn v-if="!preview" variant="text" prepend-icon="mdi-eye-outline" @click="togglePreview">{{ $t('预览') }}</v-btn>
         <v-btn v-else color="primary" variant="tonal" prepend-icon="mdi-pencil-outline" @click="togglePreview">{{ $t('退出预览') }}</v-btn>
         <v-btn
@@ -121,6 +139,46 @@
             <v-icon :icon="item.icon" size="20" />
             <span>{{ item.title }}</span>
           </button>
+
+          <div class="panel-title">{{ $t('排版') }}</div>
+          <v-btn
+            class="layout-btn"
+            size="small"
+            color="primary"
+            variant="tonal"
+            block
+            prepend-icon="mdi-auto-fix"
+            :loading="arranging"
+            @click="autoArrange"
+          >{{ $t('自动排版') }}</v-btn>
+          <div class="panel-hint">{{ $t('按 12 栏网格把当前画布卡片重新排成整齐的行列，保留原有上下阅读顺序；可撤销。') }}</div>
+
+          <div class="panel-title">{{ $t('对齐与分布') }}</div>
+          <div class="align-grid">
+            <v-btn
+              v-for="item in alignButtons"
+              :key="item.mode"
+              :icon="item.icon"
+              size="small"
+              variant="tonal"
+              :disabled="selectedIds.length < 2"
+              :title="item.title"
+              :aria-label="item.title"
+              @click="applyAlign(item.mode)"
+            />
+            <v-btn
+              v-for="item in distributeButtons"
+              :key="item.axis"
+              :icon="item.icon"
+              size="small"
+              variant="tonal"
+              :disabled="selectedIds.length < 3"
+              :title="item.title"
+              :aria-label="item.title"
+              @click="applyDistribute(item.axis)"
+            />
+          </div>
+          <div class="panel-hint">{{ $t('按住 Ctrl 点击卡片可多选：2 张以上可对齐，3 张以上可等距分布。') }}</div>
           <div class="panel-hint"> {{ $t('拖动卡片移动位置，拖动四角缩放。数字卡片绑定标量度量值，图表卡片绑定序列度量值。') }} </div>
           <div class="panel-hint"> {{ $t('画布缩放：') }}{{ Math.round(scale * 100) }}%
             <v-btn size="x-small" variant="text" @click="fitCanvas">{{ $t('适应窗口') }}</v-btn>
@@ -180,12 +238,12 @@
                   :key="card.id"
                   class="canvas-card"
                   :class="{
-                    selected: card.id === selectedCardId && !preview,
+                    selected: isCardSelected(card) && !preview,
                     linked: preview && card.linkCanvasId,
                   }"
                   :style="cardBoxStyle(card)"
                   @pointerdown.stop="beginDrag($event, card)"
-                  @click.stop="onCardClick(card)"
+                  @click.stop="onCardClick(card, $event)"
                 >
                   <DashCard
                     :card="card"
@@ -899,6 +957,104 @@
               </div>
               <v-select v-model="canvasBackgroundMode" :items="colorModeOptions" :label="$t('画布背景模式')" density="compact" variant="outlined" hide-details class="prop-field" />
               <v-text-field v-model="dashboard.background" type="color" :label="$t('画布背景色')" :disabled="canvasBackgroundMode !== 'custom'" density="compact" variant="outlined" hide-details class="prop-field" @update:model-value="markDirty" />
+
+              <div class="prop-title">{{ $t('报告主题令牌') }}</div>
+              <div class="theme-presets">
+                <v-chip
+                  v-for="preset in themePresets"
+                  :key="preset.key"
+                  size="small"
+                  variant="tonal"
+                  :color="activeThemePreset === preset.key ? 'primary' : undefined"
+                  @click="loadThemePreset(preset.key)"
+                >{{ $t(preset.title) }}</v-chip>
+              </div>
+              <div class="panel-hint">{{ $t('预设只填入令牌；点「应用」后才写入卡片。未设置的颜色保持跟随应用主题。') }}</div>
+              <div v-for="token in themeColorTokens" :key="token.key" class="theme-token-row">
+                <span class="theme-token-label">{{ $t(token.label) }}</span>
+                <input
+                  class="theme-color-input"
+                  type="color"
+                  :value="dashboard.theme?.[token.key] || token.fallback"
+                  :aria-label="$t(token.label)"
+                  @input="setThemeColor(token.key, $event)"
+                />
+                <v-btn
+                  icon="mdi-close"
+                  size="x-small"
+                  variant="text"
+                  :disabled="!dashboard.theme?.[token.key]"
+                  :title="$t('清除（跟随应用主题）')"
+                  :aria-label="$t('清除（跟随应用主题）')"
+                  @click="clearThemeColor(token.key)"
+                />
+              </div>
+              <div class="prop-grid">
+                <v-text-field
+                  :model-value="themeRadiusValue"
+                  type="number"
+                  min="0"
+                  max="48"
+                  :label="$t('统一圆角')"
+                  density="compact"
+                  variant="outlined"
+                  hide-details
+                  @update:model-value="setThemeRadius"
+                />
+                <v-text-field
+                  :model-value="themePaddingValue"
+                  type="number"
+                  min="0"
+                  max="64"
+                  :label="$t('统一内边距')"
+                  density="compact"
+                  variant="outlined"
+                  hide-details
+                  @update:model-value="setThemePadding"
+                />
+              </div>
+              <div class="prop-grid">
+                <v-select
+                  :model-value="themeShadowValue"
+                  :items="themeShadowOptions"
+                  :label="$t('统一阴影')"
+                  density="compact"
+                  variant="outlined"
+                  hide-details
+                  @update:model-value="setThemeShadow"
+                />
+              </div>
+              <v-select
+                :model-value="dashboard.theme?.fontFamily || ''"
+                :items="fontFamilyOptions"
+                item-title="title"
+                item-value="value"
+                :label="$t('统一字体')"
+                density="compact"
+                variant="outlined"
+                hide-details
+                class="prop-field"
+                @update:model-value="setThemeFont"
+              />
+              <div class="d-flex ga-2 mb-2 flex-wrap">
+                <v-btn
+                  size="small"
+                  variant="tonal"
+                  :loading="applyingTheme === 'canvas'"
+                  :disabled="!!applyingTheme"
+                  @click="applyTheme('canvas')"
+                >{{ $t('应用到当前画布') }}</v-btn>
+                <v-btn
+                  size="small"
+                  color="primary"
+                  variant="tonal"
+                  :loading="applyingTheme === 'all'"
+                  :disabled="!!applyingTheme"
+                  @click="applyTheme('all')"
+                >{{ $t('应用到整份报告') }}</v-btn>
+              </div>
+              <div class="panel-hint">{{ $t('应用会把令牌写入所选范围的卡片（颜色、圆角、阴影、字体、图表色序）；可用撤销恢复。画布底色只随「应用到整份报告」生效。') }}</div>
+
               <div class="prop-title">{{ $t('标尺与辅助线') }}</div>
               <div class="prop-grid">
                 <v-checkbox v-model="showRulers" :label="$t('显示标尺')" density="compact" hide-details />
@@ -974,6 +1130,8 @@ import {
 } from '../lib/paperPresets'
 import { LEGEND_OFFSET_MAX, resolveLegendOffsets } from '../lib/legendOffsets'
 import { dependentParameterNames } from '../lib/parameterDeps'
+import { alignCards, distributeCards, type AlignMode, type DistributeAxis } from '../lib/dashboardGeometry'
+import { THEME_COLOR_TOKENS, THEME_PRESETS, emptyThemeTokens } from '../lib/dashboardTheme'
 import {
   COLOR_MODE_OPTIONS,
   FONT_FAMILY_OPTIONS,
@@ -1009,6 +1167,8 @@ const dashboard = ref<any>(null)
 const state = ref<any>(null)
 const selectedCanvasId = ref('')
 const selectedCardId = ref('')
+/// Extra cards picked with Ctrl/Cmd+click; the primary card stays in selectedCardId.
+const extraSelectedIds = ref<string[]>([])
 const preview = ref(route.query.preview === '1')
 const propsHelpOpen = ref(false)
 /// Preview only: hides the top toolbar so the canvas fills the screen.
@@ -1919,6 +2079,106 @@ function clampCard(card: any) {
   markDirty()
 }
 
+// ---------------------------------------------------------------- undo / redo
+
+const HISTORY_LIMIT = 50
+const undoStack = ref<string[]>([])
+const redoStack = ref<string[]>([])
+const canUndo = computed(() => undoStack.value.length > 0)
+const canRedo = computed(() => redoStack.value.length > 0)
+/// Snapshot of the last committed state; a debounced deep watch pushes it when the dashboard changes.
+let historyBaseline = ''
+let historyReady = false
+let historyTimer: ReturnType<typeof setTimeout> | null = null
+
+function historySnapshot() {
+  return dashboard.value ? JSON.stringify(dashboard.value) : ''
+}
+
+function cancelHistoryTimer() {
+  if (historyTimer) {
+    clearTimeout(historyTimer)
+    historyTimer = null
+  }
+}
+
+/// Commits the current state as the new baseline, pushing the previous baseline onto the undo stack.
+function flushHistory() {
+  cancelHistoryTimer()
+  if (!historyReady || !dashboard.value) return
+  const current = historySnapshot()
+  if (current === historyBaseline) return
+  if (historyBaseline) {
+    undoStack.value.push(historyBaseline)
+    if (undoStack.value.length > HISTORY_LIMIT) undoStack.value.shift()
+  }
+  redoStack.value = []
+  historyBaseline = current
+}
+
+/// Debounced so a drag / slider / color picker burst becomes a single undo step.
+function scheduleHistory() {
+  if (!historyReady) return
+  cancelHistoryTimer()
+  historyTimer = setTimeout(() => {
+    historyTimer = null
+    flushHistory()
+  }, 400)
+}
+
+/// Baseline reset after loading or saving: past states belong to a different saved version.
+function resetHistory() {
+  cancelHistoryTimer()
+  undoStack.value = []
+  redoStack.value = []
+  historyBaseline = historySnapshot()
+  historyReady = !!dashboard.value
+}
+
+function restoreHistory(snapshot: string) {
+  historyReady = false
+  const restored = JSON.parse(snapshot)
+  if (!Array.isArray(restored.guides)) restored.guides = []
+  dashboard.value = restored
+  if (!restored.canvases?.some((c: any) => c.id === selectedCanvasId.value)) {
+    selectedCanvasId.value = restored.canvases?.find((c: any) => c.isStart)?.id || restored.canvases?.[0]?.id || ''
+  }
+  extraSelectedIds.value = []
+  if (selectedCardId.value && !restored.canvases?.some((c: any) =>
+    (c.cards || []).some((card: any) => card.id === selectedCardId.value))) {
+    selectedCardId.value = ''
+  }
+  historyBaseline = snapshot
+  nextTick(() => {
+    historyReady = true
+    markDirty()
+    if (!preview.value) void loadData(undefined, true)
+  })
+}
+
+function undo() {
+  if (preview.value) return
+  flushHistory()
+  if (!undoStack.value.length) return
+  const previous = undoStack.value.pop()!
+  redoStack.value.push(historySnapshot())
+  restoreHistory(previous)
+}
+
+function redo() {
+  if (preview.value) return
+  flushHistory()
+  if (!redoStack.value.length) return
+  const next = redoStack.value.pop()!
+  undoStack.value.push(historySnapshot())
+  restoreHistory(next)
+}
+
+watch(dashboard, () => {
+  if (!historyReady) return
+  scheduleHistory()
+}, { deep: true })
+
 // ---------------------------------------------------------------- loading
 
 async function load() {
@@ -1932,6 +2192,7 @@ async function load() {
     dashboard.value = def
     state.value = appState
     selectedCanvasId.value = def.canvases?.find((c: any) => c.isStart)?.id || def.canvases?.[0]?.id || ''
+    resetHistory()
     await nextTick()
     fitCanvas()
     await loadData(undefined, true)
@@ -2065,6 +2326,7 @@ function normalizeCardColumns() {
 
 watch(selectedCanvasId, async () => {
   selectedCardId.value = ''
+  extraSelectedIds.value = []
   await nextTick()
   fitCanvas()
   await loadData(undefined, true)
@@ -2086,6 +2348,8 @@ async function save(silent = false) {
     if (!saved.canvases.some((c: any) => c.id === selectedCanvasId.value)) {
       selectedCanvasId.value = saved.canvases[0]?.id || ''
     }
+    extraSelectedIds.value = []
+    resetHistory()
     dirty.value = false
     if (!silent) notify(t('已保存'))
     await loadData(undefined, true)
@@ -2297,14 +2561,219 @@ function addCard(type: string) {
 
 function selectCard(id: string) {
   selectedCardId.value = id
+  extraSelectedIds.value = []
 }
 
-function onCardClick(card: any) {
+/// All selected card ids: the primary card (properties panel) plus Ctrl+click extras.
+const selectedIds = computed<string[]>(() =>
+  selectedCardId.value ? [selectedCardId.value, ...extraSelectedIds.value] : [...extraSelectedIds.value],
+)
+
+function isCardSelected(card: any) {
+  return card.id === selectedCardId.value || extraSelectedIds.value.includes(card.id)
+}
+
+/// Ctrl/Cmd+click toggles a card in the multi-selection used by align / distribute.
+function toggleMultiSelect(id: string) {
+  if (id === selectedCardId.value) {
+    // Demote the primary card: the most recent extra takes its place so the panel stays valid.
+    const extras = extraSelectedIds.value
+    if (!extras.length) return
+    extraSelectedIds.value = extras.slice(0, -1)
+    selectedCardId.value = extras[extras.length - 1]
+    return
+  }
+  const index = extraSelectedIds.value.indexOf(id)
+  if (index >= 0) extraSelectedIds.value.splice(index, 1)
+  else extraSelectedIds.value.push(id)
+}
+
+function onCardClick(card: any, event?: MouseEvent) {
   if (preview.value) {
     if (card.linkCanvasId) selectCanvas(card.linkCanvasId)
     return
   }
-  selectedCardId.value = card.id
+  if (suppressNextClick) {
+    // A drag ends with a click on the same card; keep the multi-selection instead of collapsing it.
+    suppressNextClick = false
+    return
+  }
+  if (event && (event.ctrlKey || event.metaKey)) {
+    toggleMultiSelect(card.id)
+    return
+  }
+  selectCard(card.id)
+}
+
+// ---------------------------------------------------------------- align / distribute / auto layout
+
+const alignButtons = computed<Array<{ mode: AlignMode; icon: string; title: string }>>(() => [
+  { mode: 'left', icon: 'mdi-align-horizontal-left', title: t('左对齐') },
+  { mode: 'hcenter', icon: 'mdi-align-horizontal-center', title: t('水平居中') },
+  { mode: 'right', icon: 'mdi-align-horizontal-right', title: t('右对齐') },
+  { mode: 'top', icon: 'mdi-align-vertical-top', title: t('顶部对齐') },
+  { mode: 'vcenter', icon: 'mdi-align-vertical-center', title: t('垂直居中') },
+  { mode: 'bottom', icon: 'mdi-align-vertical-bottom', title: t('底部对齐') },
+])
+
+const distributeButtons = computed<Array<{ axis: DistributeAxis; icon: string; title: string }>>(() => [
+  { axis: 'horizontal', icon: 'mdi-align-horizontal-distribute', title: t('水平等距分布') },
+  { axis: 'vertical', icon: 'mdi-align-vertical-distribute', title: t('垂直等距分布') },
+])
+
+function selectedCanvasCards(): any[] {
+  const ids = new Set(selectedIds.value)
+  return (currentCanvas.value?.cards || []).filter((card: any) => ids.has(card.id))
+}
+
+function applyAlign(mode: AlignMode) {
+  const cards = selectedCanvasCards()
+  if (cards.length < 2 || !dashboard.value) return
+  alignCards(cards, mode, dashboard.value.width, dashboard.value.height)
+  markDirty()
+}
+
+function applyDistribute(axis: DistributeAxis) {
+  const cards = selectedCanvasCards()
+  if (cards.length < 3 || !dashboard.value) return
+  distributeCards(cards, axis, dashboard.value.width, dashboard.value.height)
+  markDirty()
+}
+
+const arranging = ref(false)
+
+/// Deterministic 12-column grid arrangement of the current canvas (server engine, undoable).
+async function autoArrange() {
+  if (!dashboard.value || !currentCanvas.value || arranging.value) return
+  arranging.value = true
+  try {
+    const res = await apiFetch<any>('/api/dashboards/auto-layout', {
+      method: 'POST',
+      body: JSON.stringify({ dashboard: dashboard.value, canvasId: currentCanvas.value.id }),
+    })
+    const byId = new Map<string, any>((res.placements || []).map((item: any) => [item.cardId, item]))
+    let moved = 0
+    for (const card of currentCanvas.value.cards || []) {
+      const box = byId.get(card.id)
+      if (!box) continue
+      card.x = box.x
+      card.y = box.y
+      card.w = box.w
+      card.h = box.h
+      moved += 1
+    }
+    if (moved) {
+      markDirty()
+      notify(t('已按网格重新排版 {count} 张卡片', { count: moved }))
+    }
+  } catch (e: any) {
+    notify(e?.message || t('自动排版失败'))
+  } finally {
+    arranging.value = false
+  }
+}
+
+// ---------------------------------------------------------------- report theme tokens
+
+const themePresets = THEME_PRESETS
+const themeColorTokens = computed(() => THEME_COLOR_TOKENS.map((token) => ({ ...token, label: t(token.label) })))
+
+const activeThemePreset = computed(() => {
+  const theme = dashboard.value?.theme
+  if (!theme || !theme.primary) return ''
+  const preset = THEME_PRESETS.find((item) => item.tokens.primary === theme.primary && item.tokens.surface === theme.surface)
+  return preset?.key || ''
+})
+
+/// Lazily creates the token object on the dashboard (the server drops it again when all empty).
+function ensureTheme(): any {
+  const dash = dashboard.value
+  if (!dash.theme || typeof dash.theme !== 'object') dash.theme = emptyThemeTokens()
+  if (!Array.isArray(dash.theme.chartColors)) dash.theme.chartColors = []
+  if (typeof dash.theme.fontFamily !== 'string') dash.theme.fontFamily = ''
+  return dash.theme
+}
+
+function loadThemePreset(key: string) {
+  const preset = THEME_PRESETS.find((item) => item.key === key)
+  if (!preset) return
+  dashboard.value.theme = JSON.parse(JSON.stringify({ ...emptyThemeTokens(), ...preset.tokens }))
+  markDirty()
+}
+
+function setThemeColor(key: string, event: Event) {
+  const value = (event.target as HTMLInputElement).value
+  ensureTheme()[key] = value
+  markDirty()
+}
+
+function clearThemeColor(key: string) {
+  ensureTheme()[key] = ''
+  markDirty()
+}
+
+const themeRadiusValue = computed(() => dashboard.value?.theme?.radius ?? '')
+function setThemeRadius(value: unknown) {
+  const raw = String(value ?? '').trim()
+  const number = Number(raw)
+  ensureTheme().radius = raw !== '' && Number.isFinite(number) ? Math.max(0, Math.min(48, Math.round(number))) : null
+  markDirty()
+}
+
+const themePaddingValue = computed(() => dashboard.value?.theme?.padding ?? '')
+function setThemePadding(value: unknown) {
+  const raw = String(value ?? '').trim()
+  const number = Number(raw)
+  ensureTheme().padding = raw !== '' && Number.isFinite(number) ? Math.max(0, Math.min(64, Math.round(number))) : null
+  markDirty()
+}
+
+const themeShadowOptions = computed(() => [
+  { title: t('不统一（保留卡片设置）'), value: '' },
+  { title: t('启用阴影'), value: 'on' },
+  { title: t('关闭阴影'), value: 'off' },
+])
+const themeShadowValue = computed(() => {
+  const shadow = dashboard.value?.theme?.shadow
+  return shadow === true ? 'on' : shadow === false ? 'off' : ''
+})
+function setThemeShadow(value: unknown) {
+  ensureTheme().shadow = value === 'on' ? true : value === 'off' ? false : null
+  markDirty()
+}
+
+function setThemeFont(value: unknown) {
+  ensureTheme().fontFamily = String(value || '')
+  markDirty()
+}
+
+const applyingTheme = ref<'' | 'canvas' | 'all'>('')
+
+/// Applies the tokens server-side (deterministic applier): whole report or current canvas only.
+async function applyTheme(scope: 'canvas' | 'all') {
+  if (!dashboard.value || applyingTheme.value) return
+  applyingTheme.value = scope
+  try {
+    const body: any = { dashboard: dashboard.value }
+    if (scope === 'canvas') body.canvasId = currentCanvas.value?.id
+    const res = await apiFetch<any>('/api/dashboards/apply-theme', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    })
+    const next = res?.dashboard
+    if (!next) return
+    if (!Array.isArray(next.guides)) next.guides = []
+    // Keep the (normalised) tokens editable even if the response omitted an empty theme.
+    if (!next.theme && dashboard.value.theme) next.theme = dashboard.value.theme
+    dashboard.value = next
+    extraSelectedIds.value = []
+    markDirty()
+    notify(t('已应用主题到 {count} 张卡片', { count: Number(res?.applied ?? 0) }))
+  } catch (e: any) {
+    notify(e?.message || t('应用主题失败'))
+  } finally {
+    applyingTheme.value = ''
+  }
 }
 
 function removeSelected() {
@@ -2313,6 +2782,7 @@ function removeSelected() {
   const index = cards.findIndex((c: any) => c.id === selectedCard.value.id)
   if (index >= 0) cards.splice(index, 1)
   selectedCardId.value = ''
+  extraSelectedIds.value = []
   markDirty()
 }
 
@@ -2350,10 +2820,18 @@ type DragState = {
   oh: number
 }
 const drag = ref<DragState | null>(null)
+/// True after a drag that actually moved the card, so the trailing click does not collapse a multi-selection.
+let suppressNextClick = false
 
 function beginDrag(event: PointerEvent, card: any, dir = '') {
   if (preview.value || event.button !== 0) return
-  selectedCardId.value = card.id
+  // Ctrl/Cmd+click only toggles the multi-selection (handled by click); it never starts a drag.
+  if (event.ctrlKey || event.metaKey) return
+  if (!isCardSelected(card)) {
+    selectedCardId.value = card.id
+    extraSelectedIds.value = []
+  }
+  suppressNextClick = false
   drag.value = {
     card,
     dir,
@@ -2375,6 +2853,7 @@ function onDragMove(event: PointerEvent) {
   if (!state) return
   const dx = (event.clientX - state.sx) / scale.value
   const dy = (event.clientY - state.sy) / scale.value
+  if (Math.abs(dx) > 2 || Math.abs(dy) > 2) suppressNextClick = true
   const dash = dashboard.value
   const snap = (value: number) => Math.round(value / 4) * 4
   const card = state.card
@@ -2521,6 +3000,19 @@ function onKeydown(event: KeyboardEvent) {
     return
   }
   if (isTyping(event.target)) return
+  const mod = event.ctrlKey || event.metaKey
+  const key = event.key.toLowerCase()
+  if (mod && key === 'z') {
+    event.preventDefault()
+    if (event.shiftKey) redo()
+    else undo()
+    return
+  }
+  if (mod && key === 'y') {
+    event.preventDefault()
+    redo()
+    return
+  }
   if (!selectedCard.value) return
   if (event.key === 'Delete' || event.key === 'Backspace') {
     event.preventDefault()
@@ -2743,6 +3235,51 @@ onBeforeUnmount(() => {
   font-size: 12px;
   line-height: 1.7;
   color: var(--rs-text-secondary);
+}
+
+.layout-btn {
+  margin-bottom: 2px;
+}
+
+.align-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+  margin-bottom: 4px;
+}
+
+.align-grid .v-btn {
+  width: 100%;
+}
+
+.theme-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+
+.theme-token-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.theme-token-label {
+  flex: 1 1 auto;
+  font-size: 12.5px;
+  color: var(--rs-text-regular);
+}
+
+.theme-color-input {
+  width: 34px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid var(--rs-border);
+  border-radius: 6px;
+  background: transparent;
+  cursor: pointer;
 }
 
 .designer-workspace {

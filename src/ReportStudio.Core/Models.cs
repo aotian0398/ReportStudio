@@ -774,6 +774,40 @@ public sealed class ScheduleDefinition : IDefinition
     public DateTime UpdatedAt { get; set; } = DateTime.Now;
 }
 
+/// <summary>
+/// A scheduled capture of a project's metric set into the metric snapshot history.
+/// <see cref="MetricIds"/> empty means "all metrics in the project at run time".
+/// </summary>
+public sealed class MetricSnapshotSchedule : IDefinition
+{
+    public string Id { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string Project { get; set; } = ProjectDefaults.DefaultName;
+    public string? Folder { get; set; }
+
+    /// <summary>Explicit metric ids; empty = every metric in the project when the schedule runs.</summary>
+    public List<string> MetricIds { get; set; } = new();
+
+    /// <summary>daily | weekly | monthly</summary>
+    public string Frequency { get; set; } = "daily";
+    public int DayOfWeek { get; set; } = 1;
+    public int DayOfMonth { get; set; } = 1;
+    public string Time { get; set; } = "08:30";
+
+    /// <summary>Row-security scope the schedule runs under; null = system / unrestricted.</summary>
+    public string? RowSecurityRole { get; set; }
+
+    public bool Enabled { get; set; } = true;
+    public DateTime? LastRunAt { get; set; }
+    /// <summary>ok | failed</summary>
+    public string? LastStatus { get; set; }
+    public string? LastMessage { get; set; }
+    public string? LastSnapshotId { get; set; }
+
+    public int Version { get; set; }
+    public DateTime UpdatedAt { get; set; } = DateTime.Now;
+}
+
 public sealed class TemplateDefinition : IDefinition
 {
     public string Id { get; set; } = "";
@@ -862,7 +896,23 @@ public sealed class PreviewInfo
 {
     public List<ColumnInfo> Columns { get; set; } = new();
     public List<object?[]> Rows { get; set; } = new();
-    public int TotalRows { get; set; }
+    /// <summary>Total number of result rows, or null when the preview was truncated before the end.</summary>
+    public int? TotalRows { get; set; }
+    /// <summary>True when the source has more rows than the preview returned.</summary>
+    public bool Truncated { get; set; }
+    /// <summary>True when rows were read from the DuckDB extract cache instead of the source database.</summary>
+    public bool FromCache { get; set; }
+    /// <summary>When the cached extract was last written (only set when <see cref="FromCache"/> is true).</summary>
+    public DateTime? CacheAt { get; set; }
+    /// <summary>True when this database source can have a Parquet extract cache built for previews.</summary>
+    public bool ExtractEligible { get; set; }
+    /// <summary>True when a cached extract existed but was older than the configured TTL.</summary>
+    public bool ExtractStale { get; set; }
+    /// <summary>
+    /// True when the preview saw at least <c>Preview:AutoBuildExtractMinRows</c> source rows, so a
+    /// background extract build is worthwhile. The API only auto-enqueues when this is true.
+    /// </summary>
+    public bool ExtractLargeEnough { get; set; }
     public List<string> Warnings { get; set; } = new();
 }
 

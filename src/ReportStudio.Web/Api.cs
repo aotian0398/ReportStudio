@@ -578,15 +578,27 @@ public static class ApiEndpoints
             catch (Exception ex) { return Results.BadRequest(new { error = ex.Message }); }
         });
 
-        api.MapPost("/datasources/preview", (PreviewRequest request, XlsxService xlsx, ReportStore store,
+        api.MapPost("/datasources/preview", async (PreviewRequest request, XlsxService xlsx, ReportStore store,
             HttpContext http, ReportStudio.Security.RowSecurityContext security) =>
         {
             ApplyStoredRowSecurity(request.Definition, store, http, security);
-            try { return Results.Ok(xlsx.Preview(request.Definition, Math.Clamp(request.Limit, 1, 200), request.Params)); }
+            try
+            {
+                return Results.Ok(await xlsx.PreviewAsync(request.Definition,
+                    Math.Clamp(request.Limit, 1, 200), request.Params, http.RequestAborted));
+            }
             catch (Exception ex) { return Results.BadRequest(new { error = ex.Message }); }
         });
 
-        api.MapPost("/datasources/{id}/preview", async (string id, int? limit, HttpRequest request, ReportStore store, XlsxService xlsx) =>
+        api.MapPost("/datasources/schema", (PreviewRequest request, XlsxService xlsx) =>
+        {
+            try { return Results.Ok(new { columns = xlsx.ReadSchema(request.Definition, request.Params) }); }
+            catch (Exception ex) { return Results.BadRequest(new { error = ex.Message }); }
+        });
+
+        api.MapPost("/datasources/{id}/preview", async (string id, int? limit, HttpRequest request, ReportStore store,
+            XlsxService xlsx, ExtractBuildQueue extractQueue, PreviewOptions previewOptions,
+            TenantContext context, ReportStudio.Security.RowSecurityContext security) =>
         {
             var source = store.DataSources.FirstOrDefault(d => d.Id == id);
             if (source is null) return Results.NotFound(new { error = "数据源不存在" });
@@ -607,7 +619,19 @@ public static class ApiEndpoints
                 }
             }
 
-            try { return Results.Ok(xlsx.Preview(source, Math.Clamp(limit ?? 30, 1, 200), parameters)); }
+            try
+            {
+                var preview = await xlsx.PreviewAsync(source, Math.Clamp(limit ?? 30, 1, 200), parameters,
+                    request.HttpContext.RequestAborted);
+                // A cache miss is served from the source with a pushed-down LIMIT; build the
+                // Parquet extract in the background so the next preview reads from DuckDB.
+                if (previewOptions.AutoBuildExtract && preview.ExtractEligible && preview.ExtractLargeEnough &&
+                    !preview.FromCache && context.Tenant is { } tenant)
+                {
+                    extractQueue.TryEnqueue(tenant.Id, source.Id, parameters, security.Role, preview.ExtractStale);
+                }
+                return Results.Ok(preview);
+            }
             catch (Exception ex) { return Results.BadRequest(new { error = ex.Message }); }
         });
 
@@ -866,9 +890,9 @@ public static class ApiEndpoints
                     var source = store.DataSources.FirstOrDefault(d =>
                                      string.Equals(d.Id, id, StringComparison.OrdinalIgnoreCase))
                                  ?? throw new InvalidOperationException($"数据源不存在：{id}");
-                    var table = xlsx.ReadColumnar(source, request.Params);
-                    columns = table.Columns;
-                    rowCount = table.RowCount;
+                    // Schema only: never read the whole datasource just to list its columns.
+                    columns = xlsx.ReadSchema(source, request.Params);
+                    rowCount = -1;
                 }
 
                 return Results.Ok(new

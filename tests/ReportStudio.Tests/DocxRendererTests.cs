@@ -73,6 +73,45 @@ public class DocxRendererTests
     }
 
     [Fact]
+    public void Draft_template_table_keeps_formatted_metric_tags_inside_one_cell_and_renders()
+    {
+        using var env = new TestEnv();
+        var markdown = """
+            # 指标表
+
+            | 指标 | 数值 |
+            | --- | --- |
+            | 记录数 | {{m:m_count|#,##0}} |
+            | 数量合计 | {{m:m_qty|#,##0}} |
+            """;
+        var template = env.PathOf("draft-table.docx");
+        File.WriteAllBytes(template, DocxDraftBuilder.Build("指标表", markdown));
+
+        using (var draft = WordprocessingDocument.Open(template, false))
+        {
+            var table = draft.MainDocumentPart!.Document.Body!.Descendants<Table>().Single();
+            var rows = table.Elements<TableRow>().ToList();
+            Assert.Equal(3, rows.Count);
+            Assert.All(rows, row => Assert.Equal(2, row.Elements<TableCell>().Count()));
+            Assert.Equal("{{m:m_count|#,##0}}", rows[1].Elements<TableCell>().Last().InnerText);
+        }
+
+        var warnings = new List<string>();
+        var bytes = Renderer(env).Render(template, null, warnings);
+
+        Assert.Empty(warnings);
+        using var stream = new MemoryStream(bytes);
+        using var document = WordprocessingDocument.Open(stream, false);
+        var body = document.MainDocumentPart!.Document.Body!;
+        var text = string.Concat(body.Descendants<Text>().Select(t => t.Text));
+        Assert.DoesNotContain("{{", text);
+        var rendered = body.Descendants<Table>().Single().Elements<TableRow>().ToList();
+        Assert.Equal(2, rendered[1].Elements<TableCell>().Count());
+        Assert.Contains("3", rendered[1].Elements<TableCell>().Last().InnerText);
+        Assert.Contains("6", rendered[2].Elements<TableCell>().Last().InnerText);
+    }
+
+    [Fact]
     public void A_template_row_with_a_fixed_height_grows_for_data_rows()
     {
         using var env = new TestEnv();

@@ -55,9 +55,9 @@
 | 表格     | 明细表、分组汇总表、多来源关联、表上建表、SQL 模式、表达式列、**汇总行**（表首/表末、按表达式重算）、**上期/同比对比列**、**列宽**、**列顺序**、**条件着色** |
 | 报表交付 | Word 标签 / 表格循环 / 原生图表、HTML、PPTX；**条件前缀后缀**、**条件字体颜色**、快照比对                                                                    |
 | 报告设计器     | 多画布、6 类卡片、**13 种图表**、参数输入卡片、**图表联动（多选、跨画布）**、离线 HTML / PDF / **PNG** 导出                                                  |
-| 自动化   | 定时任务（每天/周/月 → 生成报告 + 邮件/企微推送）、**指标阈值告警**（含环比/同比对比）                                                                       |
+| 自动化   | 定时任务（每天/周/月 → 生成报告 + 邮件/企微推送）、**指标阈值告警**（含环比/同比对比）、**指标快照**（手动保存 + 定时自动保存）                              |
 | 企业能力 | 多租户、项目与**文件夹**分组、项目级参数、**行级安全（按角色过滤行）**、平台用户 / API Key、限流、审计友好的任务与快照记录                                   |
-| AI 助手（可选） | 自然语言建模（指标/表格/数据源/看板草稿 + 真实引擎校验）、报告/看板解读、指标变化解释、图表建议、HTML/DOCX 模板初稿、只读 SQL 临时取数；工具调用沿用当前租户与行级安全 |
+| AI 助手（可选） | 自然语言建模（指标/表格/数据源/看板草稿 + 真实引擎校验）、报告/看板解读、指标变化解释、**指标快照历史分析与趋势洞察**、图表建议、HTML/DOCX 模板初稿、只读 SQL 临时取数；工具调用沿用当前租户与行级安全 |
 | 界面     | Vue 3 + Vuetify，浅色/深色/跟随系统、主题色换肤、**液态玻璃皮肤**                                                                                            |
 
 ## AI 助手（Agent 层）
@@ -70,7 +70,11 @@
 
 - **自然语言建模**：先列出/读取工作区定义、预览数据源列，使用 `test_definition` 在真实引擎上校验草稿，再用 `draft_definition` 生成指标 / 表格 / 数据源 / 看板 JSON 草稿卡片；点击「确认并保存」才会写入既有接口（更新定义时带 `version` 做冲突检查）。助手不会自动保存任何定义。
 - **报告 / 看板助手**：读取模板、看板与卡片绑定，调用 `evaluate_metric` / `preview_table` 取得真实结果，生成分析摘要、指标变化解释、图表类型和模板结构建议。
-- **模板初稿**：`create_template_draft` 产出 HTML 或 DOCX 模板初稿卡片；HTML 使用 `{{metric.id}}` / `{{table.id}}` / `{{params.name}}` / `{{layout.id}}`，DOCX 由 Markdown 大纲生成真实 Word 文档（支持 `{{m:id}}`、`{{p:name}}`、`{{#t:tableId}}…` 表格循环标签）。可下载，也可一键保存为模板。
+- **指标历史与趋势分析**：`list_metric_snapshots` 查看某个项目 / 度量已有快照，`get_metric_history` 由引擎返回真实的历史事实——每个快照的值、变化量与变化率，首末变化、最高/最低值、平均值、上升/下降次数、最长连升连降、最大单次跳升跳降，至少 3 个有效点时的线性趋势斜率与 R²，序列度量的分类变化，以及数据质量提示（未捕获、计算失败、参数口径变化、同日期多份快照、有效点不足）。模型只解读这些事实，必须引用数值、日期与快照名，区分事实、可能原因与待验证假设；历史不足或没有快照时明确说明，绝不补造数据。回答中的 `指标历史` 表格卡片展示结论所依据的每个快照点。
+- **AI 看板自动排版**：`arrange_dashboard` 接受已保存看板的 `id`（或未保存的 `definition`）、可选 `canvasId`（默认起始画布，其余画布不变）和可选 `plan`——`{ "rows": [{ "height"?: 像素, "cards": [{ "cardId": "...", "span"?: 1-24 }] }] }`，从上到下声明每行卡片与相对列宽（如 4 个 KPI 各 `span: 3`；主趋势 `8` + 排行 `4`；标题 / 筛选条 / 明细表 / 宽趋势图整行）。不写 `plan` 时按卡片类型自动排（KPI 一行、图表两两一行、表格整行）；未列入计划的卡片按原阅读顺序自动追加，不会被丢弃。模型**从不手写坐标**：像素由 `DashboardLayoutEngine` 按行计算（同行等高、拉伸铺满、放不下时先收行距再等比压缩，结果不重叠不越界），返回带精确几何的可保存看板草稿卡片（不改动已保存看板），卡片内附起始画布的线框「布局预览」。设计器自动排版接口 `/api/dashboards/auto-layout` 可传同样的 `plan`。
+- **AI 看板美化**：`style_dashboard` 接受已保存看板的 `id`（或未保存的 `definition`）、可选 `preset`（`default` 默认清透 / `business` 商务蓝 / `cockpit` 深色驾驶舱 / `warm` 暖阳橙）、可选 `tokens` 局部覆盖与可选 `canvasId`（不传即整份报告，同时应用画布底色）。服务端只接受十六进制颜色并做对比度保护（文字与卡片底色对比度低于 WCAG AA 4.5 时自动改为高对比文字并返回 warning），把解析后的令牌存入草稿看板的 `theme`，再由 `DashboardThemeApplier` 确定性写入卡片（画布底色、卡片底色 / 边框 / 文字色、圆角、内边距、阴影、字体、图表主色与系列色序），返回可保存看板草稿卡片，不改动已保存看板。模型只需选预设并覆盖少量令牌，不逐卡手写颜色。
+- **模板初稿**：`create_template_draft` 产出 HTML 或 DOCX 模板初稿卡片；HTML 使用 `{{metric.id}}` / `{{table.id}}` / `{{params.name}}` / `{{layout.id}}`，DOCX 由 Markdown 大纲生成**带排版的真实 Word 文档**（支持 `{{m:id}}`、`{{p:name}}`、`{{#t:tableId}}…` 表格循环标签）。模型只写 Markdown 语义（`#`/`##`/`###` 标题、段落、`- ` 无序列表、`1. ` 有序列表、管道表格、`> ` 提示框、`---` 分隔线、`*斜体*` / `` `行内代码` ``），Word 样式全部由 `DocxDraftBuilder` 确定性生成：封面（强调色条 + 生成日期）、自动目录（打开时更新域）、标题 1–3 级样式与大纲级别、正文段落首行缩进 2 字符（`Body Text` 样式，`firstLineChars=200`；标题 / 列表 / 表格 / 提示框不缩进）、真正的项目符号 / 编号列表、浅色斑马纹表格（主色表头白字、跨页重复表头、细边线、按内容分配列宽）、引用提示框、图表框与图注、页眉标题、页脚「第 X 页 / 共 Y 页」，首页（封面）不显示页眉页脚。DOCX 可用 `style` 参数选择风格预设：`default` 默认清透 / `business` 商务蓝 / `tech` 科技青 / `warm` 暖阳橙（文字与表头对比度均 ≥ WCAG AA 4.5，图表系列色随预设变化；未知风格会报错，不传则用 `default`）。DOCX 大纲里可写独立的 `{{chart:类型|度量ID[,度量ID]|标题}}` 行（类型：`bar` / `barh` / `line` / `area` / `pie` / `doughnut`），生成带 `{{m:id}}` 系列标签的原生 Word 图表（标题、坐标轴、网格线、系列配色均随预设），报告生成时由 ChartUpdater 填入真实序列数据；模板标签保持纯文本原样，扫描与渲染不受影响。生成的模板正文会写成完整的业务报告口吻（摘要、章节导语、图表解读与建议），动态数字一律用占位符而不写死。可下载，也可一键保存为模板。
+- **按图片 / Figma 生成看板**：在 AI 助手输入框点图片按钮上传看板截图（或 Figma 导出的 PNG，支持 PNG / JPG / WEBP，≤ 8 MB），图片暂存在租户临时目录（24 小时清理，不进入报告），由视觉模型（`Agent:Vision`）读成结构化设计解读——风格令牌（主色 / 画布底色 / 卡片底色 / 文字 / 边框 / 圆角 / 内边距 / 阴影 / 字体 / 图表色序）与从上到下的行 / 区块（角色、标题、相对列宽权重、候选度量值或表格、图表类型），**不产出像素坐标**。服务端再用确定性的 `DashboardLayoutEngine` 排出版面、用 `DashboardThemeApplier` 应用主题，只绑定工作区里真实存在的度量值 / 表格（按 id 或同名匹配）；匹配不到的区域降级为文本卡片，不编造数据。返回新的看板草稿卡片（带线框布局预览，不保存原看板也不自动保存）。结果里列出每个区块绑定的度量 / 表格和 `unmapped` 未匹配清单，助手会说明并请你确认；纠正时用同一 `uploadId` 加 `mapping`（区块标题 → 度量 / 表格 id）再次调用即可，缓存的设计解读会复用，不重复调用视觉模型（`refresh=true` 可强制重新分析）。明确说明：按参考图重建**风格与结构**并绑定真实数据，不是把截图贴进看板，也不是像素级复刻。
 - **临时取数问答**：针对「上周哪个站点不合格最多？」这类问题，`run_query` 仅在全新 DuckDB 会话中加载指定数据源，执行模型生成的只读 `SELECT` / `WITH`（外部文件访问已关闭、行数有上限），结果作为表格卡片返回；数字仍来自引擎。
 
 配置（`appsettings.json` 的 `Agent` 节，或环境变量；容器部署可写入 `.env`）：
@@ -90,9 +94,15 @@
 | `Agent:MaxHistoryChars` | `AGENT_MAX_HISTORY_CHARS` | `12000` | 每轮发送给模型的历史消息总字符预算（从最新消息保留；0=不限制） |
 | `Agent:MaxToolResultChars` | `AGENT_MAX_TOOL_RESULT_CHARS` | `6000` | 单个工具结果回传模型时的最大字符数（0=不限制）；页面卡片仍可展示完整结果 |
 | `Agent:MaxStoredTurns` | `AGENT_MAX_STORED_TURNS` | `20` | 每个账号在每个租户保留的 AI 对话轮数（一问一答为一轮）；设为 `0` 关闭历史保存 |
+| `Agent:OutputSql` | `AGENT_OUTPUT_SQL` | `true` | 是否输出 AI 查询的 SQL 原文（查询结果卡片、工具步骤与历史）；设为 `false` 时仅隐藏 SQL，查询仍正常执行。页面上的「显示 SQL」开关可临时显示/隐藏（服务端关闭时强制隐藏） |
 | `Agent:Instructions` | `AGENT_INSTRUCTIONS` | 空 | 追加到系统提示词的工作区专属说明 |
 | `Agent:SessionHeaderName` | `AGENT_SESSION_HEADER` | `x-opencode-session` | 携带会话 ID 的请求头名；设为空可关闭。OpenCode Go 需要该请求头 |
 | `Agent:Headers` | `Agent__Headers__<Name>`（逐项） | `{}` | 每次模型请求额外发送的静态请求头（JSON 对象，如 `{"X-Gateway-Tenant":"eng"}`）；值不能包含 CR/LF |
+| `Agent:Vision:Enabled` | `AGENT_VISION_ENABLED`（容器）/ `Agent__Vision__Enabled` | `true` | 是否启用参考图片导入（视觉模型） |
+| `Agent:Vision:Model` | `AGENT_VISION_MODEL`（容器）/ `Agent__Vision__Model` | 空（沿用 `Agent:Model`） | 支持图片输入的视觉模型 ID；主对话模型不支持图片时单独配置（例如一个多模态模型） |
+| `Agent:Vision:BaseUrl` / `ApiKey` | `AGENT_VISION_BASE_URL` / `AGENT_VISION_API_KEY` | 空（沿用 `Agent:*`） | 视觉模型可指向另一个 OpenAI 兼容服务；`ApiKey` 不会写入仓库 |
+| `Agent:Vision:TimeoutSeconds` | `AGENT_VISION_TIMEOUT_SECONDS` | `120` | 单次图片分析请求超时（秒） |
+| `Agent:Vision:MaxImageBytes` | `AGENT_VISION_MAX_IMAGE_BYTES` | `8388608` | 允许上传的参考图片最大字节数（8 MB，1–20 MB） |
 | `Limits:AgentPerMinute` | `LIMITS_AGENT_PER_MINUTE` | `10` | 每租户每分钟 AI 对话请求上限 |
 
 **自定义请求头 / 会话 ID**：`Agent:Headers` 里的请求头会加在每个模型请求上（适合网关路由、额外鉴权等；同名时 `Authorization` 仍由 `Agent:ApiKey` 生成 Bearer，或可在 `Headers` 中显式覆盖）。页面首次发问会生成一个 `ses_…` 会话 ID，同一对话的所有模型调用（包括工具调用的多轮）都携带同一个 `Agent:SessionHeaderName`（默认 `x-opencode-session`），清空对话会重新生成。直接调用 `/api/agent/chat` 时可在请求体中传 `sessionId`；不传则服务端为这一轮生成一个。`SessionId` 只允许 1–128 个字母、数字或 `_ - . :` 字符。
@@ -107,7 +117,7 @@ $env:Agent__Model   = 'qwen3.5:4b'
 # 本地免鉴权可留空：$env:Agent__ApiKey = ''
 ```
 
-**Ollama 上下文长度（重要）**：Ollama 默认常以 `num_ctx=4096` 加载模型，而 AI 助手的系统提示词 + 9 个工具 JSON Schema + 多轮工具结果通常会超过 4096，出现“the prompt is longer than the context length”400 错误（模型本身支持更长上下文也会受运行参数限制）。启动 Ollama 前设置环境变量并重启 Ollama，再查看 `/api/ps` 的 `context_length`：
+**Ollama 上下文长度（重要）**：Ollama 默认常以 `num_ctx=4096` 加载模型，而 AI 助手的系统提示词 + 12 个工具 JSON Schema + 多轮工具结果通常会超过 4096，出现“the prompt is longer than the context length”400 错误（模型本身支持更长上下文也会受运行参数限制）。启动 Ollama 前设置环境变量并重启 Ollama，再查看 `/api/ps` 的 `context_length`：
 
 ```powershell
 # Windows：退出托盘里的 Ollama 后设置用户环境变量，再重新启动 Ollama
@@ -150,7 +160,7 @@ $env:Agent__Model   = 'kimi-k3'
 - `list_definitions` / `get_definition` 不会把数据库连接字符串、手填表格原始行发给模型；但完成任务所需的字段结构、定义元数据、数据预览和查询结果会发送给你配置的模型服务，请据此选择服务商。
 - 模型产出的数字只有在工具结果中出现时才应被当作事实；草稿不会自动保存，最终保存走原有人工接口与权限规则。
 - `draft_definition` / `create_template_draft` 只生成响应中的卡片，不写入存储或任务队列；`run_query` 只允许单条 `SELECT`/`WITH`，访问不到工作区外文件。
-- `GET /api/agent/status` 返回是否已配置及模型名；`GET/DELETE /api/agent/history` 读取/清空当前登录账号在本租户的历史；`POST /api/agent/chat` 接收 `{ prompt, history?, project?, sessionId? }` 并返回最终回答、工具步骤（`steps`）、草稿/查询卡片（`artifacts`）及本轮使用的 `sessionId`。
+- `GET /api/agent/status` 返回是否已配置、模型名及 `outputSql`（是否输出 SQL 原文）；`GET/DELETE /api/agent/history` 读取/清空当前登录账号在本租户的历史；`POST /api/agent/chat` 接收 `{ prompt, history?, project?, sessionId? }` 并返回最终回答、工具步骤（`steps`）、草稿/查询卡片（`artifacts`）及本轮使用的 `sessionId`。`POST /api/agent/export` 接收 `{ format: "xlsx"|"csv", fileName?, data }`（`data` 为查询结果卡片的 `columns`/`rows`），返回可下载的 Excel/CSV 文件；页面上的查询结果卡片也提供「导出 Excel」「导出 CSV」按钮。
 
 ## 数据源一览
 
@@ -657,7 +667,7 @@ FROM (SELECT * FROM (SELECT * FROM "sales") AS __rs_src
 对大表，除了指标下推，表格定义（`TableDefinition`）也会尽量下推到列式/数据库侧：
 
 - **源库直接下推**：单个数据库来源、无多表关联、无表达式列、无快照对比的结构化表格，直接生成源库 SQL（`WHERE` / `GROUP BY` / 聚合函数 / `ORDER BY` / `LIMIT`）。表格筛选与聚合列条件支持 `{{p:参数}}`、多选 `IN`、可选参数「全部」；输出列格式仍由表格列配置决定；结果或方言不支持时自动回退。
-- **Parquet 持久化列式抽取**：带表达式列 / 快照对比 / 多表关联的表格，首次访问会从源数据库**流式读取**（逐行写入临时 DuckDB 数据库，不再构造 C# `TableData` 全量行集），再以 **ZSTD 压制成 Parquet**，保存在 `<tenant>/data/extracts/`；随后用受控的内部 DuckDB 会话直接 `read_parquet` 执行原有表格 SQL（含表达式、汇总行、快照对比和多源 JOIN）。数据源的列选择、计算列、行过滤 SQL 会在受控 DuckDB 视图上按原有顺序重放；单源自定义 SQL 也会在抽取视图上执行——先把后处理结果物化到本地 DuckDB 表，再永久禁用该内部会话的外部文件访问后运行用户脚本，原始 Parquet 仍可复用。自定义 SQL 与多表 JOIN 的组合仍走原路径。数据源抽取后，多表关联的每个数据库来源各自生成一份 Parquet，不再把关联表全量读入 C#。缓存键包含数据源定义、参数、参数类型、行级安全条件；抽取复用，不重复查源库。
+- **Parquet 持久化列式抽取**：带表达式列 / 快照对比 / 多表关联的表格，首次访问会从源数据库**流式读取**（逐行写入临时 DuckDB 数据库，不再构造 C# `TableData` 全量行集），再以 **ZSTD 压制成 Parquet**，保存在 `<tenant>/data/extracts/`；随后用受控的内部 DuckDB 会话直接 `read_parquet` 执行原有表格 SQL（含表达式、汇总行、快照对比和多源 JOIN）。数据源的列选择、计算列、行过滤 SQL 会在受控 DuckDB 视图上按原有顺序重放；单源自定义 SQL 也会在抽取视图上执行——先把后处理结果物化到本地 DuckDB 表，再永久禁用该内部会话的外部文件访问后运行用户脚本，原始 Parquet 仍可复用。自定义 SQL 与多表 JOIN 的组合仍走原路径。数据源抽取后，多表关联的每个数据库来源各自生成一份 Parquet，不再把关联表全量读入 C#。缓存键只包含影响抽取 SQL 的字段（数据源 id / 类型 / 连接与表 / 查询 SQL / 行数上限 / 分组预聚合 / 筛选 / 增量列 / 筛选所需列类型、引用到的参数与参数类型、行级安全条件），不包含名称、描述、项目、文件夹、版本、更新时间列快照及仅后处理的列选择 / 计算列 / RowFilterSql / CustomSql，修改这些元数据不会重建缓存。预览未命中抽取缓存时，仅当源行数达到 `Preview:AutoBuildExtractMinRows`（默认 `5000` 行；设 `0` 恢复对任意大小都自动生成）才入队后台生成 Parquet，较小数据源直接源库预览；手动刷新、预热与表格访问不受该阈值限制。
 - **列式批处理模型**：新增 `ColumnarTable` / `ColumnarBatch`（以 64K 行左右分批；数值 / 日期 / 布尔使用类型化数组，文本列按批字典编码 + 整型编码），并提供 `DatabaseSourceReader.QueryColumnar`、`XlsxService.ReadColumnar`、`TableEngine.BuildColumnar`。直接下推的表格结果现在先流入列式批处理模型再转换到兼容的 `TableData`；表达式等复杂路径逐步迁移中。
 - **抽取缓存管理**：系统菜单新增「抽取缓存」页面（`/extracts`），展示每条缓存的来源 / 项目 / 行数 / 占用 / 列数 / 创建时间和租户总占用与配额；支持重建（按默认参数重新生成，`POST /api/extracts/refresh/{sourceId}`）和删除（`DELETE /api/extracts/{key}`），另有 `GET /api/extracts` 列表接口（返回 `incrementalColumn` / `watermark` / `parts`）；删除或重建会同时清理分区目录。`Extracts:MaxBytesPerTenant`（默认 0=不限制）限制单租户抽取磁盘占用，超限时回退原有路径或返回明确错误；抽取文件同时按 `Retention:ExtractDays` / `Retention:TempHours` 清理。
 - **保留与清理**：抽取缓存按 `Retention:ExtractDays`（默认 30 天）和 `Retention:TempHours`（临时 staging）由后台清理；可用 `benchmark` 的 Parquet 场景观察压缩效果（20 万行合成数据从 33.6 MB SQLite 压缩到约 2.7 MB Parquet）。
@@ -1453,6 +1463,14 @@ ORDER BY 月份
 
 报告设计器是自由画布：在画布上放置卡片、拖拽调整位置与大小，支持多画布并通过卡片点击跳转，可导出离线 HTML（`all=1` 导出全部画布）或 PDF。
 
+**主题令牌、自动排版、对齐与撤销**：
+
+- **报告主题令牌（`theme`）**：报告可带一组可选的设计令牌——`primary`（主色，图表第一系列）、`accent`、`positive`、`negative`、`background`（画布底色）、`surface`（卡片底色）、`text`、`muted`、`border`、`radius`（统一圆角 0–48）、`padding`（统一内边距 0–64）、`shadow`（统一阴影）、`fontFamily`（`sans` / `serif` / `kai` / `mono`）、`chartColors`（最多 8 个图表色序）。未设置的令牌保持原有外观；右栏「画布设置 → 报告主题令牌」提供预设（默认清透 / 商务蓝 / 深色驾驶舱 / 暖阳橙）和逐项编辑，点「应用到当前画布」或「应用到整份报告」后由服务端 `POST /api/dashboards/apply-theme` 确定性地写入卡片（颜色、圆角、阴影、字体、图表主色与系列色序），设计器、预览与 HTML / PDF / PNG 导出使用同一份卡片值；只设卡片底色而未设文字色时会按对比度自动选深色或浅色文字。画布底色只随「应用到整份报告」生效。
+- **自动排版（12 栏网格引擎）**：`DashboardLayoutEngine` 是纯函数、可单测的确定性排版器——按卡片当前上下左右阅读顺序、类型与当前宽度估算列跨度（数字 / 参数卡最多 4 栏、图表至少 4 栏、表格与宽文本整行），按行打包、同行等高、行内拉伸铺满可用宽度、放不下时先收行距再等比压缩行高，保证不重叠、不越界。接口 `POST /api/dashboards/auto-layout`（传未保存的报告和画布 id，返回每张卡片的新 `x / y / w / h`）不落库；设计器左栏「自动排版」应用结果并可撤销。后续 AI 排版只产出栏目 / 顺序 / 跨度，像素坐标始终由该引擎计算。
+- **报告主题令牌** 在右栏「报告主题令牌」里还支持「统一内边距」，预设同时填入圆角 / 内边距 / 阴影 / 字体。
+- **对齐与分布**：按住 Ctrl / Cmd 点击卡片可多选（主选卡仍在右侧面板编辑）；选中 2 张以上可左 / 水平居中 / 右 / 顶 / 垂直居中 / 底对齐，3 张以上可水平或垂直等距分布，结果始终限制在画布内（`frontend/src/lib/dashboardGeometry.ts`）。
+- **撤销 / 重做**：设计器记录最多 50 步快照（拖拽、缩放、属性修改、自动排版、应用主题等连续操作合并为一步），支持工具栏按钮与 `Ctrl+Z` / `Ctrl+Shift+Z` / `Ctrl+Y`；保存或重新加载后历史基线重置。
+
 **设置面板帮助**：右侧「卡片设置 / 画布设置」面板不再内嵌零散填写说明，统一收进面板右上角的「?」帮助按钮弹层，按画布设置、卡片设置、数字卡片、图表卡片、表格卡片、文本卡片、图像卡片、参数输入卡片分组展示。
 
 **画布纸张与标尺 / 辅助线**：
@@ -1536,6 +1554,30 @@ ORDER BY 月份
 ### 外观
 
 每张卡片可调：背景色、**透明背景**（`transparent=true`，透出画布背景，阴影同时关闭）、边框色、圆角、阴影、**内边距**（`padding`，0–64 px）。这些设置同样作用于导出的 HTML / PDF。
+
+## 指标快照与历史分析
+
+「指标快照」页（侧栏「工作台 → 指标快照」）把一组度量值的真实结果按时间保存下来，用于回看变化、定位问题，也可以交给 AI 助手做趋势与异常分析。它与「报表快照」相互独立：报表快照随报告生成按模板保存，用于环比 / 同比；指标快照按项目保存，不依赖模板，也不会改变报表快照的匹配与清理。
+
+- **一份快照属于一个项目**：默认保存该项目当前全部度量值，也可以在弹窗里只勾选部分度量。快照记录名称、数据日期（默认当天，可填月末日期）、逻辑上的实际保存时间、备注，以及计算时的参数口径（含项目默认值）。
+- **保存的是引擎的真实结果**：标量值与序列值（按类别）都会保存。某个度量计算失败时只记录失败原因，不写 0、不计入历史数值统计；历史面板与 AI 都会看到这条失败记录。
+- **手动保存**：在「指标快照」页点「保存快照」，或在「度量值」页点「保存为快照」直接打开保存弹窗。
+- **定时快照**：在「指标快照」页点「定时快照」创建每天 / 每周 / 每月计划。选择「全部度量值」时，每次运行都保存届时项目内的全部度量（之后新增的度量也会自动纳入）；也可以固定一组度量。计划记录上次运行、状态与失败原因，支持启用 / 停用、立即运行、编辑和删除。
+- **查看历史**：左侧是快照列表，右侧上方是这份快照的全部度量值，下方选择一个度量即可看时间序列：首末变化、区间、平均值、升降次数、线性趋势（有效点 ≥ 3 时给出每 30 天斜率与 R²）、逐点数值 / 变化量 / 变化率、迷你趋势图；序列度量按类别给出首次 / 最近值及变化。数据质量提示会明确列出未捕获、计算失败、参数不一致、同日期多份快照与有效点不足。
+- **让 AI 分析**：点击「让 AI 分析这个度量」会带着项目与度量名打开 AI 助手并预填问题（不会自动发送，避免意外消耗模型额度）。也可以直接在 AI 助手里问「分析某指标最近几次快照的变化，找出异常或趋势」。
+- **不会编造历史**：只会使用已经保存的快照；没有捕获过的日期不会被补齐或推测。想补过去的数据，需要先把数据源切回旧数据再保存一次并注明备注。
+
+配置（`appsettings.json`）：
+
+```json
+{
+  "MetricSnapshots": { "WorkerEnabled": true, "PollSeconds": 30 }
+}
+```
+
+- 调度器每 30 秒扫描一次到期计划；`LastRunAt` 会持久化，重启或多实例下同一时刻不会重复触发。
+- 多实例部署时只有 leader 实例运行调度；也可用 `MetricSnapshots:WorkerEnabled=false` 关闭自动快照（手动保存、立即运行与 AI 历史分析仍可用）。
+- 指标快照随租户存储：默认是租户数据目录下的 `metric-snapshots/`（gzip 文件 + 索引），`Storage:Provider=postgres` 时写入 `metric_snapshot` 表；受租户隔离与行级安全范围约束（受限角色只能看到自己范围内的快照）。
 
 ## 定时任务与推送
 
@@ -1841,7 +1883,11 @@ dotnet run --project tools\StorageMigrate -- --exec "delete from platform_user w
 | `GET/POST /api/alerts`                                                      | 指标告警：列表 / 新增或更新（指标、条件、阈值、频率、对比方式、通知）                                                                                                         |
 | `POST /api/alerts/{id}/toggle` · `/run`                                     | 启用停用 / 立即检测（`?notify=true` 时才真正发送）                                                                                                                            |
 | `GET /api/folders` · `POST /api/folders/move` · `POST /api/folders/rename`  | 文件夹：分布统计 / 移动单个条目 / 批量改名（改名到已有等于合并）                                                                                                              |
-| `GET /api/snapshots`                                                        | 快照清单（可按 `templateId` 过滤），用于选择对比对象                                                                                                                          |
+| `GET /api/snapshots`                                                        | 报表快照清单（可按 `templateId` 过滤），用于选择对比对象                                                                                                                      |
+| `GET/POST /api/metric-snapshots`                                            | 指标快照：列表（`project` / `metricId` / `from` / `to` / `limit`）/ 手动保存（`project`、`asOf`、`name`、`note`、`metricIds`；省略或空数组表示项目全部度量）                    |
+| `GET/DELETE /api/metric-snapshots/{id}`                                     | 快照详情 / 删除                                                                                                                                                               |
+| `GET /api/metric-snapshots/history`                                         | 某个度量的确定性历史（`metricId`、可选 `project` / `from` / `to` / `limit`）：逐点值、变化量、统计摘要与数据质量提示                                                            |
+| `GET/POST /api/metric-snapshot-schedules` · `DELETE /{id}` · `POST /{id}/toggle` · `POST /{id}/run` | 定时快照计划：列表 / 新增或更新 / 删除 / 启停 / 立即生成一次快照                                                                                                            |
 | `GET /api/files/{token}`                                                    | 签名下载（无需登录，链接过期即失效）                                                                                                                                          |
 | `GET /api/reports`                                                          | 最近生成的文件（带签名地址）                                                                                                                                                  |
 | `GET /api/health`                                                           | 健康检查（无需鉴权）：存储后端与各表行数、渲染队列深度（`queued` / `running` / `oldestQueuedSeconds`）、PDF 转换器状态                                                        |

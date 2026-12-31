@@ -32,6 +32,14 @@ public sealed class DashboardDefinition : IDefinition
     /// <summary>theme | primary | custom; null keeps the legacy value-based inference.</summary>
     public string? BackgroundMode { get; set; }
 
+    /// <summary>
+    /// Report-level design tokens (palette, radius, shadow, font). Every token is optional;
+    /// an empty/null token keeps the current appearance for that aspect. Applying the tokens
+    /// to cards is a deterministic operation (<see cref="Dashboards.DashboardThemeApplier"/>),
+    /// so the AI only ever proposes tokens, never per-card pixel styling.
+    /// </summary>
+    public DashboardTheme? Theme { get; set; }
+
     /// <summary>Parameters passed to every metric/table evaluation (e.g. period).</summary>
     public Dictionary<string, string> Params { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
@@ -42,6 +50,35 @@ public sealed class DashboardDefinition : IDefinition
     [JsonIgnore]
     public DashboardCanvas? StartCanvas =>
         Canvases?.FirstOrDefault(c => c.IsStart) ?? Canvases?.FirstOrDefault();
+}
+
+/// <summary>
+/// Optional dashboard design tokens. Null/empty fields mean "not set": the app theme and each
+/// card's own settings stay in charge. Colours are hex (#rgb / #rrggbb); radius is CSS pixels;
+/// shadow is a tri-state switch; fontFamily "" keeps the app font.
+/// </summary>
+public sealed class DashboardTheme
+{
+    /// <summary>Main accent: chart series one and primary-emphasis surfaces.</summary>
+    public string? Primary { get; set; }
+    public string? Accent { get; set; }
+    public string? Positive { get; set; }
+    public string? Negative { get; set; }
+    /// <summary>Canvas background when applied to the whole report.</summary>
+    public string? Background { get; set; }
+    /// <summary>Card surface (cards that are not transparent).</summary>
+    public string? Surface { get; set; }
+    public string? Text { get; set; }
+    public string? Muted { get; set; }
+    public string? Border { get; set; }
+    public double? Radius { get; set; }
+    /// <summary>Card inner padding in CSS pixels (0-64).</summary>
+    public double? Padding { get; set; }
+    public bool? Shadow { get; set; }
+    /// <summary>"" keeps the app/card font; sans | serif | kai | mono.</summary>
+    public string FontFamily { get; set; } = "";
+    /// <summary>Optional explicit series palette; empty falls back to the default palette with Primary first.</summary>
+    public List<string> ChartColors { get; set; } = new();
 }
 
 public sealed class DashboardGuide

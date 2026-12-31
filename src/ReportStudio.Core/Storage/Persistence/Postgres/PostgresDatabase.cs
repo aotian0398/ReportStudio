@@ -16,21 +16,34 @@ public sealed class PostgresDatabase
     // Arbitrary constant: "REPORTSTUDIO" schema migration lock.
     private const long SchemaLockKey = 0x5253_0001;
 
-    public PostgresDatabase(string connectionString, bool autoMigrate = true)
+    public PostgresDatabase(string connectionString, bool autoMigrate = true, int commandTimeoutSeconds = 0)
     {
         if (string.IsNullOrWhiteSpace(connectionString))
             throw new ArgumentException("PostgreSQL 连接字符串不能为空（Storage:Postgres:ConnectionString）。", nameof(connectionString));
 
-        ConnectionString = connectionString.Trim();
+        var builder = new NpgsqlConnectionStringBuilder(connectionString.Trim());
+        if (commandTimeoutSeconds > 0) builder.CommandTimeout = commandTimeoutSeconds;
+        CommandTimeoutSeconds = builder.CommandTimeout;
+        ConnectionString = builder.ConnectionString;
         if (autoMigrate) EnsureSchema();
     }
 
     public string ConnectionString { get; }
 
+    /// <summary>Default command timeout (seconds) applied to commands created from this storage.</summary>
+    public int CommandTimeoutSeconds { get; }
+
     public NpgsqlConnection Open()
     {
         var connection = new NpgsqlConnection(ConnectionString);
         connection.Open();
+        return connection;
+    }
+
+    public async Task<NpgsqlConnection> OpenAsync(CancellationToken cancellationToken = default)
+    {
+        var connection = new NpgsqlConnection(ConnectionString);
+        await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
         return connection;
     }
 
@@ -79,7 +92,7 @@ public sealed class PostgresDatabase
     {
         var counts = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
         using var connection = Open();
-        foreach (var table in new[] { "tenant", "tenant_member", "platform_user", "definition", "render_job", "snapshot" })
+        foreach (var table in new[] { "tenant", "tenant_member", "platform_user", "definition", "render_job", "snapshot", "metric_snapshot" })
         {
             using var command = new NpgsqlCommand($"select count(*) from {table}", connection);
             counts[table] = Convert.ToInt64(command.ExecuteScalar());
@@ -147,6 +160,18 @@ public sealed class PostgresDatabase
             primary key (tenant_id, user_id)
         );
 
+        -- Workspace-configured AI skills (business terminology injected into the assistant prompt).
+        create table if not exists agent_skill (
+            tenant_id  text        not null,
+            id         text        not null,
+            name       text        not null,
+            project    text        not null default '',
+            enabled    boolean     not null default true,
+            updated_at timestamptz not null,
+            body       jsonb       not null,
+            primary key (tenant_id, id)
+        );
+
         create table if not exists definition (
             tenant_id  text        not null,
             kind       text        not null,
@@ -205,5 +230,28 @@ public sealed class PostgresDatabase
 
         create index if not exists snapshot_template_idx
             on snapshot (tenant_id, template_id, created_at desc);
+
+        -- Project-scoped metric snapshots (manual / scheduled), independent of report templates.
+        create table if not exists metric_snapshot (
+            tenant_id         text        not null,
+            id                text        not null,
+            project           text        not null,
+            name              text        not null,
+            note              text        null,
+            as_of             date        not null,
+            created_at        timestamptz not null,
+            source            text        not null,
+            schedule_id       text        null,
+            schedule_name     text        null,
+            row_security_role text        null,
+            metric_ids        text[]      not null default '{}',
+            metric_count      integer     not null default 0,
+            error_count       integer     not null default 0,
+            payload           bytea       not null,
+            primary key (tenant_id, id)
+        );
+
+        create index if not exists metric_snapshot_project_idx
+            on metric_snapshot (tenant_id, project, as_of desc, created_at desc);
         """;
 }

@@ -31,6 +31,23 @@ public sealed class DashboardDataRequest
     public List<string>? CrossValues { get; set; }
 }
 
+public sealed class DashboardLayoutRequest
+{
+    public DashboardDefinition Dashboard { get; set; } = new();
+    public string? CanvasId { get; set; }
+    /// <summary>Optional rows/spans plan; absent means the automatic type-based arrangement.</summary>
+    public DashboardLayoutPlan? Plan { get; set; }
+}
+
+public sealed class DashboardThemeApplyRequest
+{
+    public DashboardDefinition Dashboard { get; set; } = new();
+    /// <summary>When set (and CardIds is empty), only cards on this canvas are restyled.</summary>
+    public string? CanvasId { get; set; }
+    /// <summary>Explicit card ids to restyle; empty restyles the whole report or one canvas.</summary>
+    public List<string>? CardIds { get; set; }
+}
+
 public static class DashboardApi
 {
     private static readonly Regex IdPattern = new("^[A-Za-z0-9_-]{1,64}$", RegexOptions.Compiled);
@@ -136,6 +153,51 @@ public static class DashboardApi
             Evaluate(request.Dashboard, request.CanvasId, context.Store, metrics, tables, parameterOptions,
                 request.CardIds, request.Refresh, context.Tenant?.Id,
                 ParseCrossFilter(request.CrossCardId, request.CrossField, request.CrossValue, request.CrossValues)));
+
+        // ------------------------------------------------------------ layout / theme
+
+        // Deterministic grid arrangement of one canvas. The dashboard is not saved here; the
+        // designer applies the returned rectangles (and can undo them).
+        api.MapPost("/dashboards/auto-layout", (DashboardLayoutRequest request) =>
+        {
+            var dashboard = request.Dashboard;
+            if (dashboard is null) return Results.BadRequest(new { error = "缺少报告定义" });
+
+            var canvases = dashboard.Canvases ?? new List<DashboardCanvas>();
+            var canvas = (!string.IsNullOrWhiteSpace(request.CanvasId)
+                    ? canvases.FirstOrDefault(c => string.Equals(c.Id, request.CanvasId, StringComparison.OrdinalIgnoreCase))
+                    : null)
+                ?? dashboard.StartCanvas
+                ?? canvases.FirstOrDefault();
+            if (canvas is null)
+                return Results.Ok(new { canvasId = "", placements = Array.Empty<object>() });
+
+            var placements = DashboardLayoutEngine.Arrange(canvas.Cards, dashboard.Width, dashboard.Height, null, request.Plan);
+            return Results.Ok(new
+            {
+                canvasId = canvas.Id,
+                placements = placements.Select(pair => new
+                {
+                    cardId = pair.Key,
+                    x = pair.Value.X,
+                    y = pair.Value.Y,
+                    w = pair.Value.W,
+                    h = pair.Value.H
+                })
+            });
+        });
+
+        // Applies the report's theme tokens to cards (whole report, one canvas or explicit cards)
+        // and returns the updated, unsaved dashboard. Styling stays a deterministic operation.
+        api.MapPost("/dashboards/apply-theme", (DashboardThemeApplyRequest request) =>
+        {
+            var dashboard = request.Dashboard;
+            if (dashboard is null) return Results.BadRequest(new { error = "缺少报告定义" });
+
+            dashboard.Theme = DashboardThemeRules.Normalize(dashboard.Theme);
+            var applied = DashboardThemeApplier.Apply(dashboard, dashboard.Theme, request.CanvasId, request.CardIds);
+            return Results.Ok(new { dashboard, applied });
+        });
 
         // ------------------------------------------------------------ images
 
@@ -398,6 +460,7 @@ public static class DashboardApi
         dashboard.Guides = guides;
         dashboard.Background = NormalizeColor(dashboard.Background, "#eef2f6");
         dashboard.BackgroundMode = NormalizeColorMode(dashboard.BackgroundMode);
+        dashboard.Theme = DashboardThemeRules.Normalize(dashboard.Theme);
         dashboard.Params = (dashboard.Params ?? new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase))
             .Where(pair => !string.IsNullOrWhiteSpace(pair.Key))
             .Take(30)

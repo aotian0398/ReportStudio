@@ -53,6 +53,13 @@ public sealed class AgentOptions
     /// </summary>
     public int MaxStoredTurns { get; set; } = 20;
 
+    /// <summary>
+    /// Whether the assistant outputs the raw SQL it runs: the query result card's SQL block,
+    /// the run_query step trace and archived history. Set false to hide internal SQL from users;
+    /// the query still executes normally and the prompt tells the model not to paste SQL.
+    /// </summary>
+    public bool OutputSql { get; set; } = true;
+
     /// <summary>Extra workspace-specific instructions appended to the system prompt.</summary>
     public string Instructions { get; set; } = "";
 
@@ -70,6 +77,45 @@ public sealed class AgentOptions
     /// </summary>
     public string SessionHeaderName { get; set; } = "x-opencode-session";
 
+    /// <summary>
+    /// Optional separate model for reading reference images (dashboard screenshots / Figma
+    /// exports). Empty fields inherit the main chat model / base URL / key, so a vision-capable
+    /// chat model works out of the box; point Model/BaseUrl/ApiKey elsewhere when the chat model
+    /// is text-only.
+    /// </summary>
+    public AgentVisionOptions Vision { get; set; } = new();
+
     public bool IsConfigured =>
         Enabled && !string.IsNullOrWhiteSpace(BaseUrl) && !string.IsNullOrWhiteSpace(Model);
+
+    public string EffectiveVisionBaseUrl =>
+        !string.IsNullOrWhiteSpace(Vision.BaseUrl) ? Vision.BaseUrl.Trim() : (BaseUrl ?? "").Trim();
+
+    public string EffectiveVisionModel =>
+        !string.IsNullOrWhiteSpace(Vision.Model) ? Vision.Model.Trim() : (Model ?? "").Trim();
+
+    public string EffectiveVisionApiKey =>
+        !string.IsNullOrWhiteSpace(Vision.ApiKey) ? Vision.ApiKey : ApiKey;
+
+    public int EffectiveVisionTimeoutSeconds =>
+        Math.Clamp(Vision.TimeoutSeconds <= 0 ? TimeoutSeconds : Vision.TimeoutSeconds, 10, 600);
+
+    public bool IsVisionConfigured =>
+        Enabled && Vision.Enabled && !string.IsNullOrWhiteSpace(EffectiveVisionBaseUrl) &&
+        !string.IsNullOrWhiteSpace(EffectiveVisionModel);
+}
+
+public sealed class AgentVisionOptions
+{
+    public bool Enabled { get; set; } = true;
+    /// <summary>Empty inherits Agent:BaseUrl.</summary>
+    public string BaseUrl { get; set; } = "";
+    /// <summary>Empty inherits Agent:ApiKey.</summary>
+    public string ApiKey { get; set; } = "";
+    /// <summary>Empty inherits Agent:Model (only useful when that model accepts images).</summary>
+    public string Model { get; set; } = "";
+    /// <summary>Per-request timeout for the vision call (0 inherits Agent:TimeoutSeconds).</summary>
+    public int TimeoutSeconds { get; set; } = 120;
+    /// <summary>Largest accepted reference image in bytes.</summary>
+    public int MaxImageBytes { get; set; } = 8 * 1024 * 1024;
 }

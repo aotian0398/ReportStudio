@@ -14,6 +14,7 @@ import ProjectsView from '../views/ProjectsView.vue'
 import ParametersView from '../views/ParametersView.vue'
 import SchedulesView from '../views/SchedulesView.vue'
 import AlertsView from '../views/AlertsView.vue'
+import MetricSnapshotsView from '../views/MetricSnapshotsView.vue'
 import GenerateView from '../views/GenerateView.vue'
 import HelpView from '../views/HelpView.vue'
 import DashboardsView from '../views/DashboardsView.vue'
@@ -39,6 +40,7 @@ const router = createRouter({
     { path: '/parameters', name: 'parameters', component: ParametersView, meta: { title: '参数', requiresAuth: true } },
     { path: '/schedules', name: 'schedules', component: SchedulesView, meta: { title: '定时任务', requiresAuth: true } },
     { path: '/alerts', name: 'alerts', component: AlertsView, meta: { title: '告警', requiresAuth: true } },
+    { path: '/metric-snapshots', name: 'metric-snapshots', component: MetricSnapshotsView, meta: { title: '指标快照', requiresAuth: true } },
     { path: '/datasources', name: 'datasources', component: DatasourcesView, meta: { title: '数据源', requiresAuth: true } },
     { path: '/metrics', name: 'metrics', component: MetricsView, meta: { title: '度量值', requiresAuth: true } },
     { path: '/tables', name: 'tables', component: TablesView, meta: { title: '表格', requiresAuth: true } },

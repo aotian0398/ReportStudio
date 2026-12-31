@@ -51,7 +51,8 @@ if (storageProvider is "postgres" or "postgresql")
             "Storage:Provider=postgres 需要配置 Storage:Postgres:ConnectionString（或 ConnectionStrings:ReportStudio）。");
 
     postgres = new PostgresDatabase(connectionString,
-        builder.Configuration.GetValue("Storage:Postgres:AutoMigrate", true));
+        builder.Configuration.GetValue("Storage:Postgres:AutoMigrate", true),
+        builder.Configuration.GetValue("Storage:Postgres:CommandTimeoutSeconds", 15));
     tenantRepository = new PostgresTenantRepository(postgres);
     platformUserRepository = new PostgresPlatformUserRepository(postgres);
 }
@@ -90,15 +91,21 @@ builder.Services.AddHostedService<CleanupService>();
 builder.Services.AddHostedService<QueueMonitorService>();
 builder.Services.AddHostedService<ReportStudio.Scheduling.ScheduleWorker>();
 builder.Services.AddHostedService<ReportStudio.Scheduling.AlertWorker>();
+builder.Services.AddHostedService<ReportStudio.Scheduling.MetricSnapshotWorker>();
 
-builder.Services.AddSingleton(new ReportStudio.Data.ExtractStoreOptions
+var extractOptions = new ReportStudio.Data.ExtractStoreOptions
 {
-    MaxBytesPerTenant = builder.Configuration.GetValue("Extracts:MaxBytesPerTenant", 0L)
-});
+    // 0 means unlimited for older configs; default to a sane per-tenant cap (2 GB) instead.
+    MaxBytesPerTenant = builder.Configuration.GetValue("Extracts:MaxBytesPerTenant", 2L * 1024 * 1024 * 1024),
+    TtlMinutes = Math.Max(0, builder.Configuration.GetValue("Extracts:TtlMinutes", 0))
+};
+builder.Services.AddSingleton(extractOptions);
 builder.Services.AddHostedService<ExtractPrewarmService>();
-// DuckDB execution limits / slow-query diagnostics (process-wide; defaults keep tests unchanged).
-ReportStudio.Data.DuckDbRuntime.MemoryLimitMb = builder.Configuration.GetValue("DuckDb:MemoryLimitMb", 0);
-ReportStudio.Data.DuckDbRuntime.QueryTimeoutSeconds = builder.Configuration.GetValue("DuckDb:QueryTimeoutSeconds", 0);
+builder.Services.AddSingleton<ExtractBuildQueue>();
+builder.Services.AddHostedService<ExtractBuildWorker>();
+// DuckDB execution limits / slow-query diagnostics (process-wide; tests do not run this host).
+ReportStudio.Data.DuckDbRuntime.MemoryLimitMb = builder.Configuration.GetValue("DuckDb:MemoryLimitMb", 512);
+ReportStudio.Data.DuckDbRuntime.QueryTimeoutSeconds = builder.Configuration.GetValue("DuckDb:QueryTimeoutSeconds", 60);
 ReportStudio.Data.DuckDbRuntime.SlowQueryThresholdMs = builder.Configuration.GetValue("DuckDb:SlowQueryThresholdMs", 0);
 ReportStudio.Data.DuckDbRuntime.TempDirectory = builder.Configuration["DuckDb:TempDirectory"];
 var slowQueryLog = builder.Configuration["DuckDb:SlowLogPath"];
@@ -117,6 +124,9 @@ builder.Services.AddScoped<ReportStudio.Notifications.NotificationService>();
 builder.Services.AddScoped<ReportStudio.Parameters.ParameterOptionsResolver>();
 builder.Services.AddScoped<DatabaseSourceReader>();
 builder.Services.AddScoped<MetricEngine>();
+builder.Services.AddScoped(sp => sp.GetRequiredService<TenantContext>().MetricSnapshots);
+builder.Services.AddScoped<MetricSnapshotService>();
+builder.Services.AddScoped<MetricHistoryService>();
 builder.Services.AddScoped<TableEngine>();
 builder.Services.AddScoped<DocxRenderer>();
 builder.Services.AddScoped<TemplateScanner>();
@@ -146,7 +156,39 @@ builder.Services.AddHttpClient("agent", client =>
 });
 builder.Services.AddScoped<IChatCompletionClient>(sp => new OpenAiCompatibleChatClient(
     sp.GetRequiredService<IHttpClientFactory>().CreateClient("agent"), agentOptions));
+// Separate (optional) vision model for reading reference images; empty Vision fields inherit the
+// main chat model / base URL / key, so a vision-capable chat model works without extra config.
+builder.Services.AddHttpClient("agent-vision", client =>
+{
+    client.Timeout = TimeSpan.FromSeconds(agentOptions.EffectiveVisionTimeoutSeconds);
+});
+builder.Services.AddScoped<AgentVisionClient>(sp =>
+{
+    var effective = new AgentOptions
+    {
+        Enabled = agentOptions.Enabled,
+        BaseUrl = agentOptions.EffectiveVisionBaseUrl,
+        ApiKey = agentOptions.EffectiveVisionApiKey,
+        Model = agentOptions.EffectiveVisionModel,
+        TimeoutSeconds = agentOptions.EffectiveVisionTimeoutSeconds,
+        Temperature = 0.1,
+        MaxTokens = agentOptions.MaxTokens,
+        Headers = agentOptions.Headers,
+        SessionHeaderName = ""
+    };
+    var client = new OpenAiCompatibleChatClient(
+        sp.GetRequiredService<IHttpClientFactory>().CreateClient("agent-vision"), effective);
+    return new AgentVisionClient(client, effective.Model, agentOptions.IsVisionConfigured);
+});
+builder.Services.AddScoped<AgentUploadStore>(sp =>
+    new AgentUploadStore(sp.GetRequiredService<TenantContext>().Paths.TempDir));
 builder.Services.AddScoped<AgentToolCatalog>();
+builder.Services.AddScoped<IAgentSkillStore>(sp =>
+{
+    var context = sp.GetRequiredService<TenantContext>();
+    var tenant = context.Tenant ?? throw new InvalidOperationException("租户上下文尚未绑定。");
+    return sp.GetRequiredService<TenantRegistry>().AgentSkillsFor(tenant.Id);
+});
 builder.Services.AddScoped<AgentRunner>();
 
 // ---------------------------------------------------------------- json / limits
@@ -215,6 +257,23 @@ builder.Services.AddRateLimiter(options =>
 });
 builder.Services.AddSingleton<HeavyRequestGate>();
 
+// A failing background service (for example a transient database timeout) must not stop the
+// web host. Each worker catches and retries its own errors; this is the last-resort guard.
+builder.Services.Configure<HostOptions>(options =>
+    options.BackgroundServiceExceptionBehavior = BackgroundServiceExceptionBehavior.Ignore);
+
+// Data source preview limits: never load a whole large table into memory just to show a page.
+var previewOptions = new PreviewOptions
+{
+    TimeoutSeconds = Math.Clamp(builder.Configuration.GetValue("Preview:TimeoutSeconds", 20), 1, 600),
+    MaxScanRows = Math.Clamp(builder.Configuration.GetValue("Preview:MaxScanRows", 50_000), 1, 5_000_000),
+    CommandTimeoutSeconds = Math.Clamp(builder.Configuration.GetValue("Database:CommandTimeoutSeconds", 60), 1, 600),
+    AutoBuildExtract = builder.Configuration.GetValue("Preview:AutoBuildExtract", true),
+    AutoBuildExtractMinRows = Math.Clamp(
+        builder.Configuration.GetValue("Preview:AutoBuildExtractMinRows", 5000), 0, 5_000_000)
+};
+builder.Services.AddSingleton(previewOptions);
+
 builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
     .AddCookie(options =>
     {
@@ -255,6 +314,7 @@ app.MapExtractApi();
 app.MapDiagnosticsApi();
 app.MapFolderApi();
 app.MapAlertApi();
+app.MapMetricSnapshotApi();
 app.MapAgentApi();
 app.MapGet("/api/health", (IJobQueue queue, RenderWorker worker) =>
 {

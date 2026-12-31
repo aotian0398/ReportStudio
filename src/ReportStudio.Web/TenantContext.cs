@@ -14,6 +14,7 @@ public sealed class TenantContext
     private ReportStore? _store;
     private JobStore? _jobs;
     private SnapshotStore? _snapshots;
+    private MetricSnapshotStore? _metricSnapshots;
     private IBlobStore? _blobs;
 
     public TenantContext(TenantRegistry registry) => _registry = registry;
@@ -28,6 +29,8 @@ public sealed class TenantContext
 
     public SnapshotStore Snapshots => _snapshots ?? throw new InvalidOperationException("租户上下文尚未绑定。");
 
+    public MetricSnapshotStore MetricSnapshots => _metricSnapshots ?? throw new InvalidOperationException("租户上下文尚未绑定。");
+
     public IBlobStore Blobs => _blobs ?? throw new InvalidOperationException("租户上下文尚未绑定。");
 
     public void Bind(Tenant tenant)
@@ -37,6 +40,7 @@ public sealed class TenantContext
         _store = _registry.StoreFor(tenant.Id);
         _jobs = _registry.JobsFor(tenant.Id);
         _snapshots = _registry.SnapshotsFor(tenant.Id);
+        _metricSnapshots = _registry.MetricSnapshotsFor(tenant.Id);
         _blobs = _registry.BlobsFor(tenant.Id);
     }
 }

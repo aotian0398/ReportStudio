@@ -1,7 +1,9 @@
+using System.Globalization;
 using System.Text;
 using System.Xml.Linq;
 using DocumentFormat.OpenXml;
 using DocumentFormat.OpenXml.Packaging;
+using DocumentFormat.OpenXml.Validation;
 using DocumentFormat.OpenXml.Wordprocessing;
 using ReportStudio.Data;
 using ReportStudio.Docx;
@@ -44,6 +46,80 @@ public class ChartUpdaterTests
     {
         var (_, _, _, warnings) = RenderChart("{{m:m_count}}", "General", "m_count");
         Assert.Contains(warnings, w => w.Contains("不是序列度量"));
+    }
+
+    [Fact]
+    public void Draft_builder_chart_directive_creates_a_native_chart_that_the_updater_fills()
+    {
+        using var env = new TestEnv();
+        var path = env.PathOf("draft-chart.docx");
+        var markdown = "# 月度报告\n\n{{chart:bar|m_by_cat|类别数量}}\n\n结尾段落";
+        File.WriteAllBytes(path, DocxDraftBuilder.Build("月度报告", markdown));
+
+        using (var document = WordprocessingDocument.Open(path, true))
+        {
+            Assert.Single(document.MainDocumentPart!.ChartParts);
+            var errors = new OpenXmlValidator(FileFormatVersions.Office2019).Validate(document).ToList();
+            Assert.Empty(errors);
+        }
+
+        var engine = new MetricEngine(env.Store, new XlsxService(env.Files));
+        var warnings = new List<string>();
+        using (var document = WordprocessingDocument.Open(path, true))
+        using (var db = new DuckDbSession())
+        {
+            var changed = ChartUpdater.Apply(document, env.Store, engine, db, null, warnings);
+            Assert.Equal(1, changed);
+        }
+        Assert.Empty(warnings);
+
+        using var read = WordprocessingDocument.Open(path, false);
+        var chart = read.MainDocumentPart!.ChartParts.Single();
+        using var chartStream = chart.GetStream(FileMode.Open, FileAccess.Read);
+        var xml = XDocument.Load(chartStream);
+        var values = xml.Descendants(C + "numCache").Descendants(C + "pt")
+            .Select(pt => double.Parse(pt.Element(C + "v")!.Value, CultureInfo.InvariantCulture))
+            .OrderBy(v => v)
+            .ToList();
+        Assert.Equal(new[] { 1d, 2d }, values);
+        Assert.Equal(new[] { "甲", "乙" }, xml.Descendants(C + "strCache").Descendants(C + "v")
+            .Select(v => v.Value).Where(v => v is "甲" or "乙").OrderBy(v => v).ToList());
+        Assert.Equal("按类别计数", xml.Descendants(C + "ser").First().Element(C + "tx")!.Descendants(C + "v").First().Value);
+    }
+
+    [Theory]
+    [InlineData("barh", "barChart")]
+    [InlineData("line", "lineChart")]
+    [InlineData("area", "areaChart")]
+    [InlineData("pie", "pieChart")]
+    [InlineData("doughnut", "doughnutChart")]
+    public void Draft_builder_supports_each_chart_type(string chartType, string expectedElement)
+    {
+        using var env = new TestEnv();
+        var path = env.PathOf($"draft-{chartType}.docx");
+        File.WriteAllBytes(path, DocxDraftBuilder.Build("图表", $"{{{{chart:{chartType}|m_by_cat|标题}}}}"));
+
+        using var document = WordprocessingDocument.Open(path, true);
+        Assert.Single(document.MainDocumentPart!.ChartParts);
+        Assert.Empty(new OpenXmlValidator(FileFormatVersions.Office2019).Validate(document));
+        using var stream = document.MainDocumentPart!.ChartParts.Single().GetStream(FileMode.Open, FileAccess.Read);
+        var xml = XDocument.Load(stream);
+        Assert.Contains(xml.Descendants(), element => element.Name.LocalName == expectedElement);
+    }
+
+    [Fact]
+    public void Draft_builder_multi_series_chart_creates_one_series_per_metric()
+    {
+        var bytes = DocxDraftBuilder.Build("趋势", "{{chart:line|m_by_cat,m_cat_plain|按类别}}");
+        using var stream = new MemoryStream(bytes);
+        using var document = WordprocessingDocument.Open(stream, false);
+        Assert.Empty(new OpenXmlValidator(FileFormatVersions.Office2019).Validate(document));
+        var chartStream = document.MainDocumentPart!.ChartParts.Single().GetStream(FileMode.Open, FileAccess.Read);
+        var xml = XDocument.Load(chartStream);
+        var names = xml.Descendants(C + "ser")
+            .Select(ser => ser.Element(C + "tx")!.Descendants(C + "v").First().Value)
+            .ToList();
+        Assert.Equal(new[] { "{{m:m_by_cat}}", "{{m:m_cat_plain}}" }, names);
     }
 
     /// <summary>Creates a docx with one chart part and runs the updater over it.</summary>

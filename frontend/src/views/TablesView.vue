@@ -112,6 +112,74 @@
           </div>
         </v-card-title>
         <v-card-text>
+          <div v-if="previewParamDefs.length" class="preview-param-row">
+            <div
+              v-for="(parameter, index) in previewParamDefs"
+              :key="parameter.id"
+              class="preview-param-item"
+              :class="{
+                dragging: dragParamIndex === index,
+                'drag-over': dragOverParamIndex === index && dragParamIndex !== null && dragParamIndex !== index,
+              }"
+              @dragover.prevent="onPreviewParamDragOver(index)"
+              @dragleave="onPreviewParamDragLeave(index, $event)"
+              @drop.prevent="dropPreviewParam(index, $event)"
+            >
+              <span
+                class="preview-param-handle"
+                draggable="true"
+                role="button"
+                tabindex="0"
+                :title="$t('拖拽调整顺序')"
+                :aria-label="$t('拖拽调整顺序')"
+                @dragstart="startPreviewParamDrag(index, $event)"
+                @dragend="endPreviewParamDrag"
+                @keydown.up.prevent="movePreviewParam(index, -1)"
+                @keydown.left.prevent="movePreviewParam(index, -1)"
+                @keydown.down.prevent="movePreviewParam(index, 1)"
+                @keydown.right.prevent="movePreviewParam(index, 1)"
+              >
+                <v-icon icon="mdi-drag-vertical" size="18" />
+              </span>
+              <v-switch
+                v-if="parameter.type === 'bool'"
+                :model-value="previewParams[parameter.name] === 'true'"
+                :label="parameter.name"
+                density="compact"
+                hide-details
+                color="primary"
+                @update:model-value="(value) => setPreviewScalar(parameter, value ? 'true' : 'false')"
+              />
+              <v-select
+                v-else-if="parameter.type === 'enum'"
+                :model-value="previewEnumValue(parameter)"
+                :items="enumOptions(parameter)"
+                item-title="title"
+                item-value="value"
+                :multiple="!!parameter.multiple"
+                chips
+                closable-chips
+                :label="$t('{name}（枚举）', { name: parameter.name })"
+                density="compact"
+                variant="outlined"
+                hide-details
+                style="max-width: 260px"
+                @update:model-value="(value) => setPreviewEnum(parameter, value)"
+              />
+              <v-text-field
+                v-else
+                :model-value="previewFieldValue(parameter)"
+                :label="parameter.optional ? $t('{name}（留空=全部）', { name: parameter.name }) : parameter.name"
+                :type="previewFieldType(parameter)"
+                density="compact"
+                variant="outlined"
+                hide-details
+                style="max-width: 200px"
+                @update:model-value="(value) => setPreviewScalar(parameter, value)"
+              />
+            </div>
+            <v-btn size="small" variant="tonal" :loading="previewLoading" @click="reloadPreview">{{ $t('应用参数') }}</v-btn>
+          </div>
           <v-progress-linear v-if="previewLoading" indeterminate color="primary" class="mb-4" />
           <v-alert v-else-if="previewError" type="error" variant="tonal">
             <div style="white-space: pre-wrap; word-break: break-word">{{ previewError }}</div>
@@ -160,8 +228,8 @@
         </v-card-text>
         <v-card-actions>
           <v-spacer />
-          <v-btn variant="outlined" prepend-icon="mdi-microsoft-excel" :loading="exporting" @click="exportPreview('xlsx')">{{ $t('导出 Excel') }}</v-btn>
-          <v-btn variant="outlined" prepend-icon="mdi-file-delimited-outline" :loading="exporting" @click="exportPreview('csv')">{{ $t('导出 CSV') }}</v-btn>
+          <v-btn variant="outlined" prepend-icon="mdi-microsoft-excel" :loading="exporting" :disabled="!previewData || previewLoading || !!previewError" @click="exportPreview('xlsx')">{{ $t('导出 Excel') }}</v-btn>
+          <v-btn variant="outlined" prepend-icon="mdi-file-delimited-outline" :loading="exporting" :disabled="!previewData || previewLoading || !!previewError" @click="exportPreview('csv')">{{ $t('导出 CSV') }}</v-btn>
           <v-btn variant="text" @click="previewOpen = false">{{ $t('关闭') }}</v-btn>
         </v-card-actions>
       </v-card>
@@ -745,11 +813,16 @@ import { foldersFor, inFolder, loadFolders, useFolderFilter } from '../lib/folde
 import FolderMoveDialog from '../components/FolderMoveDialog.vue'
 import ParamPicker from '../components/ParamPicker.vue'
 import { locale, t as tr } from '../i18n'
+import { ALL_VALUE, dateParamHasTime, dateParamInputValue, normalizeAllSelection, normalizeDateParamInput, parameterOptionTitle, withAllOption } from '../lib/parameters'
+import { collectDatasourceParameterRefs } from '../lib/datasourceParams'
+import { dependentParameterNames, expandReferencedParameterNames, sortParametersForCascade } from '../lib/parameterDeps'
+import { applyParameterOrder, loadParameterOrder, moveParameter, saveParameterOrder } from '../lib/paramOrder'
 
 const loading = ref(true)
 const error = ref('')
 const tables = ref<any[]>([])
 const allParameters = ref<any[]>([])
+const resolvedParameterDefaults = ref<Record<string, string>>({})
 const datasources = ref<any[]>([])
 const { projectFilter, projectOptions, projectChoices, setProjectNames, onProjectChange } = useProjectFilter()
 const { folderFilter } = useFolderFilter()
@@ -832,6 +905,18 @@ const previewTitle = ref('')
 const previewData = ref<any>(null)
 const previewPlan = ref<any>(null)
 const planLoading = ref(false)
+const previewParamDefs = ref<any[]>([])
+const previewParams = ref<Record<string, string>>({})
+/// Parameter values that produced the preview currently on screen; export and plan reuse exactly
+/// these so the downloaded file matches the displayed rows (even if a field was edited but not applied).
+const previewAppliedParams = ref<Record<string, string>>({})
+const previewOrderProject = ref('默认项目')
+const dragParamIndex = ref<number | null>(null)
+const dragOverParamIndex = ref<number | null>(null)
+const PREVIEW_PARAM_ORDER_PREFIX = 'rs:preview-param-order:tables:'
+const optionCache = new Map<string, string[]>()
+const optionRequestSeq = new Map<string, number>()
+let previewRequest = 0
 
 const form = ref<any>({
   id: '',
@@ -1027,6 +1112,7 @@ async function load() {
     tables.value = s.tables || []
     datasources.value = s.datasources || []
     allParameters.value = s.parameters || []
+    resolvedParameterDefaults.value = s.parameterDefaults || {}
     setProjectNames([
       ...(s.projects || []).map((project: any) => project?.name ?? project),
       ...(s.tables || []).map((table: any) => table.project || '默认项目'),
@@ -1411,7 +1497,7 @@ async function exportPreview(format: 'xlsx' | 'csv') {
       method: 'POST',
       credentials: 'include',
       headers: { 'Content-Type': 'application/json', 'Accept-Language': locale.value },
-      body: JSON.stringify({ table: previewTable.value, params: {}, format }),
+      body: JSON.stringify({ table: previewTable.value, params: { ...previewAppliedParams.value }, format }),
     })
     if (!res.ok) {
       let message = tr('导出失败: {status}', { status: res.status })
@@ -1450,18 +1536,278 @@ function planModeLabel(mode: string) {
   return tr('内存回退')
 }
 
-async function loadPlan() {
-  if (!previewTable.value) return
-  planLoading.value = true
+/// Finds the project parameters a table uses: placeholders in the table definition itself
+/// (SQL / expressions / filters), its datasources' SQL and parent chain, and nested table sources.
+function collectTableParameterRefs(target: any): Set<string> {
+  const out = new Set<string>()
+  const seenTables = new Set<string>()
+  const scanText = (value: string) => {
+    const re = /\{\{\s*p\s*:\s*([^}|]+?)\s*\}\}/g
+    let match: RegExpExecArray | null
+    while ((match = re.exec(value))) {
+      const name = String(match[1] || '').trim().toLowerCase()
+      if (name) out.add(name)
+    }
+  }
+  const scanObject = (value: any, depth = 0) => {
+    if (depth > 8 || value === null || value === undefined) return
+    if (typeof value === 'string') { scanText(value); return }
+    if (Array.isArray(value)) { for (const item of value) scanObject(item, depth + 1); return }
+    if (typeof value === 'object') { for (const item of Object.values(value)) scanObject(item, depth + 1) }
+  }
+  const findDatasource = (id: string) =>
+    (datasources.value || []).find((item: any) => String(item?.id || '').trim().toLowerCase() === String(id || '').trim().toLowerCase())
+  const findTable = (id: string) =>
+    (tables.value || []).find((item: any) => String(item?.id || '').trim().toLowerCase() === String(id || '').trim().toLowerCase())
+
+  const visitTable = (table: any) => {
+    if (!table || typeof table !== 'object') return
+    const id = String(table.id || '').trim().toLowerCase()
+    if (id) {
+      if (seenTables.has(id)) return
+      seenTables.add(id)
+    }
+    scanObject(table)
+    const dsIds = new Set<string>()
+    if ((table.sourceKind || 'datasource') !== 'table' && table.sourceId) dsIds.add(String(table.sourceId))
+    for (const sourceId of table.sourceIds || []) if (sourceId) dsIds.add(String(sourceId))
+    for (const join of table.joins || []) {
+      if ((join?.kind || 'datasource') !== 'table' && join?.sourceId) dsIds.add(String(join.sourceId))
+    }
+    for (const dsId of dsIds) {
+      const ds = findDatasource(dsId)
+      if (!ds) continue
+      for (const name of collectDatasourceParameterRefs(ds, findDatasource)) out.add(name)
+    }
+    if ((table.sourceKind || '') === 'table' && table.sourceId) visitTable(findTable(table.sourceId))
+    for (const join of table.joins || []) {
+      if ((join?.kind || '') === 'table' && join?.sourceId) visitTable(findTable(join.sourceId))
+    }
+  }
+  visitTable(target)
+  return out
+}
+
+async function resolvePreviewOptions(names?: string[]) {
+  const only = names && names.length ? new Set(names.map((name) => String(name).toLowerCase())) : null
+  const targets = previewParamDefs.value.filter((parameter: any) =>
+    parameter.type === 'enum' && parameter.optionsSource === 'datasource' &&
+    (!only || only.has(String(parameter.name || '').toLowerCase())))
+  if (!targets.length) return
+  const encoded = encodeURIComponent(JSON.stringify(previewParams.value))
+  await Promise.all(targets.map(async (parameter: any) => {
+    const seq = (optionRequestSeq.get(parameter.id) || 0) + 1
+    optionRequestSeq.set(parameter.id, seq)
+    try {
+      const res = await apiFetch<{ options: string[] }>(
+        `/api/parameters/${encodeURIComponent(parameter.id)}/options?values=${encoded}`,
+      )
+      if (optionRequestSeq.get(parameter.id) !== seq) return
+      parameter.options = res.options || []
+      optionCache.set(parameter.id, parameter.options)
+    } catch {
+      if (optionRequestSeq.get(parameter.id) !== seq) return
+      parameter.options = optionCache.get(parameter.id) || parameter.options || []
+    }
+  }))
+}
+
+function preparePreviewParams(project: string) {
+  previewOrderProject.value = project || '默认项目'
+  const usedNames = collectTableParameterRefs(previewTable.value)
+  const expandedNames = expandReferencedParameterNames(allParameters.value || [], usedNames)
+  previewParamDefs.value = sortParametersForCascade((allParameters.value || []).filter(
+    (parameter: any) =>
+      (parameter.project || '默认项目') === (project || '默认项目') &&
+      expandedNames.has(String(parameter.name || '').trim().toLowerCase()),
+  ))
+  previewParams.value = {}
+  for (const parameter of previewParamDefs.value) {
+    if (parameter.type === 'bool') {
+      previewParams.value[parameter.name] = parameter.defaultValue === 'true' ? 'true' : 'false'
+      continue
+    }
+    if (parameter.type === 'date') {
+      const resolved = resolvedParameterDefaults.value[String(parameter.id || '')]
+      previewParams.value[parameter.name] = String(resolved ?? parameter.defaultValue ?? '').trim()
+      continue
+    }
+    if (parameter.type === 'enum') {
+      const def = String(parameter.defaultValue || '').trim() || ALL_VALUE
+      if (parameter.multiple) {
+        let values = [def]
+        if (def.startsWith('[')) {
+          try {
+            const parsed = JSON.parse(def)
+            values = Array.isArray(parsed) ? parsed.map(String).filter(Boolean) : [def]
+          } catch {
+            values = [def]
+          }
+        }
+        previewParams.value[parameter.name] = JSON.stringify(values.length ? values : [ALL_VALUE])
+      } else {
+        previewParams.value[parameter.name] = def
+      }
+      continue
+    }
+    previewParams.value[parameter.name] = parameter.multiple
+      ? JSON.stringify(parameter.defaultValue ? [parameter.defaultValue] : [])
+      : (parameter.defaultValue || '')
+  }
+  applySavedPreviewParamOrder()
+}
+
+// ------------------------------------------------------------ preview parameter order
+
+function previewParamOrderKey() {
+  return PREVIEW_PARAM_ORDER_PREFIX + (previewOrderProject.value || '默认项目')
+}
+
+function applySavedPreviewParamOrder() {
+  const order = loadParameterOrder(previewParamOrderKey())
+  if (order.length) previewParamDefs.value = applyParameterOrder(previewParamDefs.value, order)
+}
+
+function persistPreviewParamOrder() {
+  saveParameterOrder(previewParamOrderKey(), previewParamDefs.value.map((parameter: any) => String(parameter.name || '')))
+}
+
+function reorderPreviewParam(from: number, to: number) {
+  const next = moveParameter(previewParamDefs.value, from, to)
+  if (next === previewParamDefs.value) return
+  previewParamDefs.value = next
+  persistPreviewParamOrder()
+}
+
+function startPreviewParamDrag(index: number, event: DragEvent) {
+  dragParamIndex.value = index
+  dragOverParamIndex.value = index
+  if (event.dataTransfer) {
+    event.dataTransfer.effectAllowed = 'move'
+    event.dataTransfer.setData('text/plain', String(index))
+    const handle = event.currentTarget as HTMLElement | null
+    if (handle?.parentElement && typeof event.dataTransfer.setDragImage === 'function') {
+      event.dataTransfer.setDragImage(handle.parentElement, 14, 18)
+    }
+  }
+}
+
+function onPreviewParamDragOver(index: number) {
+  if (dragParamIndex.value === null) return
+  dragOverParamIndex.value = index
+}
+
+function onPreviewParamDragLeave(index: number, event?: DragEvent) {
+  if (dragOverParamIndex.value !== index) return
+  const next = event?.relatedTarget as Node | null
+  const current = event?.currentTarget as HTMLElement | null
+  if (next && current?.contains(next)) return
+  dragOverParamIndex.value = null
+}
+
+function endPreviewParamDrag() {
+  dragParamIndex.value = null
+  dragOverParamIndex.value = null
+}
+
+function dropPreviewParam(index: number, event?: DragEvent) {
+  const raw = dragParamIndex.value ?? Number(event?.dataTransfer?.getData('text/plain'))
+  endPreviewParamDrag()
+  if (!Number.isInteger(raw) || raw < 0 || raw === index) return
+  reorderPreviewParam(raw, index)
+}
+
+function movePreviewParam(index: number, delta: number) {
+  reorderPreviewParam(index, index + delta)
+}
+
+function previewEnumValue(parameter: any) {
+  const raw = String(previewParams.value[parameter.name] ?? '').trim()
+  if (!parameter.multiple) return raw || ALL_VALUE
+  if (!raw || raw === ALL_VALUE) return [ALL_VALUE]
   try {
-    previewPlan.value = await apiFetch<any>('/api/tables/plan', {
+    const parsed = JSON.parse(raw)
+    if (Array.isArray(parsed)) {
+      const values = parsed.map((item: any) => String(item ?? '').trim()).filter(Boolean)
+      return values.length ? values : [ALL_VALUE]
+    }
+  } catch {
+    // fall through to a plain value
+  }
+  return [raw]
+}
+
+function setPreviewEnum(parameter: any, value: any) {
+  if (Array.isArray(value)) {
+    const previousRaw = previewEnumValue(parameter)
+    const previous = Array.isArray(previousRaw) ? previousRaw : [String(previousRaw ?? '')]
+    const next = normalizeAllSelection(value.map((item) => String(item ?? '')), previous)
+    previewParams.value[parameter.name] = JSON.stringify(next)
+  } else {
+    previewParams.value[parameter.name] = String(value ?? '').trim() || ALL_VALUE
+  }
+  void cascadePreviewOptions(parameter.name)
+}
+
+function setPreviewScalar(parameter: any, value: unknown) {
+  const text = parameter.type === 'date' ? normalizeDateParamInput(value) : String(value ?? '')
+  previewParams.value[parameter.name] = text
+  void cascadePreviewOptions(parameter.name)
+}
+
+function previewFieldType(parameter: any) {
+  if (parameter.type === 'number') return 'number'
+  if (parameter.type !== 'date') return 'text'
+  return dateParamHasTime(previewParams.value[parameter.name]) ? 'datetime-local' : 'date'
+}
+
+function previewFieldValue(parameter: any) {
+  const value = previewParams.value[parameter.name]
+  return parameter.type === 'date' ? dateParamInputValue(value) : value
+}
+
+async function cascadePreviewOptions(changedName: string) {
+  const dependents = dependentParameterNames(allParameters.value || [], changedName)
+  if (!dependents.length) return
+  const touched: string[] = []
+  for (const dep of dependents) {
+    const parameter = previewParamDefs.value.find(
+      (item: any) => String(item.name || '').trim().toLowerCase() === dep,
+    )
+    if (!parameter) continue
+    if (parameter.type === 'enum') {
+      previewParams.value[parameter.name] = parameter.multiple ? JSON.stringify([ALL_VALUE]) : ALL_VALUE
+    }
+    touched.push(parameter.name)
+  }
+  if (!touched.length) return
+  await resolvePreviewOptions(touched)
+}
+
+function enumOptions(parameter: any) {
+  return withAllOption(parameter.options || []).map((option: string) => ({ title: parameterOptionTitle(option), value: option }))
+}
+
+async function reloadPreview() {
+  if (!previewTable.value) return
+  const request = ++previewRequest
+  previewLoading.value = true
+  previewError.value = ''
+  previewPlan.value = null
+  const applied = { ...previewParams.value }
+  try {
+    const res = await apiFetch<any>('/api/tables/test', {
       method: 'POST',
-      body: JSON.stringify({ table: previewTable.value, params: {} }),
+      body: JSON.stringify({ table: previewTable.value, params: applied }),
     })
+    if (request !== previewRequest) return
+    previewData.value = res
+    previewAppliedParams.value = applied
   } catch (e: any) {
-    previewPlan.value = { mode: 'legacy-memory', summary: e?.message || tr('执行计划查询失败'), notes: [] }
+    if (request !== previewRequest) return
+    previewError.value = e?.message || tr('预览失败')
   } finally {
-    planLoading.value = false
+    if (request === previewRequest) previewLoading.value = false
   }
 }
 
@@ -1469,20 +1815,27 @@ async function preview(t: any) {
   previewTable.value = t
   previewTitle.value = t && typeof t === 'object' ? t.name || t.id || tr('表格') : String(t || tr('表格'))
   previewOpen.value = true
-  previewLoading.value = true
   previewError.value = ''
   previewData.value = null
   previewPlan.value = null
+  previewAppliedParams.value = {}
+  preparePreviewParams(t?.project || '默认项目')
+  void resolvePreviewOptions()
+  await reloadPreview()
+}
+
+async function loadPlan() {
+  if (!previewTable.value) return
+  planLoading.value = true
   try {
-    const res = await apiFetch<any>('/api/tables/test', {
+    previewPlan.value = await apiFetch<any>('/api/tables/plan', {
       method: 'POST',
-      body: JSON.stringify({ table: t, params: {} }),
+      body: JSON.stringify({ table: previewTable.value, params: { ...previewAppliedParams.value } }),
     })
-    previewData.value = res
   } catch (e: any) {
-    previewError.value = e?.message || tr('预览失败')
+    previewPlan.value = { mode: 'legacy-memory', summary: e?.message || tr('执行计划查询失败'), notes: [] }
   } finally {
-    previewLoading.value = false
+    planLoading.value = false
   }
 }
 
@@ -1522,5 +1875,56 @@ onMounted(load)
   border: 1px solid rgba(var(--rs-black-rgb), 0.15);
   margin-right: 8px;
   vertical-align: -2px;
+}
+
+.preview-param-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+
+.preview-param-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 1px 4px 1px 2px;
+  border: 1px dashed transparent;
+  border-radius: 8px;
+  transition: border-color 0.12s ease, background 0.12s ease, opacity 0.12s ease;
+}
+
+.preview-param-item.dragging {
+  opacity: 0.4;
+}
+
+.preview-param-item.drag-over {
+  border-color: var(--rs-primary);
+  background: var(--rs-primary-lighter);
+}
+
+.preview-param-handle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 22px;
+  height: 36px;
+  border-radius: 4px;
+  color: var(--rs-text-secondary);
+  cursor: grab;
+  user-select: none;
+}
+
+.preview-param-handle:hover,
+.preview-param-handle:focus-visible {
+  color: var(--rs-primary);
+  background: var(--rs-primary-light);
+  outline: none;
+}
+
+.preview-param-handle:active {
+  cursor: grabbing;
 }
 </style>

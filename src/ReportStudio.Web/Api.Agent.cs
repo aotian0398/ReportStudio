@@ -1,4 +1,7 @@
+using System.Text.Json;
+using System.Text.RegularExpressions;
 using ReportStudio.Agent;
+using ReportStudio.Data;
 using ReportStudio.Localization;
 using ReportStudio.Security;
 using ReportStudio.Tenancy;
@@ -13,6 +16,33 @@ public sealed class AgentChatRequest
 
     /// <summary>Stable id for one browser conversation (sent as the provider session header).</summary>
     public string? SessionId { get; set; }
+
+    /// <summary>Optional reference images attached to this turn (upload ids from POST /api/agent/uploads).</summary>
+    public List<AgentAttachment>? Attachments { get; set; }
+}
+
+/// <summary>One uploaded reference image attached to a chat turn.</summary>
+public sealed class AgentAttachment
+{
+    public string? UploadId { get; set; }
+    public string? Name { get; set; }
+}
+
+public sealed class AgentSkillRequest
+{
+    public string? Id { get; set; }
+    public string? Name { get; set; }
+    public string? Project { get; set; }
+    public string? Content { get; set; }
+    public bool? Enabled { get; set; }
+}
+
+/// <summary>Downloads an AI query result card's columns/rows as xlsx or csv.</summary>
+public sealed class AgentExportRequest
+{
+    public string? Format { get; set; }
+    public string? FileName { get; set; }
+    public JsonElement? Data { get; set; }
 }
 
 /// <summary>
@@ -34,8 +64,75 @@ public static class AgentApi
             maxSteps = Math.Clamp(options.MaxSteps, 1, 12),
             apiKeyConfigured = !string.IsNullOrWhiteSpace(options.ApiKey),
             maxStoredTurns = Math.Clamp(options.MaxStoredTurns, 0, 200),
-            historyEnabled = options.MaxStoredTurns > 0
+            historyEnabled = options.MaxStoredTurns > 0,
+            outputSql = options.OutputSql,
+            visionConfigured = options.IsVisionConfigured,
+            visionModel = options.IsVisionConfigured ? options.EffectiveVisionModel : "",
+            visionMaxImageBytes = Math.Clamp(options.Vision.MaxImageBytes, 1_000_000, 20_000_000)
         }));
+
+        // Export a query result card (columns + rows already returned to the caller) as xlsx / csv.
+        // The endpoint does not read any server-side data; it only formats the posted card payload.
+        api.MapPost("/export", (AgentExportRequest request) =>
+        {
+            var format = (request.Format ?? "").Trim().ToLowerInvariant();
+            string contentType;
+            string extension;
+            if (format is "xlsx" or "excel")
+            {
+                format = "xlsx";
+                contentType = TableExporter.XlsxContentType;
+                extension = ".xlsx";
+            }
+            else if (format == "csv")
+            {
+                contentType = TableExporter.CsvContentType;
+                extension = ".csv";
+            }
+            else
+            {
+                return Results.BadRequest(new { error = Loc.T("导出格式只支持 xlsx / csv") });
+            }
+
+            if (!AgentDataExport.TryBuildTable(request.Data, request.FileName, out var table, out var error))
+                return Results.BadRequest(new { error });
+
+            var displayName = string.IsNullOrWhiteSpace(request.FileName) ? Loc.T("AI 查询结果") : request.FileName.Trim();
+            var bytes = format == "csv"
+                ? TableExporter.ToCsv(table)
+                : TableExporter.ToXlsx(table, table.Name);
+            return Results.File(bytes, contentType, ApiEndpoints.SafeFileName(displayName) + extension);
+        });
+
+        // Upload a reference image (dashboard screenshot / Figma PNG export) for one conversation
+        // turn. Stored only in the tenant temp directory with a 24h retention, never in a report.
+        api.MapPost("/uploads", async (HttpRequest request, TenantContext context, AgentOptions options) =>
+        {
+            if (!options.Enabled)
+                return Results.Json(new { error = Loc.T("AI 助手已关闭。") }, statusCode: StatusCodes.Status503ServiceUnavailable);
+            if (!request.HasFormContentType) return Results.BadRequest(new { error = Loc.T("需要上传图片文件") });
+            var form = await request.ReadFormAsync();
+            var file = form.Files.GetFile("file");
+            if (file is null || file.Length == 0) return Results.BadRequest(new { error = Loc.T("图片为空") });
+            var maxBytes = Math.Clamp(options.Vision.MaxImageBytes, 1_000_000, 20_000_000);
+            if (file.Length > maxBytes)
+                return Results.BadRequest(new { error = Loc.T("图片不能超过 {0} MB", maxBytes / 1024 / 1024) });
+
+            var ext = Path.GetExtension(file.FileName).ToLowerInvariant();
+            if (ext is not (".png" or ".jpg" or ".jpeg" or ".webp"))
+                return Results.BadRequest(new { error = Loc.T("支持 PNG / JPG / WEBP 图片") });
+            using var buffer = new MemoryStream();
+            await file.CopyToAsync(buffer);
+            var bytes = buffer.ToArray();
+            if (!AgentUploadStore.LooksLikeImage(bytes.AsSpan(0, Math.Min(bytes.Length, 12))))
+                return Results.BadRequest(new { error = Loc.T("文件内容不是有效图片") });
+
+            var store = new AgentUploadStore(context.Paths.TempDir);
+            var saved = store.Save(bytes, ext);
+            var name = Path.GetFileName(file.FileName);
+            if (name.Length > 120) name = name[..120];
+            return Results.Ok(new { uploadId = saved.UploadId, name, size = bytes.Length });
+        });
 
         api.MapPost("/chat", async (AgentChatRequest request, AgentRunner runner, AgentOptions options,
             TenantContext context, TenantRegistry tenants, RowSecurityContext security,
@@ -51,6 +148,32 @@ public static class AgentApi
             var prompt = (request.Prompt ?? "").Trim();
             if (prompt.Length == 0) return Results.BadRequest(new { error = Loc.T("请输入问题") });
             if (prompt.Length > 8000) return Results.BadRequest(new { error = Loc.T("问题过长（最多 8000 字符）") });
+
+            // Reference images attached to this turn: validated against the short-lived upload
+            // store and announced to the model as an attachment note (the image itself goes to the
+            // vision model through create_dashboard_from_image, not to the text chat model).
+            var effectivePrompt = prompt;
+            var attachments = (request.Attachments ?? new List<AgentAttachment>())
+                .Where(item => item is not null && !string.IsNullOrWhiteSpace(item.UploadId))
+                .Take(4)
+                .ToList();
+            if (attachments.Count > 0)
+            {
+                var uploads = new AgentUploadStore(context.Paths.TempDir);
+                var lines = new List<string>();
+                foreach (var attachment in attachments)
+                {
+                    var uploadId = (attachment.UploadId ?? "").Trim();
+                    if (uploads.FindImage(uploadId) is null) continue;
+                    var name = (attachment.Name ?? "").Trim().Replace("\r", " ").Replace("\n", " ");
+                    if (name.Length > 120) name = name[..120];
+                    lines.Add($"- uploadId={uploadId} name={(name.Length > 0 ? name : "image")}");
+                }
+                if (lines.Count == 0)
+                    return Results.BadRequest(new { error = Loc.T("图片附件不存在或已过期，请重新上传") });
+                effectivePrompt = prompt + "\n\n[用户附带了参考图片，可用 create_dashboard_from_image 按图片生成看板草稿]\n" +
+                                  string.Join("\n", lines);
+            }
 
             var history = (request.History ?? new List<AgentHistoryItem>())
                 .Where(item => item is not null && !string.IsNullOrWhiteSpace(item.Content) &&
@@ -76,7 +199,7 @@ public static class AgentApi
 
             try
             {
-                var result = await runner.RunAsync(prompt, history, project.Length > 0 ? project : null,
+                var result = await runner.RunAsync(effectivePrompt, history, project.Length > 0 ? project : null,
                     sessionId, cancellationToken);
                 // Save one completed exchange for the signed-in platform account (per tenant).
                 // Programmatic callers that do not send a sessionId stay stateless.
@@ -120,6 +243,93 @@ public static class AgentApi
             }
         }).RequireRateLimiting("agent");
 
+        // ------------------------------------------------------------ skills (business terminology)
+        // Workspace-configured skills are injected into the system prompt of every chat turn.
+        // Every tenant member can read them (the assistant uses them); only tenant owners /
+        // platform admins may change what is injected into the prompt.
+
+        api.MapGet("/skills", (TenantContext context, TenantRegistry tenants, RowSecurityContext security,
+            HttpContext http) =>
+        {
+            var tenant = context.Tenant;
+            if (tenant is null)
+                return Results.Json(new { error = Loc.T("未绑定租户") }, statusCode: StatusCodes.Status401Unauthorized);
+            var items = tenants.AgentSkillsFor(tenant.Id).List()
+                .OrderByDescending(item => item.UpdatedAt)
+                .ThenBy(item => item.Name, StringComparer.CurrentCultureIgnoreCase)
+                .ToList();
+            var role = string.IsNullOrWhiteSpace(security.UserId) ? null : tenants.RoleOf(tenant.Id, security.UserId!);
+            return Results.Ok(new { items, canManage = TenantAccess.CanManage(http, role) });
+        });
+
+        api.MapPost("/skills", (AgentSkillRequest request, TenantContext context, TenantRegistry tenants,
+            RowSecurityContext security, HttpContext http, ILoggerFactory loggerFactory) =>
+        {
+            var denied = EnsureCanManageSkills(context, tenants, security, http);
+            if (denied is not null) return denied;
+
+            var name = (request.Name ?? "").Trim();
+            if (name.Length == 0) return Results.BadRequest(new { error = Loc.T("请填写技能名称") });
+            if (name.Length > 80) return Results.BadRequest(new { error = Loc.T("技能名称最多 80 个字符") });
+            if (name.Any(char.IsControl)) return Results.BadRequest(new { error = Loc.T("技能名称不能包含控制字符") });
+
+            var content = (request.Content ?? "").Trim();
+            if (content.Length == 0) return Results.BadRequest(new { error = Loc.T("请填写业务术语或技能说明") });
+            if (content.Length > 8000) return Results.BadRequest(new { error = Loc.T("技能说明最多 8000 个字符") });
+
+            var project = (request.Project ?? "").Trim();
+            if (project.Length > 100) return Results.BadRequest(new { error = Loc.T("项目名称最多 100 个字符") });
+
+            var id = (request.Id ?? "").Trim();
+            if (id.Length == 0) id = "sk_" + Guid.NewGuid().ToString("N")[..10];
+            else if (!Regex.IsMatch(id, "^[A-Za-z0-9_-]{1,64}$"))
+                return Results.BadRequest(new { error = Loc.T("技能 ID 只能包含字母、数字、下划线和连字符，最多 64 个字符") });
+
+            var store = tenants.AgentSkillsFor(context.Tenant!.Id);
+            var all = store.List();
+            var existing = all.FirstOrDefault(item => string.Equals(item.Id, id, StringComparison.OrdinalIgnoreCase));
+            if (existing is null && all.Count >= 50)
+                return Results.BadRequest(new { error = Loc.T("技能最多 50 个") });
+            if (all.Any(item => !string.Equals(item.Id, id, StringComparison.OrdinalIgnoreCase) &&
+                                string.Equals((item.Name ?? "").Trim(), name, StringComparison.OrdinalIgnoreCase) &&
+                                string.Equals((item.Project ?? "").Trim(), project, StringComparison.OrdinalIgnoreCase)))
+                return Results.BadRequest(new { error = Loc.T("该范围内已存在同名技能「{0}」", name) });
+
+            var now = DateTime.Now;
+            var skill = new AgentSkill
+            {
+                Id = existing?.Id ?? id,
+                Name = name,
+                Project = project,
+                Content = content,
+                Enabled = request.Enabled ?? existing?.Enabled ?? true,
+                CreatedAt = existing?.CreatedAt ?? now,
+                UpdatedAt = now
+            };
+            try
+            {
+                store.Save(skill);
+            }
+            catch (Exception ex)
+            {
+                loggerFactory.CreateLogger("ReportStudio.Agent.AgentApi").LogError(ex, "Saving agent skill failed");
+                return Results.Json(new { error = Loc.T("保存技能失败") },
+                    statusCode: StatusCodes.Status500InternalServerError);
+            }
+            return Results.Ok(skill);
+        });
+
+        api.MapDelete("/skills/{id}", (string id, TenantContext context, TenantRegistry tenants,
+            RowSecurityContext security, HttpContext http) =>
+        {
+            var denied = EnsureCanManageSkills(context, tenants, security, http);
+            if (denied is not null) return denied;
+            var removed = tenants.AgentSkillsFor(context.Tenant!.Id).Delete(id.Trim());
+            return removed
+                ? Results.Ok(new { deleted = true })
+                : Results.NotFound(new { error = Loc.T("技能不存在") });
+        });
+
         // The signed-in account's current AI conversation in this tenant. Loaded when the
         // assistant page opens; trimmed to the configured number of turns.
         api.MapGet("/history", (TenantContext context, TenantRegistry tenants, RowSecurityContext security,
@@ -134,6 +344,8 @@ public static class AgentApi
             {
                 conversation = tenants.AgentConversationsFor(context.Tenant!.Id).Load(security.UserId!);
                 conversation?.Trim(maxTurns);
+                // Older history may still contain SQL saved while output was enabled.
+                if (!options.OutputSql && conversation is not null) AgentSqlOutput.Redact(conversation);
             }
             return Results.Ok(new
             {
@@ -153,5 +365,17 @@ public static class AgentApi
             tenants.AgentConversationsFor(context.Tenant!.Id).Delete(security.UserId!);
             return Results.Ok(new { cleared = true });
         });
+    }
+
+    private static IResult? EnsureCanManageSkills(TenantContext context, TenantRegistry tenants,
+        RowSecurityContext security, HttpContext http)
+    {
+        var tenant = context.Tenant;
+        if (tenant is null)
+            return Results.Json(new { error = Loc.T("未绑定租户") }, statusCode: StatusCodes.Status401Unauthorized);
+        var role = string.IsNullOrWhiteSpace(security.UserId) ? null : tenants.RoleOf(tenant.Id, security.UserId!);
+        if (TenantAccess.CanManage(http, role)) return null;
+        return Results.Json(new { error = Loc.T("需要租户所有者或平台管理员权限") },
+            statusCode: StatusCodes.Status403Forbidden);
     }
 }

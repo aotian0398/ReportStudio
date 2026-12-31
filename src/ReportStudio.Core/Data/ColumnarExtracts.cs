@@ -11,6 +11,9 @@ public sealed class ExtractStoreOptions
 {
     /// <summary>0 or negative disables the disk quota.</summary>
     public long MaxBytesPerTenant { get; set; }
+
+    /// <summary>0 or negative means extracts never expire; otherwise older extracts are stale.</summary>
+    public int TtlMinutes { get; set; }
 }
 
 /// <summary>Metadata for one persisted columnar extract (a ZSTD-compressed Parquet file).</summary>
@@ -24,6 +27,8 @@ public sealed class ColumnarExtractInfo
     public int RowCount { get; set; }
     public long Bytes { get; set; }
     public DateTime CreatedAt { get; set; }
+    /// <summary>Last time rows were written (incremental appends update this, CreatedAt stays).</summary>
+    public DateTime UpdatedAt { get; set; }
     public List<ColumnInfo> Columns { get; set; } = new();
 
     /// <summary>When non-empty this extract is append-only incremental, partitioned into multiple Parquet parts.</summary>
@@ -50,14 +55,31 @@ public sealed class ColumnarExtractStore
 
     private readonly string? _directory;
     private readonly long _maxBytes;
+    private readonly TimeSpan? _ttl;
 
-    public ColumnarExtractStore(string? directory, long maxBytes = 0)
+    public ColumnarExtractStore(string? directory, long maxBytes = 0, int ttlMinutes = 0)
     {
         _directory = string.IsNullOrWhiteSpace(directory) ? null : Path.GetFullPath(directory);
         _maxBytes = Math.Max(0, maxBytes);
+        _ttl = ttlMinutes > 0 ? TimeSpan.FromMinutes(ttlMinutes) : null;
     }
 
     public long MaxBytes => _maxBytes;
+
+    public TimeSpan? TimeToLive => _ttl;
+
+    /// <summary>Whether the extract is still within its configured TTL (no TTL means always fresh).</summary>
+    public bool IsFresh(ColumnarExtractInfo? info)
+    {
+        if (info is null) return false;
+        if (_ttl is null) return true;
+        var updated = info.UpdatedAt == default ? info.CreatedAt : info.UpdatedAt;
+        return DateTime.Now - updated <= _ttl.Value;
+    }
+
+    /// <summary>When the extract was last written (uses CreatedAt for metadata written before UpdatedAt existed).</summary>
+    public static DateTime LastUpdated(ColumnarExtractInfo info) =>
+        info.UpdatedAt == default ? info.CreatedAt : info.UpdatedAt;
 
     public bool Enabled => _directory is not null;
     public string? DirectoryPath => _directory;
@@ -155,7 +177,7 @@ public sealed class ColumnarExtractStore
     }
 
     public ColumnarExtractInfo GetOrCreate(string key, Func<string, (List<ColumnInfo> Columns, int RowCount)> write,
-        string? sourceId = null, string? sourceName = null, string? project = null)
+        string? sourceId = null, string? sourceName = null, string? project = null, bool force = false)
     {
         if (!Enabled) throw new InvalidOperationException("列式抽取目录未配置。");
         Directory.CreateDirectory(_directory!);
@@ -164,7 +186,7 @@ public sealed class ColumnarExtractStore
         var gate = Gates.GetOrAdd(Path.Combine(_directory!, key), _ => new object());
         lock (gate)
         {
-            var existing = TryGet(key);
+            var existing = force ? null : TryGet(key);
             if (existing is not null) return existing;
 
             var tempParquet = Path.Combine(tempDir, $"{key}-{Guid.NewGuid():N}.parquet");
@@ -188,6 +210,7 @@ public sealed class ColumnarExtractStore
                 var finalParquet = Path.Combine(_directory!, key + ".parquet");
                 File.Move(tempParquet, finalParquet, overwrite: true);
 
+                var now = DateTime.Now;
                 var info = new ColumnarExtractInfo
                 {
                     Key = key,
@@ -197,7 +220,8 @@ public sealed class ColumnarExtractStore
                     FilePath = finalParquet,
                     RowCount = rowCount,
                     Bytes = new FileInfo(finalParquet).Length,
-                    CreatedAt = DateTime.Now,
+                    CreatedAt = now,
+                    UpdatedAt = now,
                     Columns = columns.Select(column => new ColumnInfo
                     {
                         Name = column.Name,
@@ -276,6 +300,7 @@ public sealed class ColumnarExtractStore
                         RowCount = existing.RowCount + rowCount,
                         Bytes = existing.Bytes + new FileInfo(finalPart).Length,
                         CreatedAt = existing.CreatedAt,
+                        UpdatedAt = DateTime.Now,
                         Columns = existing.Columns,
                         IncrementalColumn = incrementalColumn,
                         Watermark = maxValue,
@@ -293,6 +318,7 @@ public sealed class ColumnarExtractStore
                 Directory.CreateDirectory(directory);
                 var firstPart = "part-000001.parquet";
                 File.Move(tempParquet, Path.Combine(directory, firstPart), overwrite: true);
+                var now = DateTime.Now;
                 var info = new ColumnarExtractInfo
                 {
                     Key = key,
@@ -302,7 +328,8 @@ public sealed class ColumnarExtractStore
                     FilePath = Path.Combine(directory, "part-*.parquet"),
                     RowCount = rowCount,
                     Bytes = new FileInfo(Path.Combine(directory, firstPart)).Length,
-                    CreatedAt = DateTime.Now,
+                    CreatedAt = now,
+                    UpdatedAt = now,
                     Columns = columns.Select(column => new ColumnInfo
                     {
                         Name = column.Name,

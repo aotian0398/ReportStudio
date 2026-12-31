@@ -16,6 +16,7 @@ public enum DefinitionKind
     Parameter,
     Schedule,
     Alert,
+    MetricSnapshotSchedule,
     DatabaseConnection
 }
 

@@ -25,6 +25,7 @@ public sealed class TenantRegistry
     private readonly Dictionary<string, ReportStore> _stores = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, JobStore> _jobs = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, SnapshotStore> _snapshots = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, MetricSnapshotStore> _metricSnapshots = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>JSON-backed registry rooted at <paramref name="dataRoot"/> (default backend).</summary>
     public TenantRegistry(string dataRoot) : this(dataRoot, null, null)
@@ -134,6 +135,9 @@ public sealed class TenantRegistry
     /// <summary>Per-account AI assistant conversation history of one tenant.</summary>
     public IAgentConversationStore AgentConversationsFor(string tenantId) => _storage.CreateAgentConversations(tenantId);
 
+    /// <summary>Workspace AI skills (business terminology) of one tenant.</summary>
+    public IAgentSkillStore AgentSkillsFor(string tenantId) => _storage.CreateAgentSkills(tenantId);
+
     public SnapshotStore SnapshotsFor(string tenantId)
     {
         lock (_gate)
@@ -141,6 +145,18 @@ public sealed class TenantRegistry
             if (_snapshots.TryGetValue(tenantId, out var existing)) return existing;
             var store = _storage.CreateSnapshots(tenantId);
             _snapshots[tenantId] = store;
+            return store;
+        }
+    }
+
+    /// <summary>Per-tenant metric snapshots (manual and scheduled captures of project metric sets).</summary>
+    public MetricSnapshotStore MetricSnapshotsFor(string tenantId)
+    {
+        lock (_gate)
+        {
+            if (_metricSnapshots.TryGetValue(tenantId, out var existing)) return existing;
+            var store = _storage.CreateMetricSnapshots(tenantId);
+            _metricSnapshots[tenantId] = store;
             return store;
         }
     }

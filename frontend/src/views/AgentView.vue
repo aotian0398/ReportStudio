@@ -11,6 +11,9 @@
         <v-chip v-if="status?.configured && status.model" size="small" variant="tonal" color="primary">
           {{ status.model }}
         </v-chip>
+        <v-btn variant="outlined" prepend-icon="mdi-lightbulb-on-outline" @click="openSkills">
+          {{ $t('技能库') }}
+        </v-btn>
         <v-btn
           variant="outlined"
           prepend-icon="mdi-delete-sweep-outline"
@@ -33,6 +36,38 @@
       </div>
     </v-alert>
     <v-alert v-if="historyError" type="warning" variant="tonal" class="mb-4">{{ historyError }}</v-alert>
+
+    <div class="agent-context">
+      <v-select
+        v-model="projectFilter"
+        :items="projectOptions"
+        :item-title="projectFilterTitle"
+        :label="$t('当前项目')"
+        density="compact"
+        variant="outlined"
+        hide-details
+        prepend-inner-icon="mdi-folder-outline"
+        class="agent-project-select"
+        @update:model-value="onProjectChange"
+      />
+      <span class="text-caption rs-muted">
+        {{
+          projectFilter === ALL_PROJECTS
+            ? $t('未限定项目：助手会按问题中提到的项目名筛选。')
+            : $t('助手会优先使用该项目的数据源、度量值与表格。')
+        }}
+      </span>
+      <v-switch
+        v-if="sqlOutputAllowed"
+        v-model="showSql"
+        :label="$t('显示 SQL')"
+        color="primary"
+        density="compact"
+        hide-details
+        class="agent-sql-toggle"
+        @update:model-value="persistShowSql"
+      />
+    </div>
 
     <v-card variant="outlined" class="agent-card">
       <div ref="scrollEl" class="agent-scroll">
@@ -73,6 +108,12 @@
           <div class="agent-bubble">
             <template v-if="msg.role === 'user'">
               <div class="agent-user-text">{{ msg.content }}</div>
+              <div v-if="msg.attachments?.length" class="agent-user-attachments">
+                <span v-for="(att, attIndex) in msg.attachments" :key="attIndex" class="agent-user-attachment">
+                  <v-icon icon="mdi-image-outline" size="14" />
+                  {{ att.name }}
+                </span>
+              </div>
             </template>
             <template v-else>
               <div v-if="msg.pending" class="agent-thinking">
@@ -98,10 +139,10 @@
                   </summary>
                   <div class="agent-step-body">
                     <div class="agent-step-label">{{ $t('参数') }}</div>
-                    <pre>{{ pretty(step.arguments) }}</pre>
+                    <pre>{{ prettyStep(step.arguments) }}</pre>
                     <template v-if="step.result !== undefined && step.result !== null">
                       <div class="agent-step-label">{{ $t('结果') }}</div>
-                      <pre>{{ pretty(step.result) }}</pre>
+                      <pre>{{ prettyStep(step.result) }}</pre>
                     </template>
                   </div>
                 </details>
@@ -117,6 +158,30 @@
                     </v-chip>
                   </div>
                   <div v-if="artifact.summary" class="artifact-summary">{{ artifact.summary }}</div>
+                  <div v-if="artifact.data?.definitionKind === 'dashboard'" class="draft-layout-preview">
+                    <div class="draft-layout-title">{{ $t('布局预览（起始画布，按当前坐标）') }}</div>
+                    <svg
+                      class="draft-layout-svg"
+                      :viewBox="draftLayoutViewBox(artifact.data?.definition)"
+                      preserveAspectRatio="xMidYMid meet"
+                      role="img"
+                      :aria-label="$t('布局预览')"
+                    >
+                      <rect
+                        class="draft-layout-canvas"
+                        x="0"
+                        y="0"
+                        :width="draftLayoutSize(artifact.data?.definition).w"
+                        :height="draftLayoutSize(artifact.data?.definition).h"
+                        rx="10"
+                      />
+                      <g v-for="card in draftLayoutCards(artifact.data?.definition)" :key="card.id">
+                        <title>{{ card.full }}</title>
+                        <rect class="draft-layout-card" :x="card.x" :y="card.y" :width="card.w" :height="card.h" rx="8" />
+                        <text class="draft-layout-label" :x="card.x + 10" :y="card.y + 26">{{ card.label }}</text>
+                      </g>
+                    </svg>
+                  </div>
                   <details class="artifact-details">
                     <summary>{{ $t('查看定义 JSON') }}</summary>
                     <pre>{{ pretty(artifact.data?.definition) }}</pre>
@@ -131,6 +196,15 @@
                       @click="saveDefinition(artifact)"
                     >
                       {{ $t('确认并保存') }}
+                    </v-btn>
+                    <v-btn
+                      v-if="!artifactState[artifact.id]?.ok"
+                      size="small"
+                      variant="text"
+                      :disabled="!!artifactState[artifact.id]?.busy"
+                      @click="cancelArtifact(msg, artifact)"
+                    >
+                      {{ $t('取消') }}
                     </v-btn>
                     <span v-if="artifactState[artifact.id]?.ok" class="artifact-ok">
                       <v-icon icon="mdi-check-circle-outline" size="16" />
@@ -178,6 +252,15 @@
                     >
                       {{ $t('保存为模板') }}
                     </v-btn>
+                    <v-btn
+                      v-if="!artifactState[artifact.id]?.ok"
+                      size="small"
+                      variant="text"
+                      :disabled="!!artifactState[artifact.id]?.busy"
+                      @click="cancelArtifact(msg, artifact)"
+                    >
+                      {{ $t('取消') }}
+                    </v-btn>
                     <span v-if="artifactState[artifact.id]?.ok" class="artifact-ok">
                       <v-icon icon="mdi-check-circle-outline" size="16" />
                       {{ artifactState[artifact.id]?.message }}
@@ -195,7 +278,7 @@
                     <div class="artifact-title">{{ artifact.title || $t('查询结果') }}</div>
                   </div>
                   <div v-if="artifact.summary" class="artifact-summary">{{ artifact.summary }}</div>
-                  <div v-if="artifact.data?.sql" class="agent-sql"><code>{{ artifact.data.sql }}</code></div>
+                  <div v-if="showSqlActive && artifact.data?.sql" class="agent-sql"><code>{{ artifact.data.sql }}</code></div>
                   <div v-if="artifact.data?.rows?.length" class="agent-table-wrap">
                     <table class="agent-data-table">
                       <thead>
@@ -214,6 +297,31 @@
                   <div v-if="artifact.data?.truncated" class="text-caption rs-muted mt-1">
                     {{ $t('结果已截断。') }}
                   </div>
+                  <div v-if="artifact.data?.columns?.length && artifact.data?.rows?.length" class="artifact-actions">
+                    <v-btn
+                      size="small"
+                      variant="outlined"
+                      prepend-icon="mdi-file-excel-outline"
+                      :loading="artifactState[artifact.id]?.exporting === 'xlsx'"
+                      :disabled="!!artifactState[artifact.id]?.exporting"
+                      @click="exportDataResult(artifact, 'xlsx')"
+                    >
+                      {{ $t('导出 Excel') }}
+                    </v-btn>
+                    <v-btn
+                      size="small"
+                      variant="outlined"
+                      prepend-icon="mdi-file-delimited-outline"
+                      :loading="artifactState[artifact.id]?.exporting === 'csv'"
+                      :disabled="!!artifactState[artifact.id]?.exporting"
+                      @click="exportDataResult(artifact, 'csv')"
+                    >
+                      {{ $t('导出 CSV') }}
+                    </v-btn>
+                    <span v-if="artifactState[artifact.id]?.exportError" class="artifact-fail">
+                      {{ artifactState[artifact.id]?.exportError }}
+                    </span>
+                  </div>
                 </template>
               </div>
 
@@ -227,41 +335,207 @@
       </div>
 
       <div class="agent-composer">
-        <v-textarea
-          v-model="input"
-          :placeholder="$t('例如：上周哪个站点不合格最多？请用查询验证。')"
-          rows="1"
-          auto-grow
-          max-rows="6"
-          variant="outlined"
-          density="comfortable"
-          hide-details
-          :disabled="!canSend"
-          @keydown.enter.exact.prevent="send()"
+        <div v-if="pendingAttachment || attachError" class="agent-attachment-bar">
+          <div v-if="pendingAttachment" class="agent-attachment-chip">
+            <img
+              v-if="pendingAttachment.previewUrl"
+              :src="pendingAttachment.previewUrl"
+              alt=""
+              class="agent-attachment-thumb"
+            />
+            <span class="agent-attachment-name">{{ pendingAttachment.name }}</span>
+            <v-btn
+              icon="mdi-close"
+              size="x-small"
+              variant="text"
+              :disabled="sending"
+              :title="$t('移除图片')"
+              :aria-label="$t('移除图片')"
+              @click="clearAttachment"
+            />
+          </div>
+          <span v-if="attachError" class="agent-attach-error">{{ attachError }}</span>
+        </div>
+        <div class="agent-composer-row">
+          <v-textarea
+            v-model="input"
+            :placeholder="$t('例如：上周哪个站点不合格最多？请用查询验证。')"
+            rows="1"
+            auto-grow
+            max-rows="6"
+            variant="outlined"
+            density="comfortable"
+            hide-details
+            :disabled="!canSend"
+            @keydown.enter.exact.prevent="send()"
+          />
+          <v-btn
+            icon="mdi-image-plus-outline"
+            variant="text"
+            :title="visionReady ? $t('附加参考图片（截图或 Figma 导出的 PNG），让 AI 按图片生成看板') : $t('未配置视觉模型，暂不能按图片生成看板')"
+            :aria-label="$t('附加参考图片')"
+            :disabled="!canSend || uploadingImage || !visionReady"
+            :loading="uploadingImage"
+            @click="pickImage"
+          />
+          <v-btn
+            color="primary"
+            variant="flat"
+            prepend-icon="mdi-send-outline"
+            :loading="sending"
+            :disabled="!canSend || !input.trim() || uploadingImage"
+            @click="send()"
+          >
+            {{ $t('发送') }}
+          </v-btn>
+        </div>
+        <input
+          ref="imageInput"
+          type="file"
+          accept="image/png,image/jpeg,image/webp"
+          class="agent-file-input"
+          @change="onImagePicked"
         />
-        <v-btn
-          color="primary"
-          variant="flat"
-          prepend-icon="mdi-send-outline"
-          :loading="sending"
-          :disabled="!canSend || !input.trim()"
-          @click="send()"
-        >
-          {{ $t('发送') }}
-        </v-btn>
       </div>
     </v-card>
 
     <div class="agent-footnote text-caption rs-muted">
       {{ $t('AI 可能会出错，请核对结果；助手会把完成任务所需的定义与数据预览发送给你配置的模型服务。') }}
     </div>
+
+    <v-dialog v-model="skillsDialog" max-width="800" scrollable>
+      <v-card>
+        <v-card-title class="dialog-title-row">
+          <span>{{ $t('AI 技能库（业务术语）') }}</span>
+          <v-btn icon="mdi-close" variant="text" size="small" @click="skillsDialog = false" />
+        </v-card-title>
+        <v-card-text>
+          <p class="text-body-2 rs-muted mb-3">
+            {{ $t('把项目名称、业务口径、指标别名等写在技能里，助手每次回答都会自动参考，无需重复说明。') }}
+          </p>
+          <v-alert v-if="skillsError" type="error" variant="tonal" density="compact" class="mb-3">{{ skillsError }}</v-alert>
+          <v-alert v-if="!skillsCanManage" type="info" variant="tonal" density="compact" class="mb-3">
+            {{ $t('技能库由租户所有者或平台管理员维护，你可以查看当前生效的业务术语。') }}
+          </v-alert>
+
+          <div v-if="skillEditing" class="skill-form mb-4">
+            <div class="text-subtitle-2 mb-2">{{ skillForm.id ? $t('编辑技能') : $t('新增技能') }}</div>
+            <v-text-field
+              v-model="skillForm.name"
+              :label="$t('技能名称')"
+              density="compact"
+              variant="outlined"
+              hide-details
+              class="mb-2"
+              :disabled="skillsSaving"
+            />
+            <v-select
+              v-model="skillForm.project"
+              :items="skillProjectOptions"
+              :item-title="projectFilterTitle"
+              :label="$t('适用范围')"
+              density="compact"
+              variant="outlined"
+              hide-details
+              class="mb-2"
+              :disabled="skillsSaving"
+            />
+            <v-textarea
+              v-model="skillForm.content"
+              :label="$t('业务术语 / 口径说明')"
+              :placeholder="$t('例如：抢修项目 = 抢修工单数据，重点看当日完工率与超时工单；「不合格」指检测结论为不合格的记录。')"
+              rows="5"
+              auto-grow
+              variant="outlined"
+              hide-details
+              class="mb-2"
+              :disabled="skillsSaving"
+            />
+            <div class="d-flex align-center ga-2">
+              <v-switch
+                v-model="skillForm.enabled"
+                :label="$t('启用')"
+                color="primary"
+                density="compact"
+                hide-details
+                :disabled="skillsSaving"
+              />
+              <v-spacer />
+              <v-btn variant="text" :disabled="skillsSaving" @click="cancelSkillEdit">{{ $t('取消') }}</v-btn>
+              <v-btn color="primary" variant="flat" :loading="skillsSaving" @click="saveSkill">{{ $t('保存技能') }}</v-btn>
+            </div>
+          </div>
+
+          <div v-if="skillsLoading" class="py-6 text-center">
+            <v-progress-circular indeterminate color="primary" />
+          </div>
+          <div v-else-if="!skills.length" class="rs-empty py-6">
+            <div class="rs-empty-title">{{ $t('还没有技能') }}</div>
+            <div class="rs-empty-text">{{ $t('新增一个技能，把项目名称和业务术语告诉 AI 助手。') }}</div>
+          </div>
+          <div v-else class="skill-list">
+            <div
+              v-for="skill in skills"
+              :key="skill.id"
+              class="skill-item"
+              :class="{ 'skill-item-disabled': !skill.enabled }"
+            >
+              <div class="skill-item-head">
+                <v-icon
+                  :icon="skill.enabled ? 'mdi-lightbulb-on-outline' : 'mdi-lightbulb-off-outline'"
+                  size="18"
+                  :color="skill.enabled ? 'primary' : undefined"
+                />
+                <div class="skill-item-name">{{ skill.name }}</div>
+                <v-chip size="x-small" variant="tonal">{{ skill.project || $t('全部项目') }}</v-chip>
+                <v-chip v-if="!skill.enabled" size="x-small" variant="tonal" color="warning">{{ $t('已停用') }}</v-chip>
+                <v-spacer />
+                <template v-if="skillsCanManage">
+                  <v-btn
+                    icon="mdi-pencil-outline"
+                    variant="text"
+                    size="small"
+                    :disabled="skillsSaving"
+                    @click="editSkill(skill)"
+                  />
+                  <v-btn
+                    icon="mdi-delete-outline"
+                    variant="text"
+                    size="small"
+                    color="error"
+                    :disabled="skillsSaving"
+                    @click="deleteSkill(skill)"
+                  />
+                </template>
+              </div>
+              <div class="skill-item-content">{{ skill.content }}</div>
+            </div>
+          </div>
+        </v-card-text>
+        <v-card-actions>
+          <v-btn
+            v-if="skillsCanManage && !skillEditing"
+            variant="outlined"
+            prepend-icon="mdi-plus"
+            :disabled="skillsLoading || skillsSaving"
+            @click="newSkill"
+          >
+            {{ $t('新增技能') }}
+          </v-btn>
+          <v-spacer />
+          <v-btn variant="text" @click="skillsDialog = false">{{ $t('关闭') }}</v-btn>
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, nextTick, onMounted, reactive, ref } from 'vue'
+import { useRoute } from 'vue-router'
 import { apiFetch } from '../lib/api'
 import { renderMarkdown } from '../lib/markdown'
+import { ALL_PROJECTS, projectFilterTitle, useProjectFilter } from '../lib/projectFilter'
 import { locale, t } from '../i18n'
 
 type AgentStatus = {
@@ -273,6 +547,16 @@ type AgentStatus = {
   apiKeyConfigured?: boolean
   maxStoredTurns?: number
   historyEnabled?: boolean
+  outputSql?: boolean
+  visionConfigured?: boolean
+  visionModel?: string
+  visionMaxImageBytes?: number
+}
+
+type ChatAttachment = {
+  name: string
+  uploadId?: string
+  previewUrl?: string
 }
 
 type AgentStep = {
@@ -306,6 +590,7 @@ type ChatMessage = {
   id: number
   role: 'user' | 'assistant'
   content: string
+  attachments?: ChatAttachment[]
   steps?: AgentStep[]
   artifacts?: AgentArtifact[]
   pending?: boolean
@@ -329,9 +614,72 @@ type AgentHistoryResponse = {
   messages?: AgentHistoryMessage[]
 }
 
-type ArtifactState = { busy?: boolean; ok?: boolean; message?: string; link?: string }
+type ArtifactState = {
+  busy?: boolean
+  ok?: boolean
+  message?: string
+  link?: string
+  exporting?: 'xlsx' | 'csv' | ''
+  exportError?: string
+}
+
+type AgentSkill = {
+  id: string
+  name: string
+  project?: string
+  content: string
+  enabled: boolean
+  createdAt?: string
+  updatedAt?: string
+}
+
+type AgentSkillsResponse = {
+  items?: AgentSkill[]
+  canManage?: boolean
+}
+
+const route = useRoute()
+const { projectFilter, projectOptions, setProjectNames, onProjectChange } = useProjectFilter()
+const skillProjectOptions = computed(() => [ALL_PROJECTS, ...projectOptions.value.slice(1)])
+
+const skillsDialog = ref(false)
+const skillsLoading = ref(false)
+const skillsSaving = ref(false)
+const skillsError = ref('')
+const skills = ref<AgentSkill[]>([])
+const skillsCanManage = ref(false)
+const skillEditing = ref(false)
+const skillForm = reactive({
+  id: '',
+  name: '',
+  project: ALL_PROJECTS as string,
+  content: '',
+  enabled: true,
+})
+
+const SHOW_SQL_STORAGE_KEY = 'rs-agent-show-sql'
+
+function readStoredShowSql() {
+  try {
+    return localStorage.getItem(SHOW_SQL_STORAGE_KEY) !== '0'
+  } catch {
+    return true
+  }
+}
 
 const status = ref<AgentStatus | null>(null)
+const showSql = ref(readStoredShowSql())
+const sqlOutputAllowed = computed(() => status.value?.outputSql !== false)
+const showSqlActive = computed(() => sqlOutputAllowed.value && showSql.value)
+
+function persistShowSql() {
+  try {
+    localStorage.setItem(SHOW_SQL_STORAGE_KEY, showSql.value ? '1' : '0')
+  } catch {
+    /* storage may be unavailable */
+  }
+}
+
 const statusError = ref('')
 const historyError = ref('')
 const historyLoading = ref(true)
@@ -340,6 +688,11 @@ const messages = ref<ChatMessage[]>([])
 const input = ref('')
 const sending = ref(false)
 const scrollEl = ref<HTMLElement | null>(null)
+const imageInput = ref<HTMLInputElement | null>(null)
+const uploadingImage = ref(false)
+const pendingAttachment = ref<ChatAttachment | null>(null)
+const attachError = ref('')
+const visionReady = computed(() => !!status.value?.visionConfigured)
 const artifactState = reactive<Record<string, ArtifactState>>({})
 let nextMessageId = 1
 
@@ -415,6 +768,48 @@ function definitionKindLabel(kind?: string) {
   return kind || ''
 }
 
+/// Wireframe preview of a dashboard definition draft: the start canvas with every card at its
+/// saved x/y/w/h, so a layout proposal (or an AI arrangement) can be checked before saving.
+function draftLayoutStartCanvas(definition: any) {
+  const canvases = Array.isArray(definition?.canvases) ? definition.canvases : []
+  return canvases.find((canvas: any) => canvas?.isStart) || canvases[0] || null
+}
+
+function draftLayoutSize(definition: any) {
+  return {
+    w: Math.max(120, Number(definition?.width) || 1280),
+    h: Math.max(90, Number(definition?.height) || 800),
+  }
+}
+
+function draftLayoutViewBox(definition: any) {
+  const size = draftLayoutSize(definition)
+  return `0 0 ${size.w} ${size.h}`
+}
+
+function draftLayoutCards(definition: any) {
+  const canvas = draftLayoutStartCanvas(definition)
+  const cards = Array.isArray(canvas?.cards) ? canvas.cards : []
+  return cards
+    .filter((card: any) => card && typeof card === 'object')
+    .map((card: any) => {
+      const x = Number(card.x) || 0
+      const y = Number(card.y) || 0
+      const w = Math.max(0, Number(card.w) || 0)
+      const h = Math.max(0, Number(card.h) || 0)
+      const full = String(card.title || card.type || card.id || '')
+      return {
+        id: String(card.id || `${x}:${y}:${w}:${h}`),
+        x,
+        y,
+        w,
+        h,
+        full,
+        label: full.length > 14 ? `${full.slice(0, 13)}…` : full,
+      }
+    })
+}
+
 function pretty(value: any) {
   if (value === undefined || value === null) return ''
   try {
@@ -422,6 +817,23 @@ function pretty(value: any) {
   } catch {
     return String(value)
   }
+}
+
+function redactSql(value: any): any {
+  if (Array.isArray(value)) return value.map(redactSql)
+  if (value && typeof value === 'object') {
+    const copy: Record<string, any> = {}
+    for (const [key, item] of Object.entries(value)) {
+      if (key.toLowerCase() === 'sql') continue
+      copy[key] = redactSql(item)
+    }
+    return copy
+  }
+  return value
+}
+
+function prettyStep(value: any) {
+  return pretty(showSqlActive.value ? value : redactSql(value))
 }
 
 function displayValue(value: any) {
@@ -445,6 +857,111 @@ function base64ToBytes(value: string): Uint8Array {
   const bytes = new Uint8Array(binary.length)
   for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i)
   return bytes
+}
+
+async function loadProjects() {
+  try {
+    const projects = await apiFetch<any[]>('/api/projects')
+    setProjectNames((projects || []).map((project: any) => project?.name ?? project))
+  } catch {
+    /* the project list is optional context for the assistant */
+  }
+}
+
+function openSkills() {
+  skillsDialog.value = true
+  void loadSkills()
+}
+
+async function loadSkills() {
+  skillsLoading.value = true
+  skillsError.value = ''
+  try {
+    const response = await apiFetch<AgentSkillsResponse>('/api/agent/skills')
+    skills.value = Array.isArray(response?.items) ? response.items : []
+    skillsCanManage.value = !!response?.canManage
+  } catch (e: any) {
+    skillsError.value = e?.message || t('加载技能库失败')
+  } finally {
+    skillsLoading.value = false
+  }
+}
+
+function resetSkillForm() {
+  Object.assign(skillForm, {
+    id: '',
+    name: '',
+    project: projectFilter.value !== ALL_PROJECTS ? projectFilter.value : ALL_PROJECTS,
+    content: '',
+    enabled: true,
+  })
+}
+
+function newSkill() {
+  resetSkillForm()
+  skillEditing.value = true
+  skillsError.value = ''
+}
+
+function editSkill(skill: AgentSkill) {
+  Object.assign(skillForm, {
+    id: skill.id,
+    name: skill.name || '',
+    project: skill.project || ALL_PROJECTS,
+    content: skill.content || '',
+    enabled: skill.enabled !== false,
+  })
+  skillEditing.value = true
+  skillsError.value = ''
+}
+
+function cancelSkillEdit() {
+  skillEditing.value = false
+  Object.assign(skillForm, { id: '', name: '', project: ALL_PROJECTS, content: '', enabled: true })
+}
+
+async function saveSkill() {
+  const name = skillForm.name.trim()
+  const content = skillForm.content.trim()
+  if (!name || !content) {
+    skillsError.value = t('请填写技能名称和业务术语说明')
+    return
+  }
+  skillsSaving.value = true
+  skillsError.value = ''
+  try {
+    await apiFetch('/api/agent/skills', {
+      method: 'POST',
+      body: JSON.stringify({
+        id: skillForm.id || undefined,
+        name,
+        project: skillForm.project === ALL_PROJECTS ? '' : skillForm.project,
+        content,
+        enabled: skillForm.enabled,
+      }),
+    })
+    cancelSkillEdit()
+    await loadSkills()
+  } catch (e: any) {
+    skillsError.value = e?.message || t('保存技能失败')
+  } finally {
+    skillsSaving.value = false
+  }
+}
+
+async function deleteSkill(skill: AgentSkill) {
+  if (!confirm(t('删除技能「{name}」？', { name: skill.name }))) return
+  skillsSaving.value = true
+  skillsError.value = ''
+  try {
+    await apiFetch(`/api/agent/skills/${encodeURIComponent(skill.id)}`, { method: 'DELETE' })
+    if (skillForm.id === skill.id) cancelSkillEdit()
+    await loadSkills()
+  } catch (e: any) {
+    skillsError.value = e?.message || t('删除技能失败')
+  } finally {
+    skillsSaving.value = false
+  }
 }
 
 async function loadStatus() {
@@ -499,20 +1016,103 @@ async function clearChat() {
   historyError.value = ''
   messages.value = []
   sessionId.value = newSessionId()
+  attachError.value = ''
+  clearAttachment()
   for (const key of Object.keys(artifactState)) delete artifactState[key]
+}
+
+// ---------------------------------------------------------------- reference image attachment
+
+const IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/webp']
+const IMAGE_MAX_BYTES = 8 * 1024 * 1024
+
+function pickImage() {
+  if (!visionReady.value || uploadingImage.value || sending.value) return
+  attachError.value = ''
+  imageInput.value?.click()
+}
+
+function clearAttachment() {
+  if (pendingAttachment.value?.previewUrl) URL.revokeObjectURL(pendingAttachment.value.previewUrl)
+  pendingAttachment.value = null
+}
+
+/// Uploads the reference image to the short-lived tenant temp store and remembers its upload id
+/// for the next chat turn. Nothing is written into a dashboard until the user saves the draft.
+async function onImagePicked(event: Event) {
+  const inputEl = event.target as HTMLInputElement
+  const file = inputEl.files?.[0]
+  inputEl.value = ''
+  if (!file) return
+  attachError.value = ''
+  if (!IMAGE_TYPES.includes(file.type)) {
+    attachError.value = t('支持 PNG / JPG / WEBP 图片')
+    return
+  }
+  const configuredMax = Number(status.value?.visionMaxImageBytes)
+  const maxBytes = Number.isFinite(configuredMax) && configuredMax > 0 ? configuredMax : IMAGE_MAX_BYTES
+  if (file.size > maxBytes) {
+    attachError.value = t('图片过大（最大 {mb} MB）', { mb: Math.round(maxBytes / 1024 / 1024) })
+    return
+  }
+  uploadingImage.value = true
+  const previewUrl = URL.createObjectURL(file)
+  try {
+    const form = new FormData()
+    form.append('file', file)
+    const response = await fetch('/api/agent/uploads', {
+      method: 'POST',
+      body: form,
+      credentials: 'include',
+      headers: { 'Accept-Language': locale.value },
+    })
+    let payload: any = null
+    try {
+      const raw = await response.text()
+      payload = raw ? JSON.parse(raw) : null
+    } catch {
+      payload = null
+    }
+    if (!response.ok) throw new Error(payload?.error || t('图片上传失败'))
+    clearAttachment()
+    pendingAttachment.value = {
+      name: String(payload?.name || file.name || 'image'),
+      uploadId: String(payload?.uploadId || ''),
+      previewUrl,
+    }
+    if (!input.value.trim()) {
+      input.value = t('请参考这张图片设计一个看板，布局和风格尽量接近，并绑定到工作区的指标和表格。')
+    }
+  } catch (e: any) {
+    URL.revokeObjectURL(previewUrl)
+    attachError.value = e?.message || t('图片上传失败')
+  } finally {
+    uploadingImage.value = false
+  }
 }
 
 async function send(preset?: string) {
   const text = (preset ?? input.value).trim()
-  if (!text || sending.value || !canSend.value) return
+  if (!text || sending.value || uploadingImage.value || !canSend.value) return
 
   const history = messages.value
     .filter((message) => message.role === 'user' || (message.role === 'assistant' && !!message.content && !message.pending && !message.error))
     .map((message) => ({ role: message.role, content: message.content }))
     .slice(-12)
 
-  messages.value.push({ id: nextMessageId++, role: 'user', content: text })
+  const attachment = pendingAttachment.value
+  const attachments = attachment?.uploadId
+    ? [{ uploadId: attachment.uploadId, name: attachment.name }]
+    : undefined
+  messages.value.push({
+    id: nextMessageId++,
+    role: 'user',
+    content: text,
+    attachments: attachment ? [{ name: attachment.name }] : undefined,
+  })
   input.value = ''
+  if (attachment) clearAttachment()
+  attachError.value = ''
   messages.value.push({ id: nextMessageId++, role: 'assistant', content: '', steps: [], artifacts: [], pending: true })
   const assistantIndex = messages.value.length - 1
   sending.value = true
@@ -521,7 +1121,13 @@ async function send(preset?: string) {
   try {
     const response = await apiFetch<AgentTurnResponse>('/api/agent/chat', {
       method: 'POST',
-      body: JSON.stringify({ prompt: text, history, sessionId: sessionId.value }),
+      body: JSON.stringify({
+        prompt: text,
+        history,
+        sessionId: sessionId.value,
+        project: projectFilter.value !== ALL_PROJECTS ? projectFilter.value : undefined,
+        attachments,
+      }),
     })
     if (response.sessionId) sessionId.value = response.sessionId
     messages.value[assistantIndex] = {
@@ -550,6 +1156,15 @@ async function send(preset?: string) {
   }
 }
 
+/// Explicitly discards an unsaved draft card (no server-side side effect; nothing was saved).
+function cancelArtifact(message: ChatMessage, artifact: AgentArtifact) {
+  if (artifactState[artifact.id]?.busy) return
+  if (Array.isArray(message.artifacts)) {
+    message.artifacts = message.artifacts.filter((item) => item.id !== artifact.id)
+  }
+  delete artifactState[artifact.id]
+}
+
 async function saveDefinition(artifact: AgentArtifact) {
   const kind = artifact.data?.definitionKind
   const endpoint = definitionEndpoints[kind]
@@ -565,6 +1180,46 @@ async function saveDefinition(artifact: AgentArtifact) {
     })
   } catch (e: any) {
     setArtifact(artifact.id, { busy: false, ok: false, message: e?.message || t('保存失败') })
+  }
+}
+
+async function exportDataResult(artifact: AgentArtifact, format: 'xlsx' | 'csv') {
+  const data = artifact.data
+  if (!data?.columns?.length || artifactState[artifact.id]?.exporting) return
+  setArtifact(artifact.id, { exporting: format, exportError: '' })
+  try {
+    const fileName = artifact.title || t('查询结果')
+    const res = await fetch('/api/agent/export', {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json', 'Accept-Language': locale.value },
+      body: JSON.stringify({ format, fileName, data }),
+    })
+    if (!res.ok) {
+      let message = t('导出失败: {status}', { status: res.status })
+      try {
+        const payload = await res.json()
+        if (payload?.error) message = payload.error
+      } catch {
+        // keep the status message
+      }
+      throw new Error(message)
+    }
+    const disposition = res.headers.get('Content-Disposition') || ''
+    const match = /filename\*=UTF-8''([^;]+)/i.exec(disposition) || /filename="?([^";]+)"?/i.exec(disposition)
+    const name = match ? decodeURIComponent(match[1]) : `${fileName}.${format}`
+    const blob = await res.blob()
+    const href = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = href
+    link.download = name
+    document.body.appendChild(link)
+    link.click()
+    link.remove()
+    setTimeout(() => URL.revokeObjectURL(href), 1000)
+    setArtifact(artifact.id, { exporting: '', exportError: '' })
+  } catch (e: any) {
+    setArtifact(artifact.id, { exporting: '', exportError: e?.message || t('导出失败') })
   }
 }
 
@@ -628,7 +1283,10 @@ async function saveTemplateDraft(artifact: AgentArtifact) {
 }
 
 onMounted(async () => {
-  await Promise.all([loadStatus(), loadHistory()])
+  await Promise.all([loadStatus(), loadHistory(), loadProjects()])
+  // A link from 指标快照 pre-fills the composer (never auto-sends, so no tokens are spent by surprise).
+  const prompt = String(route.query.prompt || '').trim()
+  if (prompt && !input.value) input.value = prompt
   await scrollToBottom()
 })
 </script>
@@ -968,6 +1626,42 @@ onMounted(async () => {
   font-size: 0.82rem;
 }
 
+.draft-layout-preview {
+  margin-top: 8px;
+}
+
+.draft-layout-title {
+  margin-bottom: 4px;
+  font-size: 0.75rem;
+  color: var(--rs-text-placeholder);
+}
+
+.draft-layout-svg {
+  display: block;
+  width: 100%;
+  max-width: 460px;
+  height: auto;
+  border-radius: 10px;
+}
+
+.draft-layout-canvas {
+  fill: var(--rs-bg-light);
+  stroke: var(--rs-border-light);
+  stroke-width: 2;
+}
+
+.draft-layout-card {
+  fill: var(--rs-surface);
+  stroke: var(--rs-primary);
+  stroke-width: 2;
+}
+
+.draft-layout-label {
+  font-size: 22px;
+  font-weight: 600;
+  fill: var(--rs-text-primary);
+}
+
 .artifact-details > summary {
   cursor: pointer;
   color: var(--rs-primary);
@@ -1071,20 +1765,151 @@ onMounted(async () => {
 
 .agent-composer {
   display: flex;
-  align-items: flex-end;
-  gap: 10px;
+  flex-direction: column;
+  gap: 8px;
   padding: 13px 16px;
   border-top: 1px solid var(--rs-border-lighter);
   background: var(--rs-surface);
 }
 
-.agent-composer > :first-child {
+.agent-composer-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+}
+
+.agent-composer-row > :first-child {
   flex: 1 1 auto;
+}
+
+.agent-file-input {
+  display: none;
+}
+
+.agent-attachment-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.agent-attachment-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 4px 3px 6px;
+  border: 1px solid var(--rs-border-light);
+  border-radius: 8px;
+  background: var(--rs-bg-light);
+  font-size: 0.8rem;
+  color: var(--rs-text-regular);
+}
+
+.agent-attachment-thumb {
+  width: 30px;
+  height: 22px;
+  object-fit: cover;
+  border-radius: 4px;
+}
+
+.agent-attachment-name {
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agent-attach-error {
+  font-size: 0.8rem;
+  color: var(--rs-danger);
+}
+
+.agent-user-attachments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.agent-user-attachment {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.16);
+  font-size: 0.75rem;
 }
 
 .agent-footnote {
   margin-top: 9px;
   line-height: 1.5;
+}
+
+.agent-context {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.agent-sql-toggle {
+  flex: 0 0 auto;
+  margin-left: auto;
+}
+
+.agent-project-select {
+  max-width: 240px;
+  min-width: 190px;
+}
+
+.skill-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.skill-item {
+  padding: 10px 12px;
+  border: 1px solid var(--rs-border-light);
+  border-left: 3px solid var(--rs-primary);
+  border-radius: 8px;
+  background: var(--rs-surface);
+}
+
+.skill-item-disabled {
+  border-left-color: var(--rs-border-light);
+  opacity: 0.72;
+}
+
+.skill-item-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+
+.skill-item-name {
+  font-weight: 600;
+  font-size: 0.92rem;
+  color: var(--rs-text-primary);
+}
+
+.skill-item-content {
+  margin-top: 6px;
+  color: var(--rs-text-regular);
+  font-size: 0.86rem;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.skill-form {
+  padding: 12px;
+  border: 1px solid var(--rs-border-light);
+  border-radius: 10px;
+  background: var(--rs-bg-light);
 }
 
 @media (max-width: 700px) {

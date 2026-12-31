@@ -454,6 +454,7 @@ const allSections: NavSection[] = [
       { title: '生成报告', to: '/generate', icon: 'mdi-play-circle-outline' },
       { title: '定时任务', to: '/schedules', icon: 'mdi-clock-outline' },
       { title: '告警', to: '/alerts', icon: 'mdi-bell-alert-outline' },
+      { title: '指标快照', to: '/metric-snapshots', icon: 'mdi-camera-outline' },
     ],
   },
   {
@@ -494,7 +495,9 @@ const projectScopedPrefixes = [
   '/parameters',
   '/schedules',
   '/alerts',
+  '/metric-snapshots',
   '/generate',
+  '/agent',
 ]
 const isProjectScopedRoute = computed(() =>
   projectScopedPrefixes.some((path) => route.path === path || route.path.startsWith(path + '/')),
