@@ -16,6 +16,8 @@ namespace ReportStudio.Docx;
 public sealed class DocxRenderer
 {
     private static readonly Regex LoopTag = new(@"\{\{#t:([^}|]+?)\s*(?:\|[^}]*)?\}\}", RegexOptions.Compiled);
+    private static readonly Regex LoopBlockStart = new(@"^\s*\{\{\s*#t:([^}|]+?)\s*(?:\|[^}]*)?\}\}\s*$", RegexOptions.Compiled);
+    private static readonly Regex LoopBlockEnd = new(@"^\s*\{\{\s*/t:([^}|]+?)\s*\}\}\s*$", RegexOptions.Compiled);
     private static readonly Regex LayoutTag = new(@"\{\{\s*layout\.([A-Za-z0-9_-]+)\s*\}\}", RegexOptions.Compiled);
 
     /// <summary>Snapshot comparison tags: prev / prevDiff / prevPct / yoy / yoyDiff / yoyPct.</summary>
@@ -47,6 +49,7 @@ public sealed class DocxRenderer
         {
             var cache = new Dictionary<string, MetricResult>(StringComparer.OrdinalIgnoreCase);
             ProcessTables(document, parameters, warnings, db, trace, snapshots);
+            ProcessParagraphLoops(document, parameters, warnings, db, trace, snapshots);
             ProcessInline(document, parameters, warnings, db, cache, trace, snapshots);
             ProcessLayouts(document, parameters, warnings, db, trace, snapshots);
             ChartUpdater.Apply(document, _store, _metrics, db, parameters, warnings, trace, snapshots);
@@ -74,59 +77,9 @@ public sealed class DocxRenderer
                 if (!match.Success) continue;
 
                 var sourceKey = match.Groups[1].Value.Trim();
-                var keys = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { sourceKey };
-                var columnColors = new Dictionary<string, ColorSpec>(StringComparer.OrdinalIgnoreCase);
-                TabularTable data;
-
-                var definition = _store.Tables.FirstOrDefault(t =>
-                    string.Equals(t.Id, sourceKey, StringComparison.OrdinalIgnoreCase) ||
-                    string.Equals(t.Name, sourceKey, StringComparison.OrdinalIgnoreCase));
-
-                if (definition is not null)
-                {
-                    keys.Add(definition.Id);
-                    keys.Add(definition.Name);
-                    foreach (var column in definition.Columns ?? new List<TableColumn>())
-                    {
-                        if (string.IsNullOrWhiteSpace(column?.Name)) continue;
-                        if (ColorSpec.FromRule(column.ColorRule) is not { } spec) continue;
-                        columnColors[column.Name.Trim()] = spec;
-                    }
-                    try
-                    {
-                        data = _tables.BuildColumnar(definition, db, parameters, snapshots);
-                        trace?.Table(definition.Id, data);
-                        warnings.AddRange(data.Warnings);
-                    }
-                    catch (Exception ex)
-                    {
-                        warnings.Add($"表格「{definition.Name}」生成失败：{ex.Message}");
-                        continue;
-                    }
-                }
-                else
-                {
-                    var source = _store.DataSources.FirstOrDefault(d =>
-                        string.Equals(d.Id, sourceKey, StringComparison.OrdinalIgnoreCase) ||
-                        string.Equals(d.Name, sourceKey, StringComparison.OrdinalIgnoreCase));
-                    if (source is null)
-                    {
-                        warnings.Add($"表格模板行引用的数据源或表格不存在：{sourceKey}");
-                        continue;
-                    }
-
-                    keys.Add(source.Id);
-                    keys.Add(source.Name);
-                    try
-                    {
-                        data = _xlsx.ReadColumnar(source, parameters);
-                    }
-                    catch (Exception ex)
-                    {
-                        warnings.Add($"数据源「{source.Name}」读取失败：{ex.Message}");
-                        continue;
-                    }
-                }
+                var data = LoadTableData(sourceKey, warnings, db, parameters, trace, snapshots,
+                    out var keys, out var columnColors);
+                if (data is null) continue;
 
                 if (data.RowCount == 0)
                 {
@@ -149,50 +102,192 @@ public sealed class DocxRenderer
         }
     }
 
+    /// <summary>
+    /// Expands narrative paragraph loops: a standalone <c>{{#t:tableId}}</c> paragraph, one or more
+    /// body paragraphs using <c>{{t:tableId.field}}</c>, then a standalone <c>{{/t:tableId}}</c>.
+    /// The body paragraphs are repeated once per data row (keeping their paragraph style / list
+    /// numbering) and the loop marker paragraphs are removed. Table-row loops are handled by
+    /// <see cref="ProcessTables"/> instead; paragraphs inside Word tables are ignored here.
+    /// </summary>
+    private void ProcessParagraphLoops(WordprocessingDocument document, IReadOnlyDictionary<string, string>? parameters,
+        List<string> warnings, DuckDbSession db, RenderTrace? trace, SnapshotContext? snapshots)
+    {
+        var main = document.MainDocumentPart;
+        if (main?.Document.Body is null) return;
+
+        var series = new ColumnSeries();
+        var paragraphs = main.Document.Body.Descendants<Paragraph>()
+            .Where(paragraph => !paragraph.Ancestors<Table>().Any())
+            .ToList();
+        for (var i = 0; i < paragraphs.Count; i++)
+        {
+            var open = paragraphs[i];
+            var openMatch = LoopBlockStart.Match(ParagraphText(open));
+            if (!openMatch.Success) continue;
+
+            var sourceKey = openMatch.Groups[1].Value.Trim();
+            var closeIndex = -1;
+            for (var j = i + 1; j < paragraphs.Count; j++)
+            {
+                var endMatch = LoopBlockEnd.Match(ParagraphText(paragraphs[j]));
+                if (endMatch.Success &&
+                    string.Equals(endMatch.Groups[1].Value.Trim(), sourceKey, StringComparison.OrdinalIgnoreCase))
+                {
+                    closeIndex = j;
+                    break;
+                }
+            }
+            if (closeIndex < 0)
+            {
+                warnings.Add($"表格循环 {{{{#t:{sourceKey}}}}} 缺少对应的 {{{{/t:{sourceKey}}}}} 结束标签。");
+                continue;
+            }
+
+            var body = paragraphs.GetRange(i + 1, closeIndex - i - 1);
+            var data = LoadTableData(sourceKey, warnings, db, parameters, trace, snapshots,
+                out var keys, out var columnColors);
+            if (data is null)
+            {
+                i = closeIndex;
+                continue;
+            }
+
+            if (data.RowCount == 0)
+            {
+                warnings.Add($"「{data.Name}」没有数据，已移除模板行。");
+                foreach (var paragraph in body) paragraph.Remove();
+                paragraphs[closeIndex].Remove();
+                open.Remove();
+                i = closeIndex;
+                continue;
+            }
+
+            for (var rowIndex = 0; rowIndex < data.RowCount; rowIndex++)
+            {
+                foreach (var templateParagraph in body)
+                {
+                    var clone = (Paragraph)templateParagraph.CloneNode(true);
+                    FillTableParagraph(clone, keys, data, rowIndex, warnings, series, columnColors);
+                    open.InsertBeforeSelf(clone);
+                }
+            }
+            foreach (var paragraph in body) paragraph.Remove();
+            paragraphs[closeIndex].Remove();
+            open.Remove();
+            i = closeIndex;
+        }
+    }
+
+    private static string ParagraphText(Paragraph paragraph) =>
+        string.Concat(paragraph.Descendants<Text>().Select(t => t.Text));
+
+    /// <summary>Resolves a table definition (or datasource) for a loop key; null when missing or failed.</summary>
+    private TabularTable? LoadTableData(string sourceKey, List<string> warnings, DuckDbSession db,
+        IReadOnlyDictionary<string, string>? parameters, RenderTrace? trace, SnapshotContext? snapshots,
+        out HashSet<string> keys, out Dictionary<string, ColorSpec> columnColors)
+    {
+        keys = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { sourceKey };
+        columnColors = new Dictionary<string, ColorSpec>(StringComparer.OrdinalIgnoreCase);
+
+        var definition = _store.Tables.FirstOrDefault(t =>
+            string.Equals(t.Id, sourceKey, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(t.Name, sourceKey, StringComparison.OrdinalIgnoreCase));
+
+        if (definition is not null)
+        {
+            keys.Add(definition.Id);
+            keys.Add(definition.Name);
+            foreach (var column in definition.Columns ?? new List<TableColumn>())
+            {
+                if (string.IsNullOrWhiteSpace(column?.Name)) continue;
+                if (ColorSpec.FromRule(column.ColorRule) is not { } spec) continue;
+                columnColors[column.Name.Trim()] = spec;
+            }
+            try
+            {
+                var data = _tables.BuildColumnar(definition, db, parameters, snapshots);
+                trace?.Table(definition.Id, data);
+                warnings.AddRange(data.Warnings);
+                return data;
+            }
+            catch (Exception ex)
+            {
+                warnings.Add($"表格「{definition.Name}」生成失败：{ex.Message}");
+                return null;
+            }
+        }
+
+        var source = _store.DataSources.FirstOrDefault(d =>
+            string.Equals(d.Id, sourceKey, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(d.Name, sourceKey, StringComparison.OrdinalIgnoreCase));
+        if (source is null)
+        {
+            warnings.Add($"表格模板行引用的数据源或表格不存在：{sourceKey}");
+            return null;
+        }
+
+        keys.Add(source.Id);
+        keys.Add(source.Name);
+        try
+        {
+            return _xlsx.ReadColumnar(source, parameters);
+        }
+        catch (Exception ex)
+        {
+            warnings.Add($"数据源「{source.Name}」读取失败：{ex.Message}");
+            return null;
+        }
+    }
+
     private static void FillRow(TableRow row, HashSet<string> keys, TabularTable data, int index, List<string> warnings,
         ColumnSeries series, Dictionary<string, ColorSpec> columnColors)
     {
         foreach (var paragraph in row.Descendants<Paragraph>())
+            FillTableParagraph(paragraph, keys, data, index, warnings, series, columnColors);
+    }
+
+    private static void FillTableParagraph(Paragraph paragraph, HashSet<string> keys, TabularTable data, int index,
+        List<string> warnings, ColumnSeries series, Dictionary<string, ColorSpec> columnColors)
+    {
+        TagText.ReplaceColored(paragraph, tag =>
         {
-            TagText.ReplaceColored(paragraph, tag =>
+            var (name, spec) = TagText.SplitFormat(tag);
+            if (name.StartsWith("#t:", StringComparison.OrdinalIgnoreCase) ||
+                name.StartsWith("/t:", StringComparison.OrdinalIgnoreCase)) return new TagReplacement("");
+
+            if (!name.StartsWith("t:", StringComparison.OrdinalIgnoreCase)) return null;
+            var reference = name[2..].Trim();
+            var dot = reference.IndexOf('.');
+            if (dot <= 0) return null;
+            var key = reference[..dot].Trim();
+            var field = reference[(dot + 1)..].Trim();
+            if (!keys.Contains(key)) return null;
+
+            if (string.Equals(field, "__index", StringComparison.OrdinalIgnoreCase))
+                return new TagReplacement((index + 1).ToString(CultureInfo.InvariantCulture));
+
+            var col = data.IndexOf(field);
+            if (col < 0)
             {
-                var (name, spec) = TagText.SplitFormat(tag);
-                if (name.StartsWith("#t:", StringComparison.OrdinalIgnoreCase)) return new TagReplacement("");
+                warnings.Add($"「{data.Name}」中不存在字段「{field}」（表格标签 {{{{t:{reference}}}}}）。");
+                return new TagReplacement("");
+            }
 
-                if (!name.StartsWith("t:", StringComparison.OrdinalIgnoreCase)) return null;
-                var reference = name[2..].Trim();
-                var dot = reference.IndexOf('.');
-                if (dot <= 0) return null;
-                var key = reference[..dot].Trim();
-                var field = reference[(dot + 1)..].Trim();
-                if (!keys.Contains(key)) return null;
+            var (format, tagColors) = TagFormat.Split(spec);
+            var value = data.GetValue(index, col);
+            var text = TableFormatting.FormatCell(data.Columns[col], value, format);
 
-                if (string.Equals(field, "__index", StringComparison.OrdinalIgnoreCase))
-                    return new TagReplacement((index + 1).ToString(CultureInfo.InvariantCulture));
+            // Tag clauses win over the column preset, so a template can override one column.
+            var colors = tagColors;
+            if (columnColors.TryGetValue(field, out var preset)) colors = colors?.Merge(preset) ?? preset;
 
-                var col = data.IndexOf(field);
-                if (col < 0)
-                {
-                    warnings.Add($"「{data.Name}」中不存在字段「{field}」（表格标签 {{{{t:{reference}}}}}）。");
-                    return new TagReplacement("");
-                }
+            // rank rules need the whole column, threshold rules only need this cell.
+            string? color = null;
+            if (colors is not null && ColumnSeries.TryNumber(value) is { } number)
+                color = colors.Resolve(number, series.For(data, col));
 
-                var (format, tagColors) = TagFormat.Split(spec);
-                var value = data.GetValue(index, col);
-                var text = TableFormatting.FormatCell(data.Columns[col], value, format);
-
-                // Tag clauses win over the column preset, so a template can override one column.
-                var colors = tagColors;
-                if (columnColors.TryGetValue(field, out var preset)) colors = colors?.Merge(preset) ?? preset;
-
-                // rank rules need the whole column, threshold rules only need this cell.
-                string? color = null;
-                if (colors is not null && ColumnSeries.TryNumber(value) is { } number)
-                    color = colors.Resolve(number, series.For(data, col));
-
-                return new TagReplacement(text, color);
-            });
-        }
+            return new TagReplacement(text, color);
+        });
     }
 
     /// <summary>
@@ -303,8 +398,13 @@ public sealed class DocxRenderer
             {
                 var (name, spec) = TagText.SplitFormat(tag);
                 var (format, colors) = TagFormat.Split(spec);
-                if (name.StartsWith("#t:", StringComparison.OrdinalIgnoreCase)) return new TagReplacement("");
-                if (name.StartsWith("t:", StringComparison.OrdinalIgnoreCase)) return null;
+                if (name.StartsWith("#t:", StringComparison.OrdinalIgnoreCase) ||
+                    name.StartsWith("/t:", StringComparison.OrdinalIgnoreCase)) return new TagReplacement("");
+                if (name.StartsWith("t:", StringComparison.OrdinalIgnoreCase))
+                {
+                    Warn(warned, warnings, $"表格字段标签 {{{{{name}}}}} 不在有效的表格循环内，未能替换。");
+                    return null;
+                }
                 if (name.StartsWith("layout.", StringComparison.OrdinalIgnoreCase)) return null;
 
                 if (name.StartsWith("m:", StringComparison.OrdinalIgnoreCase))

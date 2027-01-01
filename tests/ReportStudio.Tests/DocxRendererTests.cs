@@ -310,6 +310,138 @@ public class DocxRendererTests
     private static string[] Cells(TableRow row) =>
         row.Elements<TableCell>().Select(c => string.Concat(c.Descendants<Text>().Select(t => t.Text))).ToArray();
 
+    private static void AddCategoryTable(TestEnv env) =>
+        env.Store.Tables.Add(new TableDefinition
+        {
+            Id = "tbl_cat",
+            Name = "类别汇总",
+            SourceId = TestEnv.SourceId,
+            GroupBy = "类别",
+            Columns =
+            {
+                new TableColumn { Name = "送检数", Kind = "agg", Agg = "count" },
+                new TableColumn { Name = "数量合计", Kind = "agg", Agg = "sum", Field = "数量" },
+                new TableColumn { Name = "均值", Kind = "expression", Expression = "[数量合计] / [送检数]" }
+            },
+            OrderBy = "送检数",
+            Descending = true
+        });
+
+    [Fact]
+    public void Paragraph_loops_expand_each_body_paragraph_per_data_row_and_clean_tags()
+    {
+        using var env = new TestEnv();
+        AddCategoryTable(env);
+        var template = env.PathOf("paragraph-loop.docx");
+        using (var document = WordprocessingDocument.Create(template, WordprocessingDocumentType.Document))
+        {
+            var main = document.AddMainDocumentPart();
+            var body = new Body(
+                new Paragraph(new Run(new Text("三、渠道表现"))),
+                new Paragraph(new Run(new Text("{{#t:tbl_cat}}"))),
+                new Paragraph(new Run(new Text("{{t:tbl_cat.类别}}：送检数 {{t:tbl_cat.送检数|#,##0}} 项，均值 {{t:tbl_cat.均值|0.00}} 元"))),
+                new Paragraph(new Run(new Text("{{/t:tbl_cat}}"))),
+                new Paragraph(new Run(new Text("合计 {{m:m_count}} 条"))));
+            main.Document = new Document(body);
+            main.Document.Save();
+        }
+
+        var warnings = new List<string>();
+        var bytes = Renderer(env).Render(template, new Dictionary<string, string>(), warnings);
+
+        Assert.Empty(warnings);
+        using var stream = new MemoryStream(bytes);
+        using var result = WordprocessingDocument.Open(stream, false);
+        var paragraphs = result.MainDocumentPart!.Document.Body!.Elements<Paragraph>()
+            .Select(p => string.Concat(p.Descendants<Text>().Select(t => t.Text))).ToList();
+        Assert.Equal(new[]
+        {
+            "三、渠道表现",
+            "甲：送检数 2 项，均值 2.00 元",
+            "乙：送检数 1 项，均值 2.00 元",
+            "合计 3 条"
+        }, paragraphs);
+        Assert.DoesNotContain("{{", string.Concat(paragraphs));
+    }
+
+    [Fact]
+    public void Empty_paragraph_loop_is_removed_without_leaving_tags()
+    {
+        using var env = new TestEnv();
+        var empty = env.PathOf("hidden-loop.xlsx");
+        using (var wb = new ClosedXML.Excel.XLWorkbook())
+        {
+            var ws = wb.AddWorksheet("空表");
+            ws.Cell(1, 1).Value = "名称";
+            ws.Cell(2, 1).Value = "隐藏";
+            ws.Row(2).Hide();
+            wb.SaveAs(empty);
+        }
+        env.Store.DataSources.Add(new DataSourceDefinition
+        {
+            Id = "ds_empty_loop",
+            Name = "空数据",
+            FilePath = "hidden-loop.xlsx",
+            Sheet = "空表",
+            HeaderRow = 1,
+            SkipHiddenRows = true
+        });
+
+        var template = env.PathOf("empty-loop.docx");
+        using (var document = WordprocessingDocument.Create(template, WordprocessingDocumentType.Document))
+        {
+            var main = document.AddMainDocumentPart();
+            main.Document = new Document(new Body(
+                new Paragraph(new Run(new Text("开始"))),
+                new Paragraph(new Run(new Text("{{#t:ds_empty_loop}}"))),
+                new Paragraph(new Run(new Text("{{t:ds_empty_loop.名称}}"))),
+                new Paragraph(new Run(new Text("{{/t:ds_empty_loop}}"))),
+                new Paragraph(new Run(new Text("结束")))));
+            main.Document.Save();
+        }
+
+        var warnings = new List<string>();
+        var bytes = Renderer(env).Render(template, new Dictionary<string, string>(), warnings);
+
+        using var stream = new MemoryStream(bytes);
+        using var result = WordprocessingDocument.Open(stream, false);
+        var paragraphs = result.MainDocumentPart!.Document.Body!.Elements<Paragraph>()
+            .Select(p => string.Concat(p.Descendants<Text>().Select(t => t.Text))).ToList();
+        Assert.Equal(new[] { "开始", "结束" }, paragraphs);
+        Assert.Contains(warnings, warning => warning.Contains("没有数据"));
+    }
+
+    [Fact]
+    public void Markdown_pipe_table_with_a_template_row_renders_a_word_table()
+    {
+        using var env = new TestEnv();
+        AddCategoryTable(env);
+        var markdown = """
+            # 渠道表现
+
+            | 渠道 | 送检数 |
+            | --- | --- |
+            | {{#t:tbl_cat}}{{t:tbl_cat.类别}} | {{t:tbl_cat.送检数|#,##0}} |
+            """;
+        var template = env.PathOf("draft-loop-table.docx");
+        File.WriteAllBytes(template, DocxDraftBuilder.Build("渠道表现", markdown));
+
+        var warnings = new List<string>();
+        var bytes = Renderer(env).Render(template, new Dictionary<string, string>(), warnings);
+
+        Assert.Empty(warnings);
+        using var stream = new MemoryStream(bytes);
+        using var document = WordprocessingDocument.Open(stream, false);
+        var body = document.MainDocumentPart!.Document.Body!;
+        var text = string.Concat(body.Descendants<Text>().Select(t => t.Text));
+        Assert.DoesNotContain("{{", text);
+        var rows = body.Descendants<TableRow>().ToList();
+        Assert.Equal(3, rows.Count);
+        Assert.Equal(new[] { "渠道", "送检数" }, Cells(rows[0]));
+        Assert.Equal(new[] { "甲", "2" }, Cells(rows[1]));
+        Assert.Equal(new[] { "乙", "1" }, Cells(rows[2]));
+    }
+
     [Fact]
     public void Conditional_metric_tags_render_a_sign_prefix()
     {

@@ -70,6 +70,17 @@ public sealed class TemplateScanner
                     continue;
                 }
 
+                if (name.StartsWith("/t:", StringComparison.OrdinalIgnoreCase))
+                {
+                    tag.Kind = "tableEnd";
+                    var ds = name[3..].Trim();
+                    tag.Dataset = ds;
+                    tag.Name = ds;
+                    tag.Resolved = FindTable(ds) is not null || FindSource(ds) is not null;
+                    AddDistinct(result.Tags, seen, tag);
+                    continue;
+                }
+
                 if (name.StartsWith("t:", StringComparison.OrdinalIgnoreCase))
                 {
                     tag.Kind = "tableField";
