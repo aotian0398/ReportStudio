@@ -11,7 +11,9 @@ namespace ReportStudio.Agent;
 public sealed class AgentUploadStore
 {
     private static readonly Regex IdPattern = new("^img_[a-z0-9]{8,32}$", RegexOptions.Compiled);
+    private static readonly Regex DocIdPattern = new("^doc_[a-z0-9]{8,32}$", RegexOptions.Compiled);
     private static readonly string[] Extensions = { ".png", ".jpg", ".jpeg", ".webp" };
+    private static readonly string[] DocumentExtensions = { ".docx", ".pptx", ".xlsx", ".xlsm", ".html", ".htm" };
     private const int RetentionHours = 24;
     private readonly string _dir;
 
@@ -47,6 +49,56 @@ public sealed class AgentUploadStore
             if (File.Exists(path)) return path;
         }
         return null;
+    }
+
+    public static bool IsDocumentExtension(string? extension) =>
+        DocumentExtensions.Contains((extension ?? "").Trim().ToLowerInvariant());
+
+    /// <summary>Stores a legacy report/template document for a short-lived migration turn.</summary>
+    public (string UploadId, string Path, string Extension) SaveDocument(byte[] bytes, string extension)
+    {
+        var ext = (extension ?? "").Trim().ToLowerInvariant();
+        if (!DocumentExtensions.Contains(ext)) throw new InvalidOperationException("不支持的文档类型");
+        Cleanup();
+        var id = "doc_" + Guid.NewGuid().ToString("N")[..16];
+        var path = Path.Combine(_dir, id + ext);
+        File.WriteAllBytes(path, bytes);
+        return (id, path, ext);
+    }
+
+    /// <summary>Absolute path of a stored document for a document upload id, or null.</summary>
+    public string? FindDocument(string? uploadId) => FindDocument(uploadId, out _);
+
+    public string? FindDocument(string? uploadId, out string extension)
+    {
+        extension = "";
+        var id = (uploadId ?? "").Trim().ToLowerInvariant();
+        if (!DocIdPattern.IsMatch(id)) return null;
+        foreach (var ext in DocumentExtensions)
+        {
+            var path = Path.Combine(_dir, id + ext);
+            if (!File.Exists(path)) continue;
+            extension = ext;
+            return path;
+        }
+        return null;
+    }
+
+    /// <summary>Returns a stored image or document path and its kind ("image" | "document").</summary>
+    public string? FindAny(string? uploadId, out string kind, out string extension)
+    {
+        kind = "";
+        extension = "";
+        var image = FindImage(uploadId);
+        if (image is not null)
+        {
+            kind = "image";
+            extension = Path.GetExtension(image).ToLowerInvariant();
+            return image;
+        }
+        var document = FindDocument(uploadId, out extension);
+        if (document is not null) kind = "document";
+        return document;
     }
 
     /// <summary>Cached design spec JSON for an upload (written after a successful vision analysis).</summary>

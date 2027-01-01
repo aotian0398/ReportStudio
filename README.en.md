@@ -51,6 +51,7 @@ A reporting delivery automation platform for enterprises: model Excel/database m
 - Metric snapshot history and trend analysis (`list_metric_snapshots` / `get_metric_history`): the engine returns per-point changes, trend statistics, series category changes and data-quality warnings; the model only interprets them and never invents history
 - Agent workbench upgrades: template doctor and one-click repair (DOCX / HTML / PPTX placeholder validation, saved as a new template), automated report review, dimension attribution, alert triage, sensitive-field and row-level-security suggestions, natural-language schedule/alert drafts and one-sentence report package drafts
 - Background workspace inspections (`Agent:Inspection`): periodically checks template references, alerts, schedules and metric snapshots; results appear under “Inspection” in the AI assistant and are advisory only
+- Legacy report migration: upload DOCX / PPTX / HTML / XLSX files or report screenshots to map old placeholders while preserving layout or create template / inline datasource drafts; “Deep mode” runs a Planner → Executor → Reviewer multi-agent workflow with bounded revisions
 - AI dashboard auto-layout / styling / generation from a reference image, plus professionally styled DOCX template drafts (cover, table of contents, headings, lists, tables, callouts, native charts and four style presets)
 - Numbers, filters and validation always come from the deterministic engine; the model only calls tools and never saves definitions automatically
 

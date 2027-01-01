@@ -578,6 +578,45 @@ public sealed class AgentToolCatalog
             }
             """,
             Execute = (args, _) => Task.FromResult(DraftReportPackage(args))
+        },
+        new AgentTool
+        {
+            Name = "migrate_legacy_report",
+            Title = "迁移旧报表/模板文件",
+            Description = "Migrate an uploaded legacy report/template document (DOCX / PPTX / HTML / XLSX) into reviewable ReportStudio drafts. Pass the `uploadId` from the document attachment note. DOCX/PPTX: if placeholders exist, the original layout is preserved and legacy tokens (${x}, [[x]], plain {{x}}) or broken ReportStudio tags are mapped to real workspace ids; static files are rebuilt as a clean template outline. HTML: returns a migrated HTML template draft. XLSX: extracts the first sheet (up to 200 rows) into an inline datasource draft. Returns a `templateDraft` / `definitionDraft` plus a `migrationReport` card (mappings, issues, notes). Nothing is saved; the user must confirm each card. Use `migrate_report_from_image` for screenshot/image reports.",
+            ParametersJson = """
+            {
+              "type": "object",
+              "properties": {
+                "uploadId": {"type": "string", "description": "Document upload id (doc_...) from the attachment note."},
+                "name": {"type": "string", "description": "Original file name (optional, used for the title)."},
+                "title": {"type": "string", "description": "Optional title override for the migrated template/datasource."},
+                "project": {"type": "string", "description": "Optional project name; defaults to the current project context."},
+                "targetFormat": {"type": "string", "description": "Optional preferred output format hint (html / docx); server chooses the best preservation strategy."}
+              },
+              "required": ["uploadId"]
+            }
+            """,
+            Execute = (args, _) => Task.FromResult(MigrateLegacyReport(args))
+        },
+        new AgentTool
+        {
+            Name = "migrate_report_from_image",
+            Title = "按截图迁移旧报告",
+            Description = "Rebuild a legacy report screenshot or exported report image into a NEW ReportStudio template draft using the vision model. Pass the image `uploadId` from the attachment note. The server gives the vision model the real workspace metric/table/parameter catalog; it returns an HTML or DOCX template draft that may only reference real catalog ids via {{metric.<id>}} / {{table.<id>}} / {{params.<name>}} (HTML) or {{m:<id>}} / {{#t:<id>}} (DOCX). The returned `templateDraft` can be saved as a template; problems are listed on a `migrationReport` card. This is a structural/style rebuild, not a pixel-perfect clone; never claim numbers are real until rendered.",
+            ParametersJson = """
+            {
+              "type": "object",
+              "properties": {
+                "uploadId": {"type": "string", "description": "Image upload id (img_...) from the attachment note."},
+                "title": {"type": "string", "description": "Optional title override."},
+                "project": {"type": "string", "description": "Optional project name; defaults to the current project context."},
+                "format": {"type": "string", "enum": ["html", "docx"], "description": "Preferred template format (default html)."}
+              },
+              "required": ["uploadId"]
+            }
+            """,
+            Execute = (args, cancellationToken) => MigrateReportFromImageAsync(args, cancellationToken)
         }
     };
 
@@ -2804,6 +2843,379 @@ public sealed class AgentToolCatalog
             Artifacts = artifacts
         };
     }
+
+    // ---------------------------------------------------------------- legacy report migration
+
+    private AgentToolResult MigrateLegacyReport(JsonElement args)
+    {
+        if (_uploads is null)
+            throw new InvalidOperationException(Loc.T("当前环境未启用文件上传。"));
+        var uploadId = (ArgString(args, "uploadId") ?? "").Trim();
+        if (uploadId.Length == 0) throw new InvalidOperationException(Loc.T("migrate_legacy_report 需要 uploadId"));
+        var path = _uploads.FindDocument(uploadId, out var extension)
+                   ?? throw new InvalidOperationException(Loc.T("未找到上传的文档或文件已过期：{0}", uploadId));
+        var name = (ArgString(args, "name") ?? "").Trim();
+        if (name.Length == 0) name = Path.GetFileName(path);
+        var project = (ArgString(args, "project") ?? "").Trim() is { Length: > 0 } value ? value : _currentProject;
+        var result = new LegacyReportMigrator(_store).Migrate(File.ReadAllBytes(path), extension, name, project,
+            ArgString(args, "targetFormat"));
+        var titleOverride = (ArgString(args, "title") ?? "").Trim();
+        if (titleOverride.Length > 0)
+        {
+            result.Title = titleOverride.Length > 80 ? titleOverride[..80] : titleOverride;
+            if (result.DatasourceDraft is not null) result.DatasourceDraft["name"] = result.Title;
+        }
+
+        var artifacts = new List<AgentArtifact>();
+        var manifest = new List<object>();
+        if (result.TemplateFormat.Length > 0)
+        {
+            var bytes = result.TemplateBase64 is null ? null : Convert.FromBase64String(result.TemplateBase64);
+            var artifact = BuildMigratedTemplateDraft(result.Title, result.TemplateFormat, result.Project,
+                Loc.T("旧报表迁移草稿（{0}）", result.TemplateFormat.ToUpperInvariant()), result.TemplateContent, bytes);
+            artifacts.Add(artifact);
+            manifest.Add(new { artifactId = artifact.Id, artifactKind = artifact.Kind, kind = "template", format = result.TemplateFormat, title = artifact.Title });
+        }
+        if (result.DatasourceDraft is not null)
+        {
+            var datasourceArtifact = BuildDefinitionDraft("datasource", result.DatasourceDraft,
+                Loc.T("由 Excel 旧报表提取的内联数据源草稿"));
+            if (datasourceArtifact is not null)
+            {
+                artifacts.Add(datasourceArtifact);
+                manifest.Add(new { artifactId = datasourceArtifact.Id, artifactKind = datasourceArtifact.Kind, kind = "datasource", title = datasourceArtifact.Title });
+            }
+        }
+
+        var data = new
+        {
+            sourceType = result.SourceType,
+            sourceName = result.SourceName,
+            title = result.Title,
+            project = result.Project,
+            templateFormat = result.TemplateFormat,
+            tagCount = result.TagCount,
+            appliedCount = result.AppliedCount,
+            mappings = result.Mappings,
+            issues = result.Issues,
+            notes = result.Notes,
+            sheetNames = result.SheetNames,
+            outlinePreview = AgentJson.Truncate(result.Outline, 2000),
+            datasource = result.DatasourceDraft is null ? null : new
+            {
+                id = result.DatasourceDraft["id"]?.GetValue<string>(),
+                name = result.DatasourceDraft["name"]?.GetValue<string>(),
+                columnCount = result.DatasourceDraft["inlineColumns"]?.AsArray().Count ?? 0,
+                rowCount = result.DatasourceDraft["inlineRows"]?.AsArray().Count ?? 0
+            }
+        };
+        var reportArtifact = new AgentArtifact
+        {
+            Id = NewId("mig"),
+            Kind = "migrationReport",
+            Title = Loc.T("旧报表迁移：{0}", result.Title),
+            Summary = Loc.T("迁移 {0} 个占位符，{1} 个问题，{2} 个草稿", result.AppliedCount, result.Issues.Count, artifacts.Count),
+            Data = AgentJson.Node(data)!
+        };
+        artifacts.Insert(0, reportArtifact);
+        manifest.Insert(0, new { artifactId = reportArtifact.Id, artifactKind = reportArtifact.Kind, kind = "migrationReport", title = reportArtifact.Title });
+
+        var payload = new Dictionary<string, object?>
+        {
+            ["ok"] = true,
+            ["sourceType"] = result.SourceType,
+            ["title"] = result.Title,
+            ["project"] = result.Project,
+            ["templateFormat"] = result.TemplateFormat,
+            ["tagCount"] = result.TagCount,
+            ["appliedCount"] = result.AppliedCount,
+            ["mappings"] = result.Mappings,
+            ["issues"] = result.Issues,
+            ["notes"] = result.Notes,
+            ["artifacts"] = manifest,
+            ["saved"] = false,
+            ["note"] = "Migration drafts created for user review. Nothing is saved until the user confirms each card."
+        };
+        var node = AgentJson.Node(payload)!;
+        var summary = Loc.T("旧报表迁移完成：{0} 个占位符，{1} 个问题", result.AppliedCount, result.Issues.Count);
+        return new AgentToolResult
+        {
+            Content = node.ToJsonString(AgentJson.Options),
+            Ok = true,
+            Summary = summary,
+            View = node,
+            Artifacts = artifacts
+        };
+    }
+
+    private AgentArtifact BuildMigratedTemplateDraft(string title, string format, string project, string summary,
+        string? content, byte[]? bytes)
+    {
+        var fileName = SafeDraftFileName(title) + "." + format;
+        var data = new JsonObject
+        {
+            ["format"] = format,
+            ["fileName"] = fileName,
+            ["project"] = ProjectDefaults.Normalize(project),
+            ["bytes"] = format == "html" ? Encoding.UTF8.GetByteCount(content ?? "") : bytes?.Length ?? 0
+        };
+        if (format == "html") data["content"] = content ?? "";
+        else data["base64"] = Convert.ToBase64String(bytes ?? Array.Empty<byte>());
+        return new AgentArtifact
+        {
+            Id = NewId("tpl"),
+            Kind = "templateDraft",
+            Title = title,
+            Summary = summary,
+            Data = data
+        };
+    }
+
+    private async Task<AgentToolResult> MigrateReportFromImageAsync(JsonElement args, CancellationToken cancellationToken)
+    {
+        if (_vision is null || !_vision.Configured)
+            throw new InvalidOperationException(Loc.T("未配置视觉模型：请在 Agent:Vision 中设置支持图片输入的 Model（以及需要时的 BaseUrl / ApiKey）。"));
+        if (_uploads is null)
+            throw new InvalidOperationException(Loc.T("当前环境未启用文件上传。"));
+        var uploadId = (ArgString(args, "uploadId") ?? "").Trim();
+        if (uploadId.Length == 0) throw new InvalidOperationException(Loc.T("migrate_report_from_image 需要 uploadId"));
+        var imagePath = _uploads.FindImage(uploadId)
+                        ?? throw new InvalidOperationException(Loc.T("未找到上传的图片或图片已过期：{0}", uploadId));
+        var format = (ArgString(args, "format") ?? "html").Trim().ToLowerInvariant();
+        if (format is not ("html" or "docx")) format = "html";
+        var project = (ArgString(args, "project") ?? "").Trim() is { Length: > 0 } value ? value : _currentProject;
+        var normalizedProject = ProjectDefaults.Normalize(project);
+
+        var bytes = await File.ReadAllBytesAsync(imagePath, cancellationToken);
+        var dataUrl = $"data:{AgentUploadStore.ContentType(imagePath)};base64,{Convert.ToBase64String(bytes)}";
+        var catalog = BuildMigrationCatalog(normalizedProject);
+        var prompt = BuildReportMigrationPrompt(normalizedProject, format, catalog);
+        var completion = await _vision.Client.CompleteAsync(
+            new[] { AgentChatMessage.UserWithImages(prompt, new[] { dataUrl }) },
+            Array.Empty<AgentToolSpec>(), cancellationToken);
+        var spec = ParseVisionMigrationSpec(completion.Content);
+        var title = (ArgString(args, "title") ?? "").Trim();
+        if (title.Length == 0) title = (spec.Title ?? "").Trim();
+        if (title.Length == 0) title = Loc.T("旧报告模板");
+        if (title.Length > 80) title = title[..80];
+        var content = (spec.Content ?? "").Trim();
+        if (content.Length == 0) throw new InvalidOperationException(Loc.T("视觉模型没有返回模板内容"));
+
+        var issues = new List<LegacyMigrationIssue>();
+        string? htmlContent = null;
+        byte[]? draftBytes = null;
+        if (format == "html")
+        {
+            if (content.Length > 300_000) throw new InvalidOperationException(Loc.T("HTML 模板内容过长（最多 300000 字符）"));
+            htmlContent = content;
+            ValidateHtmlTemplateDraft(htmlContent, issues);
+        }
+        else
+        {
+            if (content.Length > 100_000) throw new InvalidOperationException(Loc.T("DOCX 模板大纲过长（最多 100000 字符）"));
+            draftBytes = DocxDraftBuilder.Build(title, content, "default");
+            ValidateDocxTemplateDraft(content, issues);
+        }
+
+        var templateArtifact = BuildMigratedTemplateDraft(title, format, normalizedProject,
+            Loc.T("按截图迁移的旧报告模板草稿"), htmlContent, draftBytes);
+        var data = new
+        {
+            sourceType = "image",
+            sourceName = Path.GetFileName(imagePath),
+            title,
+            project = normalizedProject,
+            templateFormat = format,
+            tagCount = 0,
+            appliedCount = 0,
+            mappings = Array.Empty<object>(),
+            issues,
+            notes = new[] { Loc.T("已根据旧报告截图重建 {0} 模板草稿；请确认布局、占位符与真实数据绑定。", format.ToUpperInvariant()) },
+            datasource = (object?)null
+        };
+        var reportArtifact = new AgentArtifact
+        {
+            Id = NewId("mig"),
+            Kind = "migrationReport",
+            Title = Loc.T("旧报表迁移：{0}", title),
+            Summary = Loc.T("视觉迁移模板草稿，{0} 个问题", issues.Count),
+            Data = AgentJson.Node(data)!
+        };
+        var artifacts = new List<AgentArtifact> { reportArtifact, templateArtifact };
+        var payload = new Dictionary<string, object?>
+        {
+            ["ok"] = true,
+            ["sourceType"] = "image",
+            ["title"] = title,
+            ["project"] = normalizedProject,
+            ["templateFormat"] = format,
+            ["issues"] = issues,
+            ["notes"] = new[] { Loc.T("已根据截图重建 {0} 模板草稿；尚未保存，请检查 migrationReport 中的问题。", format.ToUpperInvariant()) },
+            ["artifacts"] = new object[]
+            {
+                new { artifactId = reportArtifact.Id, artifactKind = reportArtifact.Kind, kind = "migrationReport", title = reportArtifact.Title },
+                new { artifactId = templateArtifact.Id, artifactKind = templateArtifact.Kind, kind = "template", format, title = templateArtifact.Title }
+            },
+            ["saved"] = false
+        };
+        var node = AgentJson.Node(payload)!;
+        var summary = Loc.T("按截图生成旧报告迁移模板草稿（{0}，{1} 个问题）", format.ToUpperInvariant(), issues.Count);
+        return new AgentToolResult
+        {
+            Content = node.ToJsonString(AgentJson.Options),
+            Ok = true,
+            Summary = summary,
+            View = node,
+            Artifacts = artifacts
+        };
+    }
+
+    private string BuildMigrationCatalog(string project)
+    {
+        bool InScope(string? value) => string.Equals(ProjectDefaults.Normalize(value), project, StringComparison.OrdinalIgnoreCase);
+        var metrics = _store.Metrics.Where(item => InScope(item.Project)).Take(120)
+            .Select(item => new { id = item.Id, name = item.Name, kind = item.IsSeries ? "series" : item.IsDerived ? "derived" : item.IsSql ? "sql" : "scalar" }).ToList();
+        if (metrics.Count == 0)
+            metrics = _store.Metrics.Take(120).Select(item => new { id = item.Id, name = item.Name, kind = item.IsSeries ? "series" : item.IsDerived ? "derived" : item.IsSql ? "sql" : "scalar" }).ToList();
+        var tables = _store.Tables.Where(item => InScope(item.Project)).Take(80)
+            .Select(item => new { id = item.Id, name = item.Name }).ToList();
+        if (tables.Count == 0) tables = _store.Tables.Take(80).Select(item => new { id = item.Id, name = item.Name }).ToList();
+        var parameters = _store.Parameters.Where(item => InScope(item.Project)).Take(60).Select(item => item.Name).ToList();
+        return AgentJson.Node(new { metrics, tables, parameters })!.ToJsonString(AgentJson.Options);
+    }
+
+    private static string BuildReportMigrationPrompt(string project, string format, string catalogJson)
+    {
+        var template = """
+        You are a report migration analyst. Analyze the attached screenshot/scan of a legacy report and rebuild it as a ReportStudio template draft in [[FORMAT]] format. Return ONLY one JSON object — no markdown fences, no commentary.
+
+        JSON shape:
+        { "title": "report title from the image or a sensible one in the image's language", "format": "[[FORMAT_LOWER]]", "content": "..." }
+
+        Rules:
+        - For "html": content must be one complete self-contained HTML document with inline CSS, preserving the report's visual hierarchy, sections, colors, typography, KPI tiles, charts/tables layout (use responsive HTML/CSS grids; no external scripts/fonts/images). Use ONLY ReportStudio placeholders for dynamic facts: {{metric.<metricId>}}, {{table.<tableId>}}, {{params.<name>}} (and optionally {{layout.<layoutId>}}). Never hard-code numbers or period-specific conclusions; use short static labels/commentary that stay true across periods. Prefer real catalog ids that match the visible titles semantically.
+        - For "docx": content is a Markdown outline: '# ' / '## ' / '### ' headings, paragraphs, '- ' bullets, '1. ' numbered lists, pipe tables, '> ' callouts, '---' dividers and optional standalone chart lines. Use literal ReportStudio tags like {{m:<metricId>}} (with optional |format) and {{p:<name>}}; table loops use a template row with {{#t:<tableId>}} and {{t:<tableId>.<field>}} plus {{t:<tableId>.__index}}. Never hard-code dynamic numbers; write structure and reusable commentary.
+        - Use ONLY exact ids/names from the catalog below for placeholders. If no catalog entry clearly fits a region, use a text heading/label instead of inventing an id or placeholder. Do not bind a scalar metric to a chart placeholder in DOCX; use series metrics for charts.
+        - Keep the user's language for visible text. Output at most one HTML document or one Markdown outline, concise enough for a template draft.
+
+        Current project context: [[PROJECT]]
+
+        Workspace catalog:
+        [[CATALOG]]
+        """;
+        return template
+            .Replace("[[FORMAT_LOWER]]", format)
+            .Replace("[[FORMAT]]", format.ToUpperInvariant())
+            .Replace("[[PROJECT]]", project.Length > 0 ? project : "默认项目")
+            .Replace("[[CATALOG]]", catalogJson);
+    }
+
+    private sealed class VisionMigrationSpec
+    {
+        public string? Title { get; set; }
+        public string? Format { get; set; }
+        public string? Content { get; set; }
+    }
+
+    private static VisionMigrationSpec ParseVisionMigrationSpec(string? content)
+    {
+        var text = (content ?? "").Trim();
+        if (text.Length == 0) throw new InvalidOperationException(Loc.T("视觉模型没有返回模板内容"));
+        if (text.StartsWith("```", StringComparison.Ordinal))
+        {
+            var firstLine = text.IndexOf('\n');
+            if (firstLine >= 0) text = text[(firstLine + 1)..];
+            var fence = text.LastIndexOf("```", StringComparison.Ordinal);
+            if (fence >= 0) text = text[..fence];
+        }
+        var start = text.IndexOf('{');
+        var end = text.LastIndexOf('}');
+        if (start >= 0 && end > start)
+        {
+            try { return JsonSerializer.Deserialize<VisionMigrationSpec>(text[start..(end + 1)], AgentJson.Options) ?? new VisionMigrationSpec(); }
+            catch (JsonException) { /* fall through to raw content */ }
+        }
+        // Some vision models return the HTML document directly; accept that as content.
+        if (text.StartsWith("<!DOCTYPE", StringComparison.OrdinalIgnoreCase) ||
+            text.StartsWith("<html", StringComparison.OrdinalIgnoreCase))
+            return new VisionMigrationSpec { Content = text };
+        throw new InvalidOperationException(Loc.T("视觉模型返回的模板 JSON 无法解析：{0}", AgentJson.Truncate(text, 200)));
+    }
+
+    private void ValidateHtmlTemplateDraft(string html, List<LegacyMigrationIssue> issues)
+    {
+        foreach (Match match in Regex.Matches(html, @"\{\{\s*([^{}]+?)\s*\}\}"))
+        {
+            var inner = match.Groups[1].Value.Trim();
+            var dot = inner.IndexOf('.');
+            if (dot <= 0) { continue; }
+            var prefix = inner[..dot].Trim().ToLowerInvariant();
+            var key = inner[(dot + 1)..].Trim();
+            if (key.Length == 0) continue;
+            bool ok;
+            if (prefix == "metric") ok = FindMetric(key) is not null;
+            else if (prefix == "table") ok = FindTable(key) is not null;
+            else if (prefix == "layout") ok = _store.TableLayouts.Any(item =>
+                string.Equals(item.Id, key, StringComparison.OrdinalIgnoreCase) || string.Equals(item.Name, key, StringComparison.OrdinalIgnoreCase));
+            else if (prefix == "params") ok = FindParameterByName(key) is not null;
+            else continue;
+            if (ok) continue;
+            issues.Add(new LegacyMigrationIssue
+            {
+                Severity = "error",
+                Code = prefix switch { "metric" => "missingMetric", "table" => "missingTable", "layout" => "missingLayout", _ => "missingParameter" },
+                Token = match.Value,
+                Message = prefix switch
+                {
+                    "metric" => Loc.T("HTML 模板中的度量不存在：{0}", key),
+                    "table" => Loc.T("HTML 模板中的表格不存在：{0}", key),
+                    "layout" => Loc.T("HTML 模板中的表格布局不存在：{0}", key),
+                    _ => Loc.T("HTML 模板中的参数不存在：{0}", key)
+                }
+            });
+        }
+    }
+
+    private void ValidateDocxTemplateDraft(string markdown, List<LegacyMigrationIssue> issues)
+    {
+        foreach (Match match in Regex.Matches(markdown, @"\{\{\s*([^{}]+?)\s*\}\}"))
+        {
+            var inner = match.Groups[1].Value.Trim();
+            var (name, _) = TagText.SplitFormat(inner);
+            if (name.StartsWith("m:", StringComparison.OrdinalIgnoreCase))
+            {
+                var key = name[2..].Trim();
+                if (FindMetric(key) is null) issues.Add(new LegacyMigrationIssue
+                {
+                    Severity = "error", Code = "missingMetric", Token = match.Value,
+                    Message = Loc.T("引用的度量值不存在：{0}", key)
+                });
+            }
+            else if (name.StartsWith("#t:", StringComparison.OrdinalIgnoreCase))
+            {
+                var key = name[3..].Trim();
+                if (FindTable(key) is null && FindSource(key) is null) issues.Add(new LegacyMigrationIssue
+                {
+                    Severity = "error", Code = "missingTable", Token = match.Value,
+                    Message = Loc.T("引用的数据源或表格不存在：{0}", key)
+                });
+            }
+            else if (name.StartsWith("p:", StringComparison.OrdinalIgnoreCase))
+            {
+                var key = name[2..].Trim();
+                if (FindParameterByName(key) is null) issues.Add(new LegacyMigrationIssue
+                {
+                    Severity = "error", Code = "missingParameter", Token = match.Value,
+                    Message = Loc.T("参数不存在：{0}", key)
+                });
+            }
+        }
+    }
+
+    private ParameterDefinition? FindParameterByName(string key) =>
+        _store.Parameters.FirstOrDefault(item =>
+            string.Equals(item.Name, key, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(item.Id, key, StringComparison.OrdinalIgnoreCase));
 
     // ---------------------------------------------------------------- helpers
 

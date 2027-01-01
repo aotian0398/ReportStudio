@@ -3108,6 +3108,28 @@
         }
       }
     },
+    "/api/agent/workflows": {
+      "post": {
+        "tags": [
+          "ReportStudio.Web"
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentChatRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
     "/api/agent/inspections": {
       "get": {
         "tags": [

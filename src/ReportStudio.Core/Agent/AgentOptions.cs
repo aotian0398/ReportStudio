@@ -22,6 +22,9 @@ public sealed class AgentOptions
     /// <summary>Maximum model calls (tool rounds) per user turn.</summary>
     public int MaxSteps { get; set; } = 6;
 
+    /// <summary>How many planner/reviewer revision rounds a deep workflow may run (0-2).</summary>
+    public int WorkflowMaxRevisions { get; set; } = 1;
+
     /// <summary>Per-request timeout for one model call.</summary>
     public int TimeoutSeconds { get; set; } = 90;
 

@@ -109,7 +109,7 @@ public class AgentTests
         using var env = new TestEnv();
         var catalog = Catalog(env).Catalog;
 
-        Assert.Equal(20, catalog.Tools.Count);
+        Assert.Equal(22, catalog.Tools.Count);
         Assert.Contains(catalog.Tools, tool => tool.Name == "arrange_dashboard");
         Assert.Contains(catalog.Tools, tool => tool.Name == "style_dashboard");
         Assert.Contains(catalog.Tools, tool => tool.Name == "create_dashboard_from_image");
@@ -119,6 +119,8 @@ public class AgentTests
         Assert.Contains(catalog.Tools, tool => tool.Name == "triage_alerts");
         Assert.Contains(catalog.Tools, tool => tool.Name == "scan_sensitive_fields");
         Assert.Contains(catalog.Tools, tool => tool.Name == "draft_report_package");
+        Assert.Contains(catalog.Tools, tool => tool.Name == "migrate_legacy_report");
+        Assert.Contains(catalog.Tools, tool => tool.Name == "migrate_report_from_image");
         Assert.Equal(catalog.Tools.Count, catalog.Specs.Count);
         Assert.Equal(catalog.Tools.Count, catalog.Tools.Select(tool => tool.Name).Distinct(StringComparer.OrdinalIgnoreCase).Count());
         foreach (var tool in catalog.Tools)

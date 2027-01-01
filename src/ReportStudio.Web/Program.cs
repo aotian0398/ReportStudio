@@ -250,6 +250,7 @@ builder.Services.AddScoped<IAgentSkillStore>(sp =>
     return sp.GetRequiredService<TenantRegistry>().AgentSkillsFor(tenant.Id);
 });
 builder.Services.AddScoped<AgentRunner>();
+builder.Services.AddScoped<AgentWorkflowRunner>();
 
 // ---------------------------------------------------------------- json / limits
 

@@ -61,6 +61,16 @@
         }}
       </span>
       <v-switch
+        v-model="workflowMode"
+        :label="$t('深度模式')"
+        :title="$t('先规划再执行并复核，模型调用次数更多')"
+        color="primary"
+        density="compact"
+        hide-details
+        class="agent-workflow-toggle"
+        @update:model-value="persistWorkflowMode"
+      />
+      <v-switch
         v-if="sqlOutputAllowed"
         v-model="showSql"
         :label="$t('显示 SQL')"
@@ -113,7 +123,7 @@
               <div class="agent-user-text">{{ msg.content }}</div>
               <div v-if="msg.attachments?.length" class="agent-user-attachments">
                 <span v-for="(att, attIndex) in msg.attachments" :key="attIndex" class="agent-user-attachment">
-                  <v-icon icon="mdi-image-outline" size="14" />
+                  <v-icon :icon="att.kind === 'document' ? 'mdi-file-document-outline' : 'mdi-image-outline'" size="14" />
                   {{ att.name }}
                 </span>
               </div>
@@ -124,6 +134,59 @@
                 <span>{{ $t('正在思考并调用工具…') }}</span>
               </div>
               <div v-if="msg.content" class="agent-answer" v-html="renderMarkdown(msg.content)"></div>
+              <details v-if="msg.workflow" class="agent-workflow" open>
+                <summary>
+                  <v-icon icon="mdi-sitemap-outline" size="16" color="primary" />
+                  <span class="agent-step-title">{{ $t('规划与复核') }}</span>
+                  <span class="agent-step-summary">
+                    {{ $t('{steps} 个计划步骤 · {iterations} 轮执行 · 复核：{verdict}', {
+                      steps: msg.workflow.plan?.steps?.length || 0,
+                      iterations: msg.workflow.iterations || 0,
+                      verdict: workflowVerdictLabel(msg.workflow.review?.verdict),
+                    }) }}
+                  </span>
+                </summary>
+                <div class="workflow-body">
+                  <div v-if="msg.workflow.phases?.length" class="workflow-phases">
+                    <v-chip
+                      v-for="(phase, phaseIndex) in msg.workflow.phases"
+                      :key="phaseIndex"
+                      size="x-small"
+                      variant="tonal"
+                      :color="phase.status === 'warning' || phase.status === 'fallback' ? 'warning' : 'primary'"
+                      :title="phase.summary || ''"
+                    >
+                      {{ workflowPhaseLabel(phase.name) }} · {{ phase.elapsedMs || 0 }} ms
+                    </v-chip>
+                  </div>
+                  <div class="workflow-section">
+                    <div class="workflow-section-title">{{ $t('计划') }}<span v-if="msg.workflow.plan?.goal"> · {{ msg.workflow.plan.goal }}</span></div>
+                    <ol v-if="msg.workflow.plan?.steps?.length" class="workflow-steps">
+                      <li v-for="(step, stepIndex) in msg.workflow.plan.steps" :key="stepIndex">
+                        <span class="font-weight-medium">{{ step.title }}</span>
+                        <span v-if="step.toolHint" class="rs-muted"> · {{ step.toolHint }}</span>
+                        <div v-if="step.acceptance" class="workflow-step-note">{{ step.acceptance }}</div>
+                      </li>
+                    </ol>
+                    <div v-if="msg.workflow.plan?.risks?.length" class="workflow-step-note">
+                      {{ $t('风险提示') }}：{{ msg.workflow.plan.risks.join('；') }}
+                    </div>
+                  </div>
+                  <div class="workflow-section">
+                    <div class="workflow-section-title">{{ $t('复核') }} · {{ workflowVerdictLabel(msg.workflow.review?.verdict) }}</div>
+                    <ul v-if="msg.workflow.review?.issues?.length" class="review-list">
+                      <li v-for="(issue, issueIndex) in msg.workflow.review.issues" :key="issueIndex">{{ issue }}</li>
+                    </ul>
+                    <div v-if="msg.workflow.review?.revisionInstructions" class="workflow-step-note">
+                      {{ $t('修订意见') }}：{{ msg.workflow.review.revisionInstructions }}
+                    </div>
+                    <div v-if="msg.workflow.review?.error" class="workflow-step-note">{{ msg.workflow.review.error }}</div>
+                    <div v-if="!msg.workflow.review?.issues?.length && !msg.workflow.review?.error" class="workflow-step-note">
+                      {{ $t('未发现需要修订的问题。') }}
+                    </div>
+                  </div>
+                </div>
+              </details>
               <div v-if="msg.steps?.length" class="agent-steps">
                 <details
                   v-for="(step, stepIndex) in msg.steps"
@@ -464,6 +527,51 @@
                     {{ artifact.data.notes.join(' ') }}
                   </div>
                 </template>
+
+                <template v-else-if="artifact.kind === 'migrationReport'">
+                  <div class="artifact-head">
+                    <v-icon icon="mdi-file-swap-outline" size="18" color="primary" />
+                    <div class="artifact-title">{{ artifact.title }}</div>
+                    <v-chip size="x-small" variant="tonal" color="primary">
+                      {{ (artifact.data?.templateFormat || artifact.data?.sourceType || '').toUpperCase() }}
+                    </v-chip>
+                  </div>
+                  <div v-if="artifact.summary" class="artifact-summary">{{ artifact.summary }}</div>
+                  <div class="text-caption rs-muted">
+                    {{ artifact.data?.sourceName }}
+                    <template v-if="artifact.data?.project"> · {{ artifact.data.project }}</template>
+                  </div>
+                  <div v-if="artifact.data?.mappings?.length" class="review-section">
+                    <div class="review-section-title">{{ $t('占位符映射') }}</div>
+                    <div v-for="(mapping, index) in artifact.data.mappings" :key="index" class="migration-mapping">
+                      <code>{{ mapping.from }}</code>
+                      <span class="rs-muted">→</span>
+                      <code>{{ mapping.to }}</code>
+                      <span v-if="mapping.targetName" class="text-caption rs-muted">{{ mapping.targetName }}</span>
+                      <v-chip v-if="mapping.count > 1" size="x-small" variant="tonal">×{{ mapping.count }}</v-chip>
+                    </div>
+                  </div>
+                  <div v-if="artifact.data?.issues?.length" class="review-section">
+                    <div class="review-section-title">{{ $t('待确认问题') }}</div>
+                    <div v-for="(issue, index) in artifact.data.issues" :key="index" class="migration-issue">
+                      <v-chip size="x-small" variant="tonal" :color="issue.severity === 'error' ? 'error' : 'warning'">
+                        {{ issue.severity === 'error' ? $t('错误') : $t('提醒') }}
+                      </v-chip>
+                      <span>{{ issue.message }}</span>
+                      <code v-if="issue.token">{{ issue.token }}</code>
+                    </div>
+                  </div>
+                  <div v-if="artifact.data?.notes?.length" class="review-section">
+                    <div class="review-section-title">{{ $t('迁移说明') }}</div>
+                    <ul class="review-list">
+                      <li v-for="(note, index) in artifact.data.notes" :key="index">{{ note }}</li>
+                    </ul>
+                  </div>
+                  <details v-if="artifact.data?.outlinePreview" class="artifact-details">
+                    <summary>{{ $t('查看提取的文档结构') }}</summary>
+                    <pre>{{ artifact.data.outlinePreview }}</pre>
+                  </details>
+                </template>
               </div>
 
               <div v-if="msg.truncated" class="agent-truncated text-caption">
@@ -484,14 +592,19 @@
               alt=""
               class="agent-attachment-thumb"
             />
+            <v-icon
+              v-else
+              :icon="pendingAttachment.kind === 'document' ? 'mdi-file-document-outline' : 'mdi-image-outline'"
+              size="16"
+            />
             <span class="agent-attachment-name">{{ pendingAttachment.name }}</span>
             <v-btn
               icon="mdi-close"
               size="x-small"
               variant="text"
               :disabled="sending"
-              :title="$t('移除图片')"
-              :aria-label="$t('移除图片')"
+              :title="$t('移除附件')"
+              :aria-label="$t('移除附件')"
               @click="clearAttachment"
             />
           </div>
@@ -513,18 +626,27 @@
           <v-btn
             icon="mdi-image-plus-outline"
             variant="text"
-            :title="visionReady ? $t('附加参考图片（截图或 Figma 导出的 PNG），让 AI 按图片生成看板') : $t('未配置视觉模型，暂不能按图片生成看板')"
+            :title="visionReady ? $t('附加参考图片（截图或 Figma 导出的 PNG），让 AI 按图片生成看板或迁移旧报告') : $t('未配置视觉模型，暂不能按图片生成看板或迁移旧报告')"
             :aria-label="$t('附加参考图片')"
-            :disabled="!canSend || uploadingImage || !visionReady"
+            :disabled="!canSend || uploadingImage || uploadingDocument || !visionReady"
             :loading="uploadingImage"
             @click="pickImage"
+          />
+          <v-btn
+            icon="mdi-paperclip"
+            variant="text"
+            :title="$t('附加旧报表/模板文件（DOCX / PPTX / XLSX / HTML），让 AI 生成迁移草稿')"
+            :aria-label="$t('附加旧报表文件')"
+            :disabled="!canSend || uploadingImage || uploadingDocument"
+            :loading="uploadingDocument"
+            @click="pickDocument"
           />
           <v-btn
             color="primary"
             variant="flat"
             prepend-icon="mdi-send-outline"
             :loading="sending"
-            :disabled="!canSend || !input.trim() || uploadingImage"
+            :disabled="!canSend || !input.trim() || uploadingImage || uploadingDocument"
             @click="send()"
           >
             {{ $t('发送') }}
@@ -536,6 +658,13 @@
           accept="image/png,image/jpeg,image/webp"
           class="agent-file-input"
           @change="onImagePicked"
+        />
+        <input
+          ref="docInput"
+          type="file"
+          accept=".docx,.pptx,.xlsx,.xlsm,.html,.htm"
+          class="agent-file-input"
+          @change="onDocumentPicked"
         />
       </div>
     </v-card>
@@ -784,6 +913,7 @@ type ChatAttachment = {
   name: string
   uploadId?: string
   previewUrl?: string
+  kind?: 'image' | 'document'
 }
 
 type AgentStep = {
@@ -803,6 +933,39 @@ type AgentArtifact = {
   data?: any
 }
 
+type WorkflowPlanStep = {
+  title: string
+  toolHint?: string
+  acceptance?: string
+}
+
+type WorkflowPlan = {
+  goal?: string
+  steps?: WorkflowPlanStep[]
+  risks?: string[]
+}
+
+type WorkflowReview = {
+  verdict?: string
+  issues?: string[]
+  revisionInstructions?: string
+  error?: string
+}
+
+type WorkflowPhase = {
+  name: string
+  status?: string
+  summary?: string
+  elapsedMs?: number
+}
+
+type WorkflowTrace = {
+  plan?: WorkflowPlan
+  review?: WorkflowReview
+  iterations?: number
+  phases?: WorkflowPhase[]
+}
+
 type AgentTurnResponse = {
   reply: string
   steps?: AgentStep[]
@@ -811,6 +974,10 @@ type AgentTurnResponse = {
   sessionId?: string
   truncated?: boolean
   elapsedMs?: number
+  plan?: WorkflowPlan
+  review?: WorkflowReview
+  iterations?: number
+  phases?: WorkflowPhase[]
 }
 
 type ChatMessage = {
@@ -820,6 +987,7 @@ type ChatMessage = {
   attachments?: ChatAttachment[]
   steps?: AgentStep[]
   artifacts?: AgentArtifact[]
+  workflow?: WorkflowTrace
   pending?: boolean
   error?: string
   truncated?: boolean
@@ -830,6 +998,7 @@ type AgentHistoryMessage = {
   content: string
   steps?: AgentStep[]
   artifacts?: AgentArtifact[]
+  workflow?: WorkflowTrace
   truncated?: boolean
 }
 
@@ -894,7 +1063,18 @@ function readStoredShowSql() {
   }
 }
 
+const WORKFLOW_STORAGE_KEY = 'rs-agent-workflow-mode'
+
+function readStoredWorkflow() {
+  try {
+    return localStorage.getItem(WORKFLOW_STORAGE_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+
 const status = ref<AgentStatus | null>(null)
+const workflowMode = ref(readStoredWorkflow())
 const showSql = ref(readStoredShowSql())
 const sqlOutputAllowed = computed(() => status.value?.outputSql !== false)
 const showSqlActive = computed(() => sqlOutputAllowed.value && showSql.value)
@@ -902,6 +1082,14 @@ const showSqlActive = computed(() => sqlOutputAllowed.value && showSql.value)
 function persistShowSql() {
   try {
     localStorage.setItem(SHOW_SQL_STORAGE_KEY, showSql.value ? '1' : '0')
+  } catch {
+    /* storage may be unavailable */
+  }
+}
+
+function persistWorkflowMode() {
+  try {
+    localStorage.setItem(WORKFLOW_STORAGE_KEY, workflowMode.value ? '1' : '0')
   } catch {
     /* storage may be unavailable */
   }
@@ -916,7 +1104,9 @@ const input = ref('')
 const sending = ref(false)
 const scrollEl = ref<HTMLElement | null>(null)
 const imageInput = ref<HTMLInputElement | null>(null)
+const docInput = ref<HTMLInputElement | null>(null)
 const uploadingImage = ref(false)
+const uploadingDocument = ref(false)
 const pendingAttachment = ref<ChatAttachment | null>(null)
 const attachError = ref('')
 const visionReady = computed(() => !!status.value?.visionConfigured)
@@ -1001,6 +1191,11 @@ const suggestions = [
     icon: 'mdi-package-variant-closed',
     title: '一句话生成完整报告包',
     prompt: '请用一句话生成一个完整的月度经营报告包：先查看当前项目的数据源和指标，再生成指标、表格、HTML 模板、定时发送和告警的可保存草稿。',
+  },
+  {
+    icon: 'mdi-file-swap-outline',
+    title: '迁移旧报表或旧模板（DOCX / PPTX / XLSX / HTML / 截图）',
+    prompt: '我想迁移旧报表或旧模板。请先说明可以上传哪些文件格式、会生成哪些可保存草稿，以及打开右上角「深度模式」有什么帮助。',
   },
 ]
 
@@ -1256,6 +1451,7 @@ async function loadHistory() {
           content: message.content || '',
           steps: message.steps || [],
           artifacts: message.artifacts || [],
+          workflow: message.workflow,
           truncated: !!message.truncated,
         }))
     }
@@ -1347,6 +1543,7 @@ async function onImagePicked(event: Event) {
       name: String(payload?.name || file.name || 'image'),
       uploadId: String(payload?.uploadId || ''),
       previewUrl,
+      kind: 'image',
     }
     if (!input.value.trim()) {
       input.value = t('请参考这张图片设计一个看板，布局和风格尽量接近，并绑定到工作区的指标和表格。')
@@ -1359,9 +1556,69 @@ async function onImagePicked(event: Event) {
   }
 }
 
+const DOCUMENT_EXTENSIONS = ['.docx', '.pptx', '.xlsx', '.xlsm', '.html', '.htm']
+const DOCUMENT_MAX_BYTES = 25 * 1024 * 1024
+
+function pickDocument() {
+  if (uploadingDocument.value || uploadingImage.value || sending.value) return
+  attachError.value = ''
+  docInput.value?.click()
+}
+
+/// Uploads a legacy report/template document to the short-lived tenant temp store. Only the
+/// upload id travels with the next turn; migration creates drafts that still need confirmation.
+async function onDocumentPicked(event: Event) {
+  const inputEl = event.target as HTMLInputElement
+  const file = inputEl.files?.[0]
+  inputEl.value = ''
+  if (!file) return
+  attachError.value = ''
+  const lower = file.name.toLowerCase()
+  if (!DOCUMENT_EXTENSIONS.some((extension) => lower.endsWith(extension))) {
+    attachError.value = t('支持 DOCX / PPTX / XLSX / HTML 旧报表或模板文件')
+    return
+  }
+  if (file.size > DOCUMENT_MAX_BYTES) {
+    attachError.value = t('文件过大（最大 {mb} MB）', { mb: Math.round(DOCUMENT_MAX_BYTES / 1024 / 1024) })
+    return
+  }
+  uploadingDocument.value = true
+  try {
+    const form = new FormData()
+    form.append('file', file)
+    const response = await fetch('/api/agent/uploads', {
+      method: 'POST',
+      body: form,
+      credentials: 'include',
+      headers: { 'Accept-Language': locale.value },
+    })
+    let payload: any = null
+    try {
+      const raw = await response.text()
+      payload = raw ? JSON.parse(raw) : null
+    } catch {
+      payload = null
+    }
+    if (!response.ok) throw new Error(payload?.error || t('文件上传失败'))
+    clearAttachment()
+    pendingAttachment.value = {
+      name: String(payload?.name || file.name || 'document'),
+      uploadId: String(payload?.uploadId || ''),
+      kind: 'document',
+    }
+    if (!input.value.trim()) {
+      input.value = t('请分析这个旧报表/模板文件，生成迁移草稿，并说明占位符映射和需要确认的问题。')
+    }
+  } catch (e: any) {
+    attachError.value = e?.message || t('文件上传失败')
+  } finally {
+    uploadingDocument.value = false
+  }
+}
+
 async function send(preset?: string) {
   const text = (preset ?? input.value).trim()
-  if (!text || sending.value || uploadingImage.value || !canSend.value) return
+  if (!text || sending.value || uploadingImage.value || uploadingDocument.value || !canSend.value) return
 
   const history = messages.value
     .filter((message) => message.role === 'user' || (message.role === 'assistant' && !!message.content && !message.pending && !message.error))
@@ -1376,7 +1633,7 @@ async function send(preset?: string) {
     id: nextMessageId++,
     role: 'user',
     content: text,
-    attachments: attachment ? [{ name: attachment.name }] : undefined,
+    attachments: attachment ? [{ name: attachment.name, kind: attachment.kind || 'image' }] : undefined,
   })
   input.value = ''
   if (attachment) clearAttachment()
@@ -1387,7 +1644,8 @@ async function send(preset?: string) {
   await scrollToBottom()
 
   try {
-    const response = await apiFetch<AgentTurnResponse>('/api/agent/chat', {
+    const endpoint = workflowMode.value ? '/api/agent/workflows' : '/api/agent/chat'
+    const response = await apiFetch<AgentTurnResponse>(endpoint, {
       method: 'POST',
       body: JSON.stringify({
         prompt: text,
@@ -1398,12 +1656,21 @@ async function send(preset?: string) {
       }),
     })
     if (response.sessionId) sessionId.value = response.sessionId
+    const workflow: WorkflowTrace | undefined = response.plan
+      ? {
+          plan: response.plan,
+          review: response.review,
+          iterations: response.iterations,
+          phases: response.phases,
+        }
+      : undefined
     messages.value[assistantIndex] = {
       ...messages.value[assistantIndex],
       pending: false,
       content: response.reply || '',
       steps: response.steps || [],
       artifacts: response.artifacts || [],
+      workflow,
       truncated: !!response.truncated,
     }
     // Mirror the server-side history cap so the transcript shown now matches what is reloaded.
@@ -1497,6 +1764,10 @@ function downloadTemplateDraft(artifact: AgentArtifact) {
   let blob: Blob
   if (format === 'html') {
     blob = new Blob([data.content || ''], { type: 'text/html;charset=utf-8' })
+  } else if (format === 'pptx') {
+    blob = new Blob([base64ToBytes(data.base64 || '')], {
+      type: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+    })
   } else {
     blob = new Blob([base64ToBytes(data.base64 || '')], {
       type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
@@ -1524,7 +1795,9 @@ async function saveTemplateDraft(artifact: AgentArtifact) {
     const mime =
       format === 'html'
         ? 'text/html;charset=utf-8'
-        : 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+        : format === 'pptx'
+          ? 'application/vnd.openxmlformats-officedocument.presentationml.presentation'
+          : 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
     const file = new File([bytes], data.fileName || `draft.${format}`, { type: mime })
     const form = new FormData()
     form.append('file', file)
@@ -1566,6 +1839,20 @@ async function repairTemplate(artifact: AgentArtifact) {
   } catch (e: any) {
     setArtifact(artifact.id, { busy: false, ok: false, message: e?.message || t('修复失败') })
   }
+}
+
+function workflowVerdictLabel(verdict?: string) {
+  if (verdict === 'revise') return '需修订'
+  return '通过'
+}
+
+function workflowPhaseLabel(name?: string) {
+  if (name === 'planner') return '规划'
+  if (name === 'executor') return '执行'
+  if (name === 'executor_revision') return '修订执行'
+  if (name === 'reviewer') return '复核'
+  if (name === 'reviewer_final') return '最终复核'
+  return name || ''
 }
 
 function formatReviewNumber(value: any) {
@@ -2208,9 +2495,95 @@ onMounted(async () => {
   margin-bottom: 10px;
 }
 
-.agent-sql-toggle {
+.agent-workflow-toggle {
   flex: 0 0 auto;
   margin-left: auto;
+}
+
+.agent-sql-toggle {
+  flex: 0 0 auto;
+  margin-left: 0;
+}
+
+.agent-workflow {
+  margin-top: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--rs-border-light);
+  border-radius: 8px;
+  background: var(--rs-bg-light);
+}
+
+.agent-workflow > summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  cursor: pointer;
+  font-size: 0.84rem;
+}
+
+.workflow-body {
+  margin-top: 8px;
+}
+
+.workflow-phases {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-bottom: 6px;
+}
+
+.workflow-section {
+  margin-top: 6px;
+}
+
+.workflow-section-title {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--rs-text-secondary);
+}
+
+.workflow-steps {
+  margin: 4px 0 0 18px;
+  padding: 0;
+  font-size: 0.82rem;
+  line-height: 1.55;
+  color: var(--rs-text-regular);
+}
+
+.workflow-step-note {
+  margin-top: 3px;
+  font-size: 0.8rem;
+  color: var(--rs-text-secondary);
+  line-height: 1.5;
+}
+
+.migration-mapping {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding: 3px 0;
+  font-size: 0.82rem;
+}
+
+.migration-mapping code,
+.migration-issue code {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--rs-surface);
+  font-size: 0.78rem;
+  overflow-wrap: anywhere;
+}
+
+.migration-issue {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding: 3px 0;
+  font-size: 0.82rem;
+  color: var(--rs-text-regular);
 }
 
 .agent-project-select {

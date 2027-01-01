@@ -113,25 +113,46 @@ public static class AgentApi
             if (!request.HasFormContentType) return Results.BadRequest(new { error = Loc.T("需要上传图片文件") });
             var form = await request.ReadFormAsync();
             var file = form.Files.GetFile("file");
-            if (file is null || file.Length == 0) return Results.BadRequest(new { error = Loc.T("图片为空") });
-            var maxBytes = Math.Clamp(options.Vision.MaxImageBytes, 1_000_000, 20_000_000);
-            if (file.Length > maxBytes)
-                return Results.BadRequest(new { error = Loc.T("图片不能超过 {0} MB", maxBytes / 1024 / 1024) });
+            if (file is null || file.Length == 0) return Results.BadRequest(new { error = Loc.T("文件为空") });
 
             var ext = Path.GetExtension(file.FileName).ToLowerInvariant();
-            if (ext is not (".png" or ".jpg" or ".jpeg" or ".webp"))
-                return Results.BadRequest(new { error = Loc.T("支持 PNG / JPG / WEBP 图片") });
+            var isImage = ext is ".png" or ".jpg" or ".jpeg" or ".webp";
+            var isDocument = AgentUploadStore.IsDocumentExtension(ext);
+            if (!isImage && !isDocument)
+                return Results.BadRequest(new { error = Loc.T("支持 PNG / JPG / WEBP 图片，或 DOCX / PPTX / XLSX / HTML 旧报表文件") });
+
+            var maxBytes = isImage
+                ? Math.Clamp(options.Vision.MaxImageBytes, 1_000_000, 20_000_000)
+                : 25 * 1024 * 1024;
+            if (file.Length > maxBytes)
+                return Results.BadRequest(new
+                {
+                    error = isImage
+                        ? Loc.T("图片不能超过 {0} MB", maxBytes / 1024 / 1024)
+                        : Loc.T("文件不能超过 {0} MB", maxBytes / 1024 / 1024)
+                });
+
             using var buffer = new MemoryStream();
             await file.CopyToAsync(buffer);
             var bytes = buffer.ToArray();
-            if (!AgentUploadStore.LooksLikeImage(bytes.AsSpan(0, Math.Min(bytes.Length, 12))))
-                return Results.BadRequest(new { error = Loc.T("文件内容不是有效图片") });
-
             var store = new AgentUploadStore(context.Paths.TempDir);
-            var saved = store.Save(bytes, ext);
+            string uploadId;
+            if (isImage)
+            {
+                if (!AgentUploadStore.LooksLikeImage(bytes.AsSpan(0, Math.Min(bytes.Length, 12))))
+                    return Results.BadRequest(new { error = Loc.T("文件内容不是有效图片") });
+                uploadId = store.Save(bytes, ext).UploadId;
+            }
+            else
+            {
+                if (ext is ".docx" or ".pptx" or ".xlsx" or ".xlsm" &&
+                    !(bytes.Length > 3 && bytes[0] == 0x50 && bytes[1] == 0x4B))
+                    return Results.BadRequest(new { error = Loc.T("文件内容不是有效的 Office 文档") });
+                uploadId = store.SaveDocument(bytes, ext).UploadId;
+            }
             var name = Path.GetFileName(file.FileName);
             if (name.Length > 120) name = name[..120];
-            return Results.Ok(new { uploadId = saved.UploadId, name, size = bytes.Length });
+            return Results.Ok(new { uploadId, name, size = bytes.Length, kind = isImage ? "image" : "document", extension = ext.TrimStart('.') });
         });
 
         api.MapPost("/chat", async (AgentChatRequest request, AgentRunner runner, AgentOptions options,
@@ -164,19 +185,29 @@ public static class AgentApi
             if (attachments.Count > 0)
             {
                 var uploads = new AgentUploadStore(context.Paths.TempDir);
-                var lines = new List<string>();
+                var imageLines = new List<string>();
+                var documentLines = new List<string>();
                 foreach (var attachment in attachments)
                 {
                     var uploadId = (attachment.UploadId ?? "").Trim();
-                    if (uploads.FindImage(uploadId) is null) continue;
+                    var path = uploads.FindAny(uploadId, out var kind, out var extension);
+                    if (path is null) continue;
                     var name = (attachment.Name ?? "").Trim().Replace("\r", " ").Replace("\n", " ");
                     if (name.Length > 120) name = name[..120];
-                    lines.Add($"- uploadId={uploadId} name={(name.Length > 0 ? name : "image")}");
+                    var line = $"- uploadId={uploadId} name={(name.Length > 0 ? name : (kind == "image" ? "image" : "document"))}";
+                    if (kind == "image") imageLines.Add(line);
+                    else documentLines.Add(line + $" extension={extension.TrimStart('.')}");
                 }
-                if (lines.Count == 0)
-                    return Results.BadRequest(new { error = Loc.T("图片附件不存在或已过期，请重新上传") });
-                effectivePrompt = prompt + "\n\n[用户附带了参考图片，可用 create_dashboard_from_image 按图片生成看板草稿]\n" +
-                                  string.Join("\n", lines);
+                if (imageLines.Count == 0 && documentLines.Count == 0)
+                    return Results.BadRequest(new { error = Loc.T("附件不存在或已过期，请重新上传") });
+                var notes = new List<string>();
+                if (imageLines.Count > 0)
+                    notes.Add("[用户附带了参考图片，可用 create_dashboard_from_image 按图片生成看板草稿，或用 migrate_report_from_image 迁移旧报告截图]\n" +
+                              string.Join("\n", imageLines));
+                if (documentLines.Count > 0)
+                    notes.Add("[用户附带了旧报表或模板文件，可用 migrate_legacy_report 分析并生成迁移草稿]\n" +
+                              string.Join("\n", documentLines));
+                effectivePrompt = prompt + "\n\n" + string.Join("\n\n", notes);
             }
 
             var history = (request.History ?? new List<AgentHistoryItem>())
@@ -242,6 +273,142 @@ public static class AgentApi
             catch (Exception ex)
             {
                 logger.LogError(ex, "Agent turn failed (model {Model})", options.Model);
+                return Results.Json(new { error = Loc.T("AI 助手执行失败：{0}", ApiError.Safe(ex)) },
+                    statusCode: StatusCodes.Status500InternalServerError);
+            }
+        }).RequireRateLimiting("agent");
+
+        // ------------------------------------------------------------ planner/executor/reviewer workflow
+        // Deep mode: the Planner plans from a deterministic workspace snapshot, the Executor runs
+        // the normal tool-calling agent, and the Reviewer checks completeness/correctness and can
+        // request a bounded revision. Drafts are still artifacts and nothing is auto-saved.
+        api.MapPost("/workflows", async (AgentChatRequest request, AgentWorkflowRunner runner, AgentOptions options,
+            TenantContext context, TenantRegistry tenants, RowSecurityContext security,
+            TenantAuthorization auth, ILoggerFactory loggerFactory, CancellationToken cancellationToken) =>
+        {
+            var logger = loggerFactory.CreateLogger("ReportStudio.Agent.AgentWorkflowApi");
+            if (auth.HasProjectRestrictions)
+                return auth.Forbidden("当前账号仅被授权访问部分项目，AI 助手暂不可用。");
+            if (!options.Enabled)
+                return Results.Json(new { error = Loc.T("AI 助手已关闭。") }, statusCode: StatusCodes.Status503ServiceUnavailable);
+            if (!options.IsConfigured)
+                return Results.Json(new { error = Loc.T("AI 助手尚未配置模型。请设置 Agent__BaseUrl、Agent__ApiKey、Agent__Model 后重启服务。") },
+                    statusCode: StatusCodes.Status503ServiceUnavailable);
+            var prompt = (request.Prompt ?? "").Trim();
+            if (prompt.Length == 0) return Results.BadRequest(new { error = Loc.T("请输入问题") });
+            if (prompt.Length > 8000) return Results.BadRequest(new { error = Loc.T("问题过长（最多 8000 字符）") });
+
+            var effectivePrompt = prompt;
+            var attachments = (request.Attachments ?? new List<AgentAttachment>())
+                .Where(item => item is not null && !string.IsNullOrWhiteSpace(item.UploadId))
+                .Take(4)
+                .ToList();
+            if (attachments.Count > 0)
+            {
+                var uploads = new AgentUploadStore(context.Paths.TempDir);
+                var imageLines = new List<string>();
+                var documentLines = new List<string>();
+                foreach (var attachment in attachments)
+                {
+                    var uploadId = (attachment.UploadId ?? "").Trim();
+                    var path = uploads.FindAny(uploadId, out var kind, out var extension);
+                    if (path is null) continue;
+                    var name = (attachment.Name ?? "").Trim().Replace("\r", " ").Replace("\n", " ");
+                    if (name.Length > 120) name = name[..120];
+                    var line = $"- uploadId={uploadId} name={(name.Length > 0 ? name : (kind == "image" ? "image" : "document"))}";
+                    if (kind == "image") imageLines.Add(line);
+                    else documentLines.Add(line + $" extension={extension.TrimStart('.')}");
+                }
+                if (imageLines.Count == 0 && documentLines.Count == 0)
+                    return Results.BadRequest(new { error = Loc.T("附件不存在或已过期，请重新上传") });
+                var notes = new List<string>();
+                if (imageLines.Count > 0)
+                    notes.Add("[用户附带了参考图片，可用 create_dashboard_from_image 按图片生成看板草稿，或用 migrate_report_from_image 迁移旧报告截图]\n" +
+                              string.Join("\n", imageLines));
+                if (documentLines.Count > 0)
+                    notes.Add("[用户附带了旧报表或模板文件，可用 migrate_legacy_report 分析并生成迁移草稿]\n" +
+                              string.Join("\n", documentLines));
+                effectivePrompt = prompt + "\n\n" + string.Join("\n\n", notes);
+            }
+
+            var history = (request.History ?? new List<AgentHistoryItem>())
+                .Where(item => item is not null && !string.IsNullOrWhiteSpace(item.Content) &&
+                               (string.Equals(item.Role, "user", StringComparison.OrdinalIgnoreCase) ||
+                                string.Equals(item.Role, "assistant", StringComparison.OrdinalIgnoreCase)))
+                .TakeLast(Math.Clamp(options.MaxHistoryMessages, 0, 40))
+                .Select(item => new AgentHistoryItem
+                {
+                    Role = string.Equals(item.Role, "assistant", StringComparison.OrdinalIgnoreCase) ? "assistant" : "user",
+                    Content = AgentJson.Truncate(item.Content.Trim(), 6000)
+                }).ToList();
+            var project = (request.Project ?? "").Trim();
+            if (project.Length > 100) project = project[..100];
+            var suppliedSession = !string.IsNullOrWhiteSpace(request.SessionId);
+            var sessionId = (request.SessionId ?? "").Trim();
+            if (sessionId.Length == 0) sessionId = "ses_" + Guid.NewGuid().ToString("N");
+            else if (sessionId.Length > 128 ||
+                     !sessionId.All(character => char.IsAsciiLetterOrDigit(character) || character is '_' or '-' or '.' or ':'))
+                return Results.BadRequest(new { error = Loc.T("SessionId 格式不合法（最多 128 个字母、数字或 _ - . : 字符）") });
+
+            try
+            {
+                var workflow = await runner.RunAsync(new AgentWorkflowRequest
+                {
+                    Prompt = effectivePrompt,
+                    Project = project.Length > 0 ? project : null,
+                    SessionId = sessionId,
+                    History = history
+                }, cancellationToken);
+                if (suppliedSession && options.MaxStoredTurns > 0 && !string.IsNullOrWhiteSpace(security.UserId))
+                {
+                    try
+                    {
+                        var store = tenants.AgentConversationsFor(context.Tenant!.Id);
+                        var existing = store.Load(security.UserId!);
+                        var conversation = existing is not null &&
+                                           string.Equals(existing.SessionId, sessionId, StringComparison.Ordinal)
+                            ? existing
+                            : new AgentConversation { SessionId = sessionId };
+                        conversation.SessionId = sessionId;
+                        var turn = new AgentTurnResult
+                        {
+                            Reply = workflow.Reply,
+                            Steps = workflow.Steps,
+                            Artifacts = workflow.Artifacts,
+                            Model = workflow.Model,
+                            SessionId = sessionId,
+                            Truncated = workflow.Truncated,
+                            ElapsedMs = workflow.ElapsedMs
+                        };
+                        conversation.AppendTurn(prompt, turn, options.MaxStoredTurns, new AgentWorkflowTrace
+                        {
+                            Plan = workflow.Plan,
+                            Review = workflow.Review,
+                            Iterations = workflow.Iterations,
+                            Phases = workflow.Phases
+                        });
+                        store.Save(security.UserId!, conversation);
+                    }
+                    catch (Exception ex)
+                    {
+                        logger.LogWarning(ex, "Saving agent workflow history failed");
+                    }
+                }
+                return Results.Ok(workflow);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                return Results.StatusCode(499);
+            }
+            catch (AgentException ex)
+            {
+                logger.LogWarning(ex, "Agent workflow model call failed (model {Model})", options.Model);
+                return Results.Json(new { error = Loc.T("模型调用失败：{0}", ApiError.Safe(ex)) },
+                    statusCode: StatusCodes.Status502BadGateway);
+            }
+            catch (Exception ex)
+            {
+                logger.LogError(ex, "Agent workflow failed (model {Model})", options.Model);
                 return Results.Json(new { error = Loc.T("AI 助手执行失败：{0}", ApiError.Safe(ex)) },
                     statusCode: StatusCodes.Status500InternalServerError);
             }

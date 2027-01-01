@@ -12,6 +12,8 @@ public sealed class AgentConversationMessage
     public List<AgentStep>? Steps { get; set; }
     /// <summary>Draft/result cards of an assistant turn.</summary>
     public List<AgentArtifact>? Artifacts { get; set; }
+    /// <summary>Planner/Reviewer trace when the turn ran in deep workflow mode.</summary>
+    public AgentWorkflowTrace? Workflow { get; set; }
     public bool Truncated { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.Now;
 }
@@ -27,7 +29,7 @@ public sealed class AgentConversation
     public List<AgentConversationMessage> Messages { get; set; } = new();
 
     /// <summary>Appends one exchange and drops older turns beyond <paramref name="maxTurns"/>.</summary>
-    public void AppendTurn(string prompt, AgentTurnResult result, int maxTurns)
+    public void AppendTurn(string prompt, AgentTurnResult result, int maxTurns, AgentWorkflowTrace? workflow = null)
     {
         var now = DateTime.Now;
         Messages.Add(new AgentConversationMessage { Role = "user", Content = prompt, CreatedAt = now });
@@ -37,6 +39,7 @@ public sealed class AgentConversation
             Content = result.Reply,
             Steps = result.Steps,
             Artifacts = result.Artifacts,
+            Workflow = workflow,
             Truncated = result.Truncated,
             CreatedAt = now
         });
