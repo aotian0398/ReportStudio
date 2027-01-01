@@ -8,6 +8,7 @@
     <Project Path="tools/TemplateSeed/TemplateSeed.csproj" />
     <Project Path="tools/StorageMigrate/StorageMigrate.csproj" />
     <Project Path="tools/Benchmark/ReportStudio.Benchmark.csproj" />
+    <Project Path="tools/ReportStudio.DevAgent/ReportStudio.DevAgent.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/ReportStudio.Tests/ReportStudio.Tests.csproj" />

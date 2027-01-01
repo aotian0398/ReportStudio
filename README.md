@@ -54,6 +54,7 @@
 - 旧报表迁移：上传 DOCX / PPTX / HTML / XLSX 或报告截图，保留原版式映射旧占位符 / 生成模板或内联数据源草稿；「深度模式」启用 Planner → Executor → Reviewer 多 Agent 工作流（规划、执行、复核与有限修订）
 - AI 看板自动排版 / 美化 / 按参考图生成，DOCX 模板初稿生成带封面、目录、样式、表格、提示框和原生图表的专业 Word 文档（4 套风格预设）
 - 数字、过滤、校验均由确定性引擎完成；模型只负责调用工具，不会自动保存定义
+- 独立工程 Agent：`tools/ReportStudio.DevAgent`（`reportstudio-devagent`）可独立对仓库进行搜索、阅读、修改并运行构建测试（默认人工审批 / `--read-only`），详见该目录 README
 
 ## 部署方式
 
