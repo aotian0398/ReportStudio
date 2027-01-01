@@ -51,6 +51,27 @@ describe('model provider presets', () => {
     expect(findChatProvider('deepseek')?.defaultModel).toBe('deepseek-v4-pro')
   })
 
+  it('ships open-source embedding models for local Ollama and SiliconFlow', () => {
+    const ollama = embeddingProviders.find((provider) => provider.id === 'ollama')
+    expect(ollama?.defaultModel).toBe('qwen3-embedding:0.6b')
+    for (const model of ['qwen3-embedding:0.6b', 'qwen3-embedding:4b', 'qwen3-embedding:8b', 'bge-m3', 'embeddinggemma']) {
+      expect(ollama?.models).toContain(model)
+    }
+    expect(ollama?.keyOptional).toBe(true)
+
+    const siliconflow = embeddingProviders.find((provider) => provider.id === 'siliconflow')
+    expect(siliconflow?.defaultModel).toBe('Qwen/Qwen3-Embedding-0.6B')
+    for (const model of [
+      'Qwen/Qwen3-Embedding-0.6B',
+      'Qwen/Qwen3-Embedding-4B',
+      'Qwen/Qwen3-Embedding-8B',
+      'BAAI/bge-m3',
+      'BAAI/bge-large-zh-v1.5',
+    ]) {
+      expect(siliconflow?.models).toContain(model)
+    }
+  })
+
   it('resolves embedding selection to reuse, preset or custom', () => {
     expect(resolveEmbeddingSelection('')).toBe(REUSE_PROVIDER_ID)
     expect(resolveEmbeddingSelection('   ')).toBe(REUSE_PROVIDER_ID)

@@ -74,7 +74,7 @@
       <v-divider />
       <v-card-text class="pt-4 d-flex flex-column ga-3">
         <v-alert type="info" variant="tonal" density="compact">
-          调用任意 OpenAI 兼容的 <span class="mono">/embeddings</span> 接口。可下拉选择 Embedding 服务商，或选择「留空：复用对话模型配置」（例如同一服务的 <span class="mono">text-embedding-3-small</span>，或 Ollama 的 <span class="mono">bge-m3</span>）。更换模型后需要重建知识库索引。
+          调用任意 OpenAI 兼容的 <span class="mono">/embeddings</span> 接口。可下拉选择 Embedding 服务商，或选择「留空：复用对话模型配置」（例如同一服务的 <span class="mono">text-embedding-3-small</span>，或 Ollama 的 <span class="mono">qwen3-embedding:0.6b</span> / <span class="mono">bge-m3</span>）。更换模型后需要重建知识库索引。
         </v-alert>
         <div class="two-col">
           <v-select
@@ -89,7 +89,7 @@
             v-model="form.embeddingModel"
             :items="embeddingModelItems"
             label="Embedding 模型"
-            placeholder="例如 text-embedding-3-small / bge-m3"
+            placeholder="例如 text-embedding-3-small / qwen3-embedding:0.6b / bge-m3"
             hint="可自由输入；不配置则知识库仅关键词检索"
             persistent-hint
             hide-no-data

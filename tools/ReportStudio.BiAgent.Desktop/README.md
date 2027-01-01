@@ -7,7 +7,7 @@
 - **报告**：一句话输入框（如「出个 2026年1月销售分析报告」），可选「全自动 / 计划确认」与输出格式（HTML / DOCX / PDF / PPTX）；实时显示执行步骤、已保存的定义；`confirm-plan` 模式下展示**报告计划卡片**（标题、报告期、数据来源、指标口径、章节结构、假设与待澄清问题）供确认或填写修改意见/取消；完成后展示结论与产物（HTML 内嵌预览、用系统应用打开、打开所在文件夹）；支持历史会话与继续追问。
 - **数据源**：管理数据库连接（SQLite / PostgreSQL / MySQL / SQL Server / ClickHouse 等），支持添加、编辑、测试、删除；连接串只写不读，仅保存在本机工作区。
 - **知识库**：添加文件 / 文件夹（复制到 `knowledge/`）、删除文档、增量 / 强制重建索引；查看文档数、分块数、向量化进度与 Embedding 状态。
-- **设置**：对话模型内置国内外常见服务商预设（DeepSeek、通义千问/百炼、智谱 GLM、Kimi、硅基流动、火山方舟、腾讯混元、百度千帆、MiniMax、OpenAI、Anthropic Claude、Google Gemini、OpenRouter、Mistral、xAI、Groq、Ollama / LM Studio / vLLM 等），下拉选择后自动填入 Base URL 与推荐模型，只需填写 API Key；模型名可自由输入或从推荐选择，也可切到「自定义」手动填写。Embedding 同样提供服务商预设或留空复用对话模型配置；另有默认自动化程度、默认输出格式、步数 / 温度 / 超时、额外工作区指令；可测试对话模型与 Embedding 连通性；API Key 仅写不读。
+- **设置**：对话模型内置国内外常见服务商预设（DeepSeek、通义千问/百炼、智谱 GLM、Kimi、硅基流动、火山方舟、腾讯混元、百度千帆、MiniMax、OpenAI、Anthropic Claude、Google Gemini、OpenRouter、Mistral、xAI、Groq、Ollama / LM Studio / vLLM 等），下拉选择后自动填入 Base URL 与推荐模型，只需填写 API Key；模型名可自由输入或从推荐选择，也可切到「自定义」手动填写。Embedding 同样提供服务商预设或留空复用对话模型配置：本地 Ollama 提供 `qwen3-embedding:0.6b`（默认，中文首选）/ `4b` / `8b`、`bge-m3`、`embeddinggemma`、`nomic-embed-text`，硅基流动提供 `Qwen/Qwen3-Embedding-0.6B` / `4B` / `8B` 与 `BAAI/bge-m3`、`BAAI/bge-large-zh-v1.5`；中文知识库建议 Qwen3-Embedding 或 bge-m3，更换 Embedding 模型后需重建知识库索引；另有默认自动化程度、默认输出格式、步数 / 温度 / 超时、额外工作区指令；可测试对话模型与 Embedding 连通性；API Key 仅写不读。
 
 ## 环境要求
 

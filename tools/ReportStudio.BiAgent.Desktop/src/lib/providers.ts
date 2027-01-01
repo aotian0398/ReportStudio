@@ -241,8 +241,15 @@ export const embeddingProviders: EmbeddingProviderPreset[] = [
     name: '硅基流动 SiliconFlow',
     region: '国内',
     baseUrl: 'https://api.siliconflow.cn/v1',
-    defaultModel: 'BAAI/bge-m3',
-    models: ['BAAI/bge-m3', 'BAAI/bge-large-zh-v1.5'],
+    defaultModel: 'Qwen/Qwen3-Embedding-0.6B',
+    models: [
+      'Qwen/Qwen3-Embedding-0.6B',
+      'Qwen/Qwen3-Embedding-4B',
+      'Qwen/Qwen3-Embedding-8B',
+      'BAAI/bge-m3',
+      'BAAI/bge-large-zh-v1.5',
+    ],
+    note: '开源模型首选：Qwen3-Embedding-0.6B（中文强、CPU/核显可跑），4B/8B 需 GPU；bge-m3 无需查询指令前缀，中英混排与长文档更省心。',
   },
   {
     id: 'glm',
@@ -265,10 +272,17 @@ export const embeddingProviders: EmbeddingProviderPreset[] = [
     name: 'Ollama（本地）',
     region: '本地',
     baseUrl: 'http://127.0.0.1:11434/v1',
-    defaultModel: 'bge-m3',
-    models: ['bge-m3', 'nomic-embed-text'],
+    defaultModel: 'qwen3-embedding:0.6b',
+    models: [
+      'qwen3-embedding:0.6b',
+      'qwen3-embedding:4b',
+      'qwen3-embedding:8b',
+      'bge-m3',
+      'embeddinggemma',
+      'nomic-embed-text',
+    ],
     keyOptional: true,
-    note: '本地 Embedding 模型无需真实 Key，API Key 可留空。',
+    note: '本地 Embedding 模型无需真实 Key，API Key 可留空。先执行 ollama pull <模型名>。中文知识库推荐 qwen3-embedding:0.6b（质量最佳，4b/8b 需 GPU）或 bge-m3（成熟稳定、无需指令前缀）；embeddinggemma 为轻量备选；nomic-embed-text 偏英文，中文效果弱。更换模型后需重建知识库索引。',
   },
 ]
 
