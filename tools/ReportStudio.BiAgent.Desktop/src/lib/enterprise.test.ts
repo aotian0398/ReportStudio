@@ -137,6 +137,8 @@ describe('EnterpriseSession', () => {
     expect(bodies[0].get('client_id')).toBe('reportstudio-desktop')
     expect(secrets.values.get(refreshSecretKey(server))).toBe('ref-1')
     expect(await session.ensureAccessToken()).toBe('acc-1')
+    expect(session.connection().apiPrefix).toBe('/api/biagent')
+    expect(session.connection().baseUrl).toBe(server)
   })
 
   it('silently refreshes from the credential store, rotates the refresh token and retries a 401', async () => {

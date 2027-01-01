@@ -186,6 +186,7 @@ export class EnterpriseSession {
   connection(): BackendConnection {
     return {
       baseUrl: this.serverUrl,
+      apiPrefix: '/api/biagent',
       info: { baseUrl: this.serverUrl, token: '', workspace: '', port: 0 },
       token: () => this.ensureAccessToken(),
       refreshToken: () => this.forceRefresh(),

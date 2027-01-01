@@ -11,6 +11,12 @@ export const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in
 export interface BackendConnection {
   /** Base URL without a trailing slash, e.g. http://127.0.0.1:5000 */
   baseUrl: string
+  /**
+   * Optional prefix for API routes. Local mode serves /api/* directly; the enterprise server
+   * mounts the desktop contract under /api/biagent, so requests to /api/settings become
+   * {baseUrl}/api/biagent/settings while OAuth stays at {baseUrl}/oauth/*.
+   */
+  apiPrefix?: string
   /** Display info; workspace / port are empty for remote servers. */
   info: BackendInfo
   /** Returns the current bearer token. Called for every request. */
@@ -73,6 +79,15 @@ export async function resolveBackendConnection(): Promise<BackendConnection> {
   return pending
 }
 
+/** Resolves an API path against the connection, applying the optional enterprise API prefix. */
+export function resolveBackendPath(connection: BackendConnection, path: string): string {
+  if (/^https?:\/\//i.test(path)) return path
+  if (connection.apiPrefix && path.startsWith('/api/')) {
+    return connection.baseUrl + connection.apiPrefix.replace(/\/+$/, '') + path.slice(4)
+  }
+  return connection.baseUrl + path
+}
+
 /**
  * Sends a request with the connection's bearer token and, on 401, refreshes the token once and
  * retries. All API helpers and the SSE stream go through this so enterprise token refresh works
@@ -83,7 +98,7 @@ export async function authorizedFetch(
   path: string,
   init: RequestInit = {},
 ): Promise<Response> {
-  const url = /^https?:\/\//i.test(path) ? path : connection.baseUrl + path
+  const url = resolveBackendPath(connection, path)
   const send = (token: string) => {
     const headers = new Headers(init.headers)
     headers.set('Authorization', `Bearer ${token}`)

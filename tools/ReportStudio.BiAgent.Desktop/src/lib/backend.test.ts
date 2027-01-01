@@ -3,6 +3,7 @@ import {
   authorizedFetch,
   fromBackendInfo,
   resolveBackendConnection,
+  resolveBackendPath,
   setBackendResolver,
   staticTokenProvider,
   type BackendConnection,
@@ -103,6 +104,16 @@ describe('authorizedFetch', () => {
     expect(withFailedRefresh.status).toBe(401)
     expect(refreshToken).toHaveBeenCalledTimes(1)
     expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+
+  it('prefixes /api paths with a configured enterprise API prefix but leaves OAuth and absolute URLs alone', () => {
+    const enterprise = connection({ apiPrefix: '/api/biagent' })
+    expect(resolveBackendPath(enterprise, '/api/settings')).toBe('https://bi.example.com/api/biagent/settings')
+    expect(resolveBackendPath(enterprise, '/api/runs/r1/events')).toBe('https://bi.example.com/api/biagent/runs/r1/events')
+    expect(resolveBackendPath(enterprise, '/oauth/token')).toBe('https://bi.example.com/oauth/token')
+    expect(resolveBackendPath(enterprise, 'https://signed.example.com/report.docx')).toBe('https://signed.example.com/report.docx')
+    // Local mode has no prefix: requests stay under /api.
+    expect(resolveBackendPath(connection(), '/api/settings')).toBe('https://bi.example.com/api/settings')
   })
 
   it('uses an absolute URL as-is', async () => {
