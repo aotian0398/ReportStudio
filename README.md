@@ -55,6 +55,7 @@
 - AI 看板自动排版 / 美化 / 按参考图生成，DOCX 模板初稿生成带封面、目录、样式、表格、提示框和原生图表的专业 Word 文档（4 套风格预设）
 - 数字、过滤、校验均由确定性引擎完成；模型只负责调用工具，不会自动保存定义
 - 独立工程 Agent：`tools/ReportStudio.DevAgent`（`reportstudio-devagent`）可独立对仓库进行搜索、阅读、修改并运行构建测试（默认人工审批 / `--read-only`），详见该目录 README
+- 独立 BI 分析 Agent：`tools/ReportStudio.BiAgent`（后端 + CLI）与 `tools/ReportStudio.BiAgent.Desktop`（Tauri 桌面壳）——一句话生成完整报告：自主查知识库（关键词 + 向量语义检索）、只读探索数据库、建模核对数字，默认产出 HTML（看板式）+ DOCX（叙述式），支持「全自动 / 计划确认」两种自动化模式；详见各目录 README
 
 ## 部署方式
 

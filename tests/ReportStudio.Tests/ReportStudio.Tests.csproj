@@ -17,6 +17,7 @@
     <ProjectReference Include="..\..\src\ReportStudio.Web\ReportStudio.Web.csproj" />
     <ProjectReference Include="..\..\tools\ReportStudio.Cli\ReportStudio.Cli.csproj" />
     <ProjectReference Include="..\..\tools\ReportStudio.DevAgent\ReportStudio.DevAgent.csproj" />
+    <ProjectReference Include="..\..\tools\ReportStudio.BiAgent\ReportStudio.BiAgent.csproj" />
   </ItemGroup>
 
   <ItemGroup>

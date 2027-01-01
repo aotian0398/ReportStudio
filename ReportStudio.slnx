@@ -9,6 +9,7 @@
     <Project Path="tools/StorageMigrate/StorageMigrate.csproj" />
     <Project Path="tools/Benchmark/ReportStudio.Benchmark.csproj" />
     <Project Path="tools/ReportStudio.DevAgent/ReportStudio.DevAgent.csproj" />
+    <Project Path="tools/ReportStudio.BiAgent/ReportStudio.BiAgent.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/ReportStudio.Tests/ReportStudio.Tests.csproj" />
