@@ -1,3 +1,7 @@
+using System.Collections.Concurrent;
+using System.Net.Http;
+using System.Net.Http.Headers;
+using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.AI;
 using ReportStudio.Agent;
@@ -407,6 +411,123 @@ public class BiAgentPhase0Tests
         Assert.Equal("pong", completion.Content);
         Assert.Equal("stop", completion.FinishReason);
         Assert.Equal("ses_x", inner.LastSessionId);
+    }
+
+    [Fact]
+    public void Knowledge_uploads_dedupe_identical_content_and_skip_unsupported_files()
+    {
+        var root = BiAgentTestKit.NewWorkspace();
+        try
+        {
+            var audit = new RecordingAuditSink();
+            var host = new BiAgentHost(root, configOverride: TestConfig(), services: new BiHostServices { Audit = audit });
+            var glossary = Encoding.UTF8.GetBytes("# 销售口径\n\nGMV 指订单金额之和。\n");
+            var rules = Encoding.UTF8.GetBytes("# 报告规则\n\n按自然月出报告。\n");
+
+            var first = host.AddKnowledgeUploads(new[]
+            {
+                new BiKnowledgeUpload { Name = "glossary.md", Content = glossary },
+                new BiKnowledgeUpload { Name = "..\\..\\evil.exe", Content = new byte[] { 1, 2, 3 } },
+                new BiKnowledgeUpload { Name = "report-rules.md", Content = rules }
+            });
+
+            Assert.Equal(2, first.Count);
+            Assert.Equal(new[] { "glossary.md", "report-rules.md" }, first.Added.OrderBy(item => item).ToArray());
+            Assert.Contains(first.Skipped, item => item.Contains("evil.exe"));
+            Assert.True(File.Exists(Path.Combine(root, "knowledge", "glossary.md")));
+            Assert.False(File.Exists(Path.Combine(root, "evil.exe")));
+
+            // Identical content keeps the existing file: same path, no duplicate copy.
+            var duplicate = host.AddKnowledgeUploads(new[] { new BiKnowledgeUpload { Name = "glossary.md", Content = glossary } });
+            Assert.Equal(new[] { "glossary.md" }, duplicate.Added);
+            Assert.Single(Directory.GetFiles(Path.Combine(root, "knowledge"), "glossary*.md"));
+
+            // Different content with the same name gets a unique suffix instead of overwriting.
+            var changed = host.AddKnowledgeUploads(new[]
+            {
+                new BiKnowledgeUpload { Name = "glossary.md", Content = Encoding.UTF8.GetBytes("# 销售口径 v2\n") }
+            });
+            var renamed = Assert.Single(changed.Added);
+            Assert.NotEqual("glossary.md", renamed);
+            Assert.StartsWith("glossary", renamed);
+            Assert.True(File.Exists(Path.Combine(root, "knowledge", renamed)));
+
+            Assert.Contains(audit.Events, item => item.Action == "knowledge.add" &&
+                                                  Assert.IsType<string>(item.Detail!["source"]) == "upload");
+        }
+        finally
+        {
+            BiAgentTestKit.TryDelete(root);
+        }
+    }
+
+    [Fact]
+    public async Task Local_server_accepts_multipart_uploads_and_resumes_sse_from_last_event_id()
+    {
+        var root = BiAgentTestKit.NewWorkspace();
+        try
+        {
+            var completions = new ConcurrentQueue<AgentCompletion>(new[]
+            {
+                BiAgentTestKit.ToolCall("submit_report_plan", PlanArgs()),
+                BiAgentTestKit.Final("完成。")
+            });
+            var host = new BiAgentHost(root, chatFactory: _ => new ScriptedChatClient(completions), configOverride: TestConfig());
+            await using var handle = await BiAgentServer.StartAsync(host, 0, "test-token");
+            using var http = new HttpClient { BaseAddress = new Uri(handle.Address), Timeout = TimeSpan.FromSeconds(30) };
+            http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "test-token");
+
+            // Multipart upload on the same /api/knowledge/files route as the JSON path form.
+            using (var form = new MultipartFormDataContent())
+            {
+                var file = new ByteArrayContent(Encoding.UTF8.GetBytes("# 上传文档\n\nGMV 口径。\n"));
+                file.Headers.ContentType = new MediaTypeHeaderValue("text/markdown");
+                form.Add(file, "files", "uploaded.md");
+                var upload = await http.PostAsync("/api/knowledge/files", form);
+                upload.EnsureSuccessStatusCode();
+                var body = await upload.Content.ReadAsStringAsync();
+                Assert.Contains("\"count\":1", body);
+                Assert.Contains("uploaded.md", body);
+                Assert.True(File.Exists(Path.Combine(root, "knowledge", "uploaded.md")));
+            }
+
+            var started = host.StartRun(new BiRunStartRequest { Prompt = "测试 SSE 续传" });
+            await host.WaitForRunAsync(started.Id);
+            var all = new List<BiEventRecord>();
+            await foreach (var item in host.StreamEventsAsync(started.Id)) all.Add(item);
+            Assert.True(all.Count >= 3);
+            Assert.Equal("done", all[^1].Type);
+            Assert.Equal(Enumerable.Range(1, all.Count).Select(index => (long)index), all.Select(item => item.Seq));
+
+            // Resume after the first event: strictly newer events only, ending with done.
+            var firstSeq = all[0].Seq;
+            var resumed = new List<BiEventRecord>();
+            await foreach (var item in host.StreamEventsAsync(started.Id, firstSeq)) resumed.Add(item);
+            Assert.All(resumed, item => Assert.True(item.Seq > firstSeq));
+            Assert.Equal(all.Skip(1).Select(item => item.Seq), resumed.Select(item => item.Seq));
+            Assert.Equal("done", resumed[^1].Type);
+
+            // Resume after the last event: only a synthetic completion is sent.
+            var afterDone = new List<BiEventRecord>();
+            await foreach (var item in host.StreamEventsAsync(started.Id, all[^1].Seq)) afterDone.Add(item);
+            var synthetic = Assert.Single(afterDone);
+            Assert.Equal("done", synthetic.Type);
+            Assert.Equal(all[^1].Seq + 1, synthetic.Seq);
+
+            // HTTP: Last-Event-ID header skips already-seen events and every event carries an id.
+            using var request = new HttpRequestMessage(HttpMethod.Get, $"/api/runs/{started.Id}/events");
+            request.Headers.TryAddWithoutValidation("Last-Event-ID", firstSeq.ToString());
+            using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead);
+            response.EnsureSuccessStatusCode();
+            var streamText = await response.Content.ReadAsStringAsync();
+            Assert.DoesNotContain($"id: {firstSeq}\n", streamText);
+            Assert.Contains($"id: {firstSeq + 1}\n", streamText);
+            Assert.Contains("event: done", streamText);
+        }
+        finally
+        {
+            BiAgentTestKit.TryDelete(root);
+        }
     }
 
     private sealed class MemoryRunStore : IBiRunStore

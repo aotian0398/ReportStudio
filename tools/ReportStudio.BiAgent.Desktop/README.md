@@ -103,9 +103,9 @@ yarn tauri build
   - `POST /oauth/token`（`application/x-www-form-urlencoded`）：`grant_type=authorization_code`（`code`、`redirect_uri`、`client_id`、`code_verifier`）或 `grant_type=refresh_token`（`refresh_token`、`client_id`），返回标准 `{ access_token, token_type, expires_in, refresh_token }`。
   - `/api/**` 与本地后端返回结构一致，使用 Bearer access token 鉴权；需允许 Tauri Webview 来源的 CORS（`tauri://localhost`、`http://tauri.localhost`、`https://tauri.localhost`）。
   - `POST /api/knowledge/files`：企业模式下桌面端以 `multipart/form-data`（字段 `files`，可多个）上传，而不是提交本机路径。
-  - 报告文件仍通过 `GET /api/runs/{runId}/files/{name}` 下载；桌面端在企业模式下不会直接打开服务端路径，而是下载为 Blob（HTML 新窗口预览，DOCX 等触发浏览器下载）。
+  - 报告文件仍通过 `GET /api/runs/{runId}/files/{name}` 下载；桌面端在企业模式下不会直接打开服务端路径：HTML「预览」用 Blob 在 iframe 中显示；「打开」把带鉴权下载的 Blob 通过 Rust `open_report_temp_file` 保存到 `%TEMP%\ReportStudioBiAgent\reports\<时间戳>-<文件名>` 后调用系统默认应用打开（仅允许 html/htm/docx/pdf/pptx，≤256MB；打开前尽力清理超过 24 小时的临时报告）。
 - **设置页瘦身**：企业模式隐藏模型 / Embedding / 工作区配置，只提交运行偏好（自动化程度、格式、步数、温度、超时、额外指令）；模型与密钥由租户管理员在服务端管理。
-- **知识库上传**：企业模式下「添加文件 / 文件夹」通过 Rust `collect_knowledge_paths` 展开（最多 200 个、单个文件 ≤ 64MB、仅支持的扩展名），`read_knowledge_file` 读取字节后由前端组装 multipart 上传。
+- **知识库上传**：企业模式下「添加文件 / 文件夹」通过 Rust `collect_knowledge_paths` 展开（最多 200 个、单个文件 ≤ 64MB、仅支持的扩展名），`read_knowledge_file` 读取字节后由前端组装 multipart 上传（本地 BiAgent 服务端同样支持该 multipart 路由，可用于联调；本地知识库单文件上限 30MB）。
 - **运行模式切换**：设置页「运行模式」卡片（本地模式可填企业地址切换；登录页可随时切回本地工作区）；切换后 Webview 重新加载。浏览器开发模式固定使用 `VITE_BIAGENT_URL` 本地后端。
 - **CSP**：`connect-src` 在原有 loopback 基础上允许 `https:`，以连接任意企业服务器地址（地址校验要求 `https://`，仅本机调试允许 `http://localhost` / `http://127.0.0.1`）。
 

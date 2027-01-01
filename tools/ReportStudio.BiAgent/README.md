@@ -142,7 +142,7 @@ reportstudio-biagent serve --dir <workspace> --port 0 --token <token> [--dev-cor
 | GET / POST / DELETE | `/api/connections`、`/api/connections/{id}` | 连接列表 / 新建或修改 / 删除（被数据源引用时拒绝删除） |
 | POST | `/api/connections/test` | 测试已有连接（传 `id`）或表单中的连接配置 |
 | GET | `/api/knowledge` | 索引状态（阶段、进度、分块、向量化数量、错误）与文档列表 |
-| POST | `/api/knowledge/files` | `{paths:[...]}` 把本机文件/目录复制进 `knowledge/` 并后台同步 |
+| POST | `/api/knowledge/files` | JSON `{paths:[...]}` 把本机文件/目录复制进 `knowledge/` 并后台同步；也支持 `multipart/form-data`（字段 `files`，可多个，单文件 ≤30MB、支持的扩展名）直接上传，响应 `{added,count,skipped}`（同内容去重、同名不同内容加后缀、不支持/超限进入 `skipped`） |
 | POST | `/api/knowledge/reindex` | `{force}` 后台增量 / 强制重建索引 |
 | DELETE | `/api/knowledge/document?path=...` | 删除知识库文档及索引 |
 | GET | `/api/sessions`、`/api/sessions/{id}` | 历史会话列表 / 详情 |
@@ -150,7 +150,7 @@ reportstudio-biagent serve --dir <workspace> --port 0 --token <token> [--dev-cor
 | GET | `/api/runs?limit=`、`/api/runs/{id}` | 运行历史 / 单个运行（计划、步骤、保存的定义、产物、回复、错误） |
 | POST | `/api/runs/{id}/confirm` | `{approved, feedback?}` 确认计划 / 提交修改意见 / 取消（`approved=false` 且无 feedback） |
 | POST | `/api/runs/{id}/cancel` | 取消正在执行或等待确认的 Run |
-| GET | `/api/runs/{id}/events` | SSE 事件流（先回放已有事件再实时推送，至 `done` 结束）：`status`、`plan`、`checkpoint`、`step`、`artifact`、`output`、`reply`、`error`、`done`；约 15 秒发送注释心跳 |
+| GET | `/api/runs/{id}/events` | SSE 事件流（先回放已有事件再实时推送，至 `done` 结束）：`status`、`plan`、`checkpoint`、`step`、`artifact`、`output`、`reply`、`error`、`done`；约 15 秒发送注释心跳。每条事件带 `id: <seq>`，支持 `Last-Event-ID` 请求头或 `?after=<seq>` 断点续传（只回放 `seq > after` 的事件，已结束的运行补发一条 `done`） |
 | GET | `/api/runs/{id}/files/{name}` | 读取产物文件（`?download=1` 作为附件），用于 HTML 预览与下载 |
 
 ## 宿主扩展点（企业版接入用，本地行为不变）

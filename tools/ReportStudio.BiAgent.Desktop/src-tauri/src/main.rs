@@ -479,6 +479,72 @@ fn read_knowledge_file(path: String) -> Result<tauri::ipc::Response, String> {
     Ok(tauri::ipc::Response::new(bytes))
 }
 
+// ------------------------------------------------------------------ enterprise report temp files
+
+const REPORT_EXTENSIONS: &[&str] = &["html", "htm", "docx", "pdf", "pptx"];
+const MAX_REPORT_BYTES: usize = 256 * 1024 * 1024;
+
+/// Saves a report downloaded by the enterprise-mode webview into a temporary directory and opens
+/// it with the system default application (server-side paths do not exist on this machine).
+#[tauri::command]
+fn open_report_temp_file(app: AppHandle, name: String, base64: String) -> Result<String, String> {
+    let safe_name = Path::new(&name)
+        .file_name()
+        .and_then(|item| item.to_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    if safe_name.is_empty() || safe_name.starts_with('.') {
+        return Err("报告文件名不合法。".to_string());
+    }
+    let extension = Path::new(&safe_name)
+        .extension()
+        .and_then(|item| item.to_str())
+        .map(|item| item.to_ascii_lowercase())
+        .unwrap_or_default();
+    if !REPORT_EXTENSIONS.contains(&extension.as_str()) {
+        return Err("不支持打开该类型的报告文件。".to_string());
+    }
+    use base64::Engine as _;
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(base64.as_bytes())
+        .map_err(|_| "报告内容编码无效。".to_string())?;
+    if bytes.is_empty() {
+        return Err("报告内容为空。".to_string());
+    }
+    if bytes.len() > MAX_REPORT_BYTES {
+        return Err("报告文件超过 256MB 上限。".to_string());
+    }
+    let dir = std::env::temp_dir().join("ReportStudioBiAgent").join("reports");
+    std::fs::create_dir_all(&dir).map_err(|err| format!("无法创建临时目录：{err}"))?;
+    // Best-effort cleanup of files older than 24 hours.
+    if let Ok(entries) = std::fs::read_dir(&dir) {
+        for entry in entries.flatten() {
+            let stale = entry
+                .metadata()
+                .ok()
+                .and_then(|meta| meta.modified().ok())
+                .and_then(|modified| modified.elapsed().ok())
+                .map(|age| age.as_secs() > 86_400)
+                .unwrap_or(false);
+            if stale {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
+    }
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_millis())
+        .unwrap_or(0);
+    let target = dir.join(format!("{stamp}-{safe_name}"));
+    std::fs::write(&target, &bytes).map_err(|err| format!("无法写入临时文件：{err}"))?;
+    let target_text = target.to_string_lossy().to_string();
+    app.opener()
+        .open_path(target_text.clone(), None::<&str>)
+        .map_err(|err| format!("无法用系统应用打开报告：{err}"))?;
+    Ok(target_text)
+}
+
 // ------------------------------------------------------------------ local sidecar
 
 const SERVER_EXE: &str = "reportstudio-biagent.exe";
@@ -718,7 +784,8 @@ fn main() {
             oauth_callback_cancel,
             oauth_open_browser,
             collect_knowledge_paths,
-            read_knowledge_file
+            read_knowledge_file,
+            open_report_temp_file
         ])
         .setup(|app| {
             let handle = app.handle().clone();

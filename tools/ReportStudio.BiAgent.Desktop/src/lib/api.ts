@@ -2,6 +2,7 @@ import { invoke } from '@tauri-apps/api/core'
 import { open as openDialog } from '@tauri-apps/plugin-dialog'
 import { openPath as tauriOpenPath, revealItemInDir } from '@tauri-apps/plugin-opener'
 import { authorizedFetch, isTauri, resolveBackendConnection } from './backend'
+import { blobToBase64 } from './base64'
 import { isEnterpriseMode, markEnterpriseSessionExpired } from './enterprise'
 import { createSseParser } from './sse'
 import type {
@@ -171,6 +172,17 @@ export const api = {
       directory ? '输入要加入知识库的文件夹绝对路径' : '输入要加入知识库的文件绝对路径（多个用换行分隔）',
     )
     return (input ?? '').split('\n').map((item) => item.trim()).filter(Boolean)
+  },
+
+  /**
+   * Enterprise mode (Tauri): the report was downloaded as a Blob; save it into a temporary folder
+   * via Rust and open it with the system default application. Returns false outside enterprise Tauri.
+   */
+  openReportInSystemApp: async (name: string, blob: Blob): Promise<boolean> => {
+    if (!isTauri || !isEnterpriseMode()) return false
+    const base64 = await blobToBase64(blob)
+    await invoke<string>('open_report_temp_file', { name, base64 })
+    return true
   },
 
   /**

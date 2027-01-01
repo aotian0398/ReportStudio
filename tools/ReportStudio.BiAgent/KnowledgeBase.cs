@@ -350,6 +350,41 @@ public sealed class KnowledgeBase
         return added;
     }
 
+    /// <summary>
+    /// Adds uploaded documents (for example multipart form files from the desktop enterprise mode)
+    /// directly into <c>knowledge/</c>. Returns workspace-relative knowledge paths; identical
+    /// content keeps the existing file, different content with the same name gets a unique suffix.
+    /// </summary>
+    public List<string> AddUploadedFiles(IEnumerable<(string Name, byte[] Content)> files)
+    {
+        var added = new List<string>();
+        foreach (var (rawName, content) in files ?? Enumerable.Empty<(string Name, byte[] Content)>())
+        {
+            try
+            {
+                var name = SanitizeSegment(Path.GetFileName((rawName ?? "").Replace('\\', '/')));
+                if (name.Length == 0 || content is null || content.LongLength == 0 ||
+                    content.LongLength > KnowledgeExtractor.MaxFileBytes || !KnowledgeExtractor.IsSupported(name)) continue;
+                Directory.CreateDirectory(_knowledgeDir);
+                var targetFull = Path.Combine(_knowledgeDir, name);
+                if (File.Exists(targetFull) && new FileInfo(targetFull).Length == content.LongLength &&
+                    File.ReadAllBytes(targetFull).AsSpan().SequenceEqual(content))
+                {
+                    added.Add(name);
+                    continue;
+                }
+                targetFull = UniquePath(targetFull);
+                File.WriteAllBytes(targetFull, content);
+                added.Add(Path.GetFileName(targetFull));
+            }
+            catch
+            {
+                // A single bad upload must not abort the whole batch.
+            }
+        }
+        return added;
+    }
+
     private string? CopyKnowledgeFile(string sourceFile, string relativeName)
     {
         if (!KnowledgeExtractor.IsSupported(sourceFile)) return null;

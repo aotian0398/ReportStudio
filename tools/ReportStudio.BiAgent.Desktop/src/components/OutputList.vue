@@ -48,9 +48,11 @@ function iconFor(format: string): string {
 
 async function openFile(file: RenderedFile) {
   if (await api.openLocalPath(file.absolutePath)) return
-  // Browser dev fallback: fetch through the authenticated endpoint and download / open a blob.
+  // Enterprise mode and browser dev fallback: fetch through the authenticated endpoint.
   try {
     const blob = await api.runFileBlob(props.runId, file.name)
+    // Enterprise desktop: save to a temp file and open with the system default application.
+    if (await api.openReportInSystemApp(file.name, blob)) return
     const url = URL.createObjectURL(blob)
     if (file.format === 'html') {
       window.open(url, '_blank')

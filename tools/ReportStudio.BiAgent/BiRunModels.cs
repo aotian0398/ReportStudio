@@ -176,3 +176,17 @@ public sealed class BiKnowledgeView
     public KnowledgeStatus Status { get; set; } = new();
     public List<KnowledgeDocumentInfo> Documents { get; set; } = new();
 }
+
+/// <summary>One uploaded knowledge document (multipart/form-data field <c>files</c>).</summary>
+public sealed class BiKnowledgeUpload
+{
+    public string Name { get; set; } = "";
+    public byte[] Content { get; set; } = Array.Empty<byte>();
+}
+
+public sealed class BiKnowledgeAddResult
+{
+    public List<string> Added { get; set; } = new();
+    public int Count { get; set; }
+    public List<string> Skipped { get; set; } = new();
+}

@@ -222,8 +222,53 @@ public static class BiAgentServer
 
         api.MapGet("/knowledge", () => Results.Ok(host.GetKnowledge()));
 
-        api.MapPost("/knowledge/files", (KnowledgeAddRequest request) => Guard(() =>
-            Task.FromResult(Results.Ok(host.AddKnowledgePaths(request.Paths ?? new List<string>())))));
+        // Accepts either the local JSON form ({ "paths": [...] }) or multipart/form-data uploads
+        // (field name "files", used by the desktop enterprise shell and the enterprise server).
+        api.MapPost("/knowledge/files", async (HttpContext context, CancellationToken ct) =>
+        {
+            if (context.Request.HasFormContentType)
+            {
+                IFormCollection form;
+                try
+                {
+                    form = await context.Request.ReadFormAsync(ct);
+                }
+                catch (Exception ex) when (ex is InvalidDataException or BadHttpRequestException or IOException)
+                {
+                    return Fail("上传内容不是合法的 multipart 表单：" + ex.Message);
+                }
+                var uploads = new List<BiKnowledgeUpload>();
+                var skipped = new List<string>();
+                foreach (var file in form.Files)
+                {
+                    if (file.Length <= 0) continue;
+                    var safeName = Path.GetFileName((file.FileName ?? "").Replace('\\', '/')).Trim();
+                    if (safeName.Length == 0) continue;
+                    if (file.Length > KnowledgeExtractor.MaxFileBytes)
+                    {
+                        skipped.Add(safeName + "（超过 " + (KnowledgeExtractor.MaxFileBytes / (1024 * 1024)) + "MB 上限）");
+                        continue;
+                    }
+                    await using var buffer = new MemoryStream();
+                    await file.CopyToAsync(buffer, ct);
+                    uploads.Add(new BiKnowledgeUpload { Name = safeName, Content = buffer.ToArray() });
+                }
+                var result = host.AddKnowledgeUploads(uploads);
+                skipped.AddRange(result.Skipped);
+                return Results.Ok(new { added = result.Added, count = result.Count, skipped });
+            }
+
+            KnowledgeAddRequest? request;
+            try
+            {
+                request = await context.Request.ReadFromJsonAsync<KnowledgeAddRequest>(ToolJson.Options, ct);
+            }
+            catch (JsonException ex)
+            {
+                return Fail("请求内容不是合法 JSON：" + ex.Message);
+            }
+            return await Guard(() => Task.FromResult(Results.Ok(host.AddKnowledgePaths(request?.Paths ?? new List<string>()))));
+        });
 
         api.MapPost("/knowledge/reindex", (KnowledgeReindexRequest? request) =>
             Results.Ok(host.StartReindex(request?.Force == true)));
@@ -266,14 +311,19 @@ public static class BiAgentServer
             return ok ? Results.Ok(new { ok = true }) : Fail("运行不存在。", 404);
         });
 
-        api.MapGet("/runs/{id}/events", async (HttpContext context, string id, CancellationToken ct) =>
+        api.MapGet("/runs/{id}/events", async (HttpContext context, string id, long? after, CancellationToken ct) =>
         {
+            // Resume support: Last-Event-ID header (browser EventSource reconnect) or ?after=<seq>.
+            var afterSeq = after.GetValueOrDefault();
+            var header = context.Request.Headers["Last-Event-ID"].ToString();
+            if (long.TryParse(header, out var headerSeq) && headerSeq > afterSeq) afterSeq = headerSeq;
+
             context.Response.Headers.ContentType = "text/event-stream; charset=utf-8";
             context.Response.Headers.CacheControl = "no-cache,no-transform";
             context.Response.Headers["X-Accel-Buffering"] = "no";
             await context.Response.WriteAsync(": connected\n\n", ct);
             await context.Response.Body.FlushAsync(ct);
-            await foreach (var item in host.StreamEventsAsync(id, ct))
+            await foreach (var item in host.StreamEventsAsync(id, afterSeq, ct))
             {
                 if (item.Type == "ping")
                 {
@@ -288,7 +338,7 @@ public static class BiAgentServer
                         data = item.Data,
                         at = item.At
                     }, ToolJson.Options);
-                    await context.Response.WriteAsync($"event: {item.Type}\ndata: {payload}\n\n", ct);
+                    await context.Response.WriteAsync($"id: {item.Seq}\nevent: {item.Type}\ndata: {payload}\n\n", ct);
                 }
                 await context.Response.Body.FlushAsync(ct);
             }

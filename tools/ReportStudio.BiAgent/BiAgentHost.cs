@@ -389,6 +389,47 @@ public sealed class BiAgentHost
         return new { added, count = added.Count };
     }
 
+    /// <summary>
+    /// Adds documents uploaded through the HTTP API (multipart/form-data) to the workspace knowledge
+    /// directory. Unsupported or oversized files are reported in <see cref="BiKnowledgeAddResult.Skipped"/>.
+    /// </summary>
+    public BiKnowledgeAddResult AddKnowledgeUploads(IEnumerable<BiKnowledgeUpload> uploads)
+    {
+        var workspace = Workspace;
+        var files = new List<(string Name, byte[] Content)>();
+        var skipped = new List<string>();
+        foreach (var upload in uploads ?? Enumerable.Empty<BiKnowledgeUpload>())
+        {
+            if (upload is null) continue;
+            var name = Path.GetFileName((upload.Name ?? "").Replace('\\', '/')).Trim();
+            if (name.Length == 0 || name is "." or "..") continue;
+            if (!KnowledgeExtractor.IsSupported(name))
+            {
+                skipped.Add(name + "（不支持的文件类型）");
+                continue;
+            }
+            if (upload.Content is null || upload.Content.LongLength == 0) continue;
+            if (upload.Content.LongLength > KnowledgeExtractor.MaxFileBytes)
+            {
+                skipped.Add(name + "（超过 " + (KnowledgeExtractor.MaxFileBytes / (1024 * 1024)) + "MB 上限）");
+                continue;
+            }
+            files.Add((name, upload.Content));
+        }
+        var added = workspace.Knowledge.AddUploadedFiles(files);
+        if (added.Count > 0)
+        {
+            Audit("knowledge.add", "knowledge", _root, detail: new Dictionary<string, object?>
+            {
+                ["count"] = added.Count,
+                ["paths"] = added,
+                ["source"] = "upload"
+            });
+            _ = Task.Run(BackgroundSyncAsync);
+        }
+        return new BiKnowledgeAddResult { Added = added, Count = added.Count, Skipped = skipped };
+    }
+
     public object StartReindex(bool force)
     {
         var workspace = Workspace;
@@ -858,8 +899,17 @@ public sealed class BiAgentHost
     /// Replays a run's events and then streams new ones until the <c>done</c> event. Emits
     /// <c>ping</c> records every ~15 seconds so the HTTP layer can keep the SSE connection alive.
     /// </summary>
-    public async IAsyncEnumerable<BiEventRecord> StreamEventsAsync(string runId,
-        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
+    public IAsyncEnumerable<BiEventRecord> StreamEventsAsync(string runId,
+        CancellationToken cancellationToken = default) =>
+        StreamEventsCoreAsync(runId, 0, cancellationToken);
+
+    /// <summary>Replays events with <c>Seq &gt; afterSeq</c>, then streams new ones (SSE resume).</summary>
+    public IAsyncEnumerable<BiEventRecord> StreamEventsAsync(string runId, long afterSeq,
+        CancellationToken cancellationToken = default) =>
+        StreamEventsCoreAsync(runId, afterSeq, cancellationToken);
+
+    private async IAsyncEnumerable<BiEventRecord> StreamEventsCoreAsync(string runId, long afterSeq,
+        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken)
     {
         RunEntry? entry;
         lock (_runsLock) _runs.TryGetValue(runId, out entry);
@@ -874,20 +924,23 @@ public sealed class BiAgentHost
             status = entry.Record.Status;
             entry.Subscribers.Add(channel);
         }
-        var lastSeq = 0L;
+        var lastSeq = Math.Max(0, afterSeq);
         try
         {
             foreach (var item in replay)
             {
+                if (item.Seq <= lastSeq) continue;
                 lastSeq = item.Seq;
                 yield return item;
                 if (item.Type == "done") yield break;
             }
-            if (replay.Count == 0 && BiRunStatus.IsTerminal(status))
+            if (BiRunStatus.IsTerminal(status))
             {
+                // Terminal run and no un-replayed "done" event (resume after the last event or
+                // a loaded run without persisted events): emit a synthetic completion.
                 yield return new BiEventRecord
                 {
-                    Seq = 1, Type = "done", Data = new BiStatusEvent { Status = status }, At = DateTime.Now
+                    Seq = lastSeq + 1, Type = "done", Data = new BiStatusEvent { Status = status }, At = DateTime.Now
                 };
                 yield break;
             }
