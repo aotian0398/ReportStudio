@@ -18,19 +18,47 @@
       <v-divider />
       <v-card-text class="pt-4 d-flex flex-column ga-3">
         <v-alert type="info" variant="tonal" density="compact">
-          任何兼容 OpenAI <span class="mono">/chat/completions</span> 的服务都可以：OpenAI、DeepSeek、通义千问、Ollama、vLLM、SiliconFlow 等。模型需要支持 tool calling（函数调用）。
+          选择模型服务商后会自动填入 Base URL 和推荐模型，只需填写 API Key 即可。模型需要支持 Chat Completions 的 tool calling（函数调用）；列表里没有的服务（Azure OpenAI、企业自建网关等）请选择「自定义」手动填写。
         </v-alert>
         <div class="two-col">
-          <v-text-field v-model="form.baseUrl" label="Base URL *" placeholder="https://api.openai.com/v1" hint="通常以 /v1 结尾；本地 Ollama 可填 http://127.0.0.1:11434" persistent-hint />
-          <v-text-field v-model="form.model" label="模型名称 *" placeholder="例如 gpt-4.1 / deepseek-chat / qwen3" />
+          <v-select
+            v-model="selectedChatProvider"
+            :items="chatProviderItems"
+            label="模型服务商"
+            hint="选择预设自动填写地址与模型；选「自定义」可接入任意 OpenAI 兼容服务"
+            persistent-hint
+            @update:model-value="onChatProviderChange"
+          />
+          <v-text-field
+            v-model="form.apiKey"
+            label="API Key"
+            type="password"
+            autocomplete="off"
+            :placeholder="apiKeyPlaceholder"
+          />
         </div>
-        <v-text-field
-          v-model="form.apiKey"
-          label="API Key"
-          type="password"
-          autocomplete="off"
-          :placeholder="settings?.apiKeyConfigured ? '已配置（留空保持不变，输入新值可替换）' : '本地模型可留空；仅保存在本机工作区的 biagent.json'"
-        />
+        <v-alert v-if="selectedChatProviderPreset?.note" type="info" variant="tonal" density="compact" class="text-caption">
+          {{ selectedChatProviderPreset.note }}
+        </v-alert>
+        <div class="two-col">
+          <v-text-field
+            v-model="form.baseUrl"
+            label="Base URL *"
+            placeholder="https://api.openai.com/v1"
+            hint="通常以 /v1 结尾；也可以填完整的 /chat/completions 地址"
+            persistent-hint
+            @update:model-value="onChatBaseUrlInput"
+          />
+          <v-combobox
+            v-model="form.model"
+            :items="chatModelItems"
+            label="模型名称 *"
+            placeholder="从推荐中选择，或输入服务商控制台的模型 ID"
+            hint="可自由输入；必须支持函数调用"
+            persistent-hint
+            hide-no-data
+          />
+        </div>
         <div class="d-flex align-center ga-3 flex-wrap">
           <v-btn variant="tonal" prepend-icon="mdi-connection" :loading="testingModel" @click="testModel">测试对话模型</v-btn>
           <span v-if="modelTestText" class="text-caption" :class="modelTestOk ? 'text-success' : 'text-error'">{{ modelTestText }}</span>
@@ -46,19 +74,47 @@
       <v-divider />
       <v-card-text class="pt-4 d-flex flex-column ga-3">
         <v-alert type="info" variant="tonal" density="compact">
-          调用任意 OpenAI 兼容的 <span class="mono">/embeddings</span> 接口；Base URL 与 API Key 留空时复用对话模型的配置（例如同一服务的 <span class="mono">text-embedding-3-small</span>，或 Ollama 的 <span class="mono">bge-m3</span> / <span class="mono">nomic-embed-text</span>）。更换模型后需要重建知识库索引。
+          调用任意 OpenAI 兼容的 <span class="mono">/embeddings</span> 接口。可下拉选择 Embedding 服务商，或选择「留空：复用对话模型配置」（例如同一服务的 <span class="mono">text-embedding-3-small</span>，或 Ollama 的 <span class="mono">bge-m3</span>）。更换模型后需要重建知识库索引。
         </v-alert>
         <div class="two-col">
-          <v-text-field v-model="form.embeddingModel" label="Embedding 模型" placeholder="例如 text-embedding-3-small / bge-m3" />
-          <v-text-field v-model="form.embeddingBaseUrl" label="Embedding Base URL（可选）" placeholder="留空则复用对话模型 Base URL" />
+          <v-select
+            v-model="selectedEmbeddingProvider"
+            :items="embeddingProviderItems"
+            label="Embedding 服务商"
+            hint="选择预设自动填入地址与推荐模型；也可留空复用对话模型"
+            persistent-hint
+            @update:model-value="onEmbeddingProviderChange"
+          />
+          <v-combobox
+            v-model="form.embeddingModel"
+            :items="embeddingModelItems"
+            label="Embedding 模型"
+            placeholder="例如 text-embedding-3-small / bge-m3"
+            hint="可自由输入；不配置则知识库仅关键词检索"
+            persistent-hint
+            hide-no-data
+          />
         </div>
-        <v-text-field
-          v-model="form.embeddingApiKey"
-          label="Embedding API Key（可选）"
-          type="password"
-          autocomplete="off"
-          :placeholder="settings?.embeddingApiKeyConfigured ? '已配置（留空保持不变）' : '留空则复用对话模型 API Key'"
-        />
+        <v-alert v-if="selectedEmbeddingProviderPreset?.note" type="info" variant="tonal" density="compact" class="text-caption">
+          {{ selectedEmbeddingProviderPreset.note }}
+        </v-alert>
+        <div class="two-col">
+          <v-text-field
+            v-model="form.embeddingBaseUrl"
+            label="Embedding Base URL（可选）"
+            placeholder="留空则复用对话模型 Base URL"
+            hint="留空时与对话模型共用 Base URL；API Key 留空也共用对话模型的 Key"
+            persistent-hint
+            @update:model-value="onEmbeddingBaseUrlInput"
+          />
+          <v-text-field
+            v-model="form.embeddingApiKey"
+            label="Embedding API Key（可选）"
+            type="password"
+            autocomplete="off"
+            :placeholder="settings?.embeddingApiKeyConfigured ? '已配置（留空保持不变）' : '留空则复用对话模型 API Key'"
+          />
+        </div>
         <div class="d-flex align-center ga-3 flex-wrap">
           <v-btn variant="tonal" prepend-icon="mdi-connection" :loading="testingEmbedding" @click="testEmbedding">测试 Embedding</v-btn>
           <span v-if="embeddingTestText" class="text-caption" :class="embeddingTestOk ? 'text-success' : 'text-error'">{{ embeddingTestText }}</span>
@@ -104,8 +160,19 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { api } from '../lib/api'
+import {
+  CUSTOM_PROVIDER_ID,
+  REUSE_PROVIDER_ID,
+  chatProviders,
+  embeddingProviders,
+  findChatProvider,
+  findEmbeddingProvider,
+  normalizeBaseUrl,
+  resolveChatSelection,
+  resolveEmbeddingSelection,
+} from '../lib/providers'
 import type { SettingsUpdate, SettingsView } from '../lib/types'
 
 const autonomyItems = [
@@ -119,6 +186,17 @@ const formatItems = [
   { title: 'PPTX（需要 PPTX 模板）', value: 'pptx' },
 ]
 
+const chatProviderItems = [
+  ...chatProviders.map((provider) => ({ title: `${provider.name}（${provider.region}）`, value: provider.id })),
+  { title: '自定义（手动填写）', value: CUSTOM_PROVIDER_ID },
+]
+
+const embeddingProviderItems = [
+  { title: '留空：复用对话模型配置', value: REUSE_PROVIDER_ID },
+  ...embeddingProviders.map((provider) => ({ title: `${provider.name}（${provider.region}）`, value: provider.id })),
+  { title: '自定义（手动填写）', value: CUSTOM_PROVIDER_ID },
+]
+
 const settings = ref<SettingsView | null>(null)
 const errorText = ref('')
 const notice = ref('')
@@ -129,6 +207,21 @@ const modelTestText = ref('')
 const modelTestOk = ref(false)
 const embeddingTestText = ref('')
 const embeddingTestOk = ref(false)
+const selectedChatProvider = ref(CUSTOM_PROVIDER_ID)
+const selectedEmbeddingProvider = ref(REUSE_PROVIDER_ID)
+
+const selectedChatProviderPreset = computed(() => findChatProvider(selectedChatProvider.value))
+const selectedEmbeddingProviderPreset = computed(() => findEmbeddingProvider(selectedEmbeddingProvider.value))
+const chatModelItems = computed(() => selectedChatProviderPreset.value?.models ?? [])
+const embeddingModelItems = computed(() => selectedEmbeddingProviderPreset.value?.models ?? [])
+const apiKeyPlaceholder = computed(() => {
+  if (settings.value?.apiKeyConfigured) return '已配置（留空保持不变，输入新值可替换）'
+  const preset = selectedChatProviderPreset.value
+  if (!preset) return '请输入 API Key；仅保存在本机工作区的 biagent.json'
+  return preset.keyOptional
+    ? `${preset.name}可留空或填任意值；仅保存在本机工作区的 biagent.json`
+    : `请输入 ${preset.name} 的 API Key；仅保存在本机工作区的 biagent.json`
+})
 
 const form = reactive({
   baseUrl: '',
@@ -153,12 +246,55 @@ function applySettings(loaded: SettingsView) {
   form.embeddingModel = loaded.embeddingModel
   form.embeddingBaseUrl = loaded.embeddingBaseUrl
   form.embeddingApiKey = ''
+  selectedChatProvider.value = resolveChatSelection(loaded.baseUrl)
+  selectedEmbeddingProvider.value = resolveEmbeddingSelection(loaded.embeddingBaseUrl)
   form.autonomy = loaded.autonomy === 'confirm-plan' ? 'confirm-plan' : 'auto'
   form.formats = loaded.formats?.length ? [...loaded.formats] : ['html', 'docx']
   form.maxSteps = loaded.maxSteps
   form.temperature = loaded.temperature
   form.timeoutSeconds = loaded.timeoutSeconds
   form.instructions = loaded.instructions
+}
+
+function onChatProviderChange(value: string | null) {
+  selectedChatProvider.value = value ?? CUSTOM_PROVIDER_ID
+  const preset = findChatProvider(selectedChatProvider.value)
+  if (!preset) return
+  form.baseUrl = preset.baseUrl
+  form.model = preset.defaultModel
+}
+
+function onChatBaseUrlInput(value: string) {
+  if (selectedChatProvider.value === CUSTOM_PROVIDER_ID) return
+  const preset = findChatProvider(selectedChatProvider.value)
+  if (preset && normalizeBaseUrl(value) !== normalizeBaseUrl(preset.baseUrl)) {
+    selectedChatProvider.value = CUSTOM_PROVIDER_ID
+  }
+}
+
+function onEmbeddingProviderChange(value: string | null) {
+  selectedEmbeddingProvider.value = value ?? REUSE_PROVIDER_ID
+  if (selectedEmbeddingProvider.value === REUSE_PROVIDER_ID) {
+    form.embeddingBaseUrl = ''
+    return
+  }
+  const preset = findEmbeddingProvider(selectedEmbeddingProvider.value)
+  if (!preset) return
+  form.embeddingBaseUrl = preset.baseUrl
+  form.embeddingModel = preset.defaultModel
+}
+
+function onEmbeddingBaseUrlInput(value: string) {
+  if (selectedEmbeddingProvider.value === CUSTOM_PROVIDER_ID) return
+  const preset = findEmbeddingProvider(selectedEmbeddingProvider.value)
+  if (!preset) {
+    // Reuse mode: typing a URL leaves reuse; match a preset when possible.
+    if (normalizeBaseUrl(value)) selectedEmbeddingProvider.value = resolveEmbeddingSelection(value)
+    return
+  }
+  if (normalizeBaseUrl(value) !== normalizeBaseUrl(preset.baseUrl)) {
+    selectedEmbeddingProvider.value = resolveEmbeddingSelection(value)
+  }
 }
 
 async function load() {
