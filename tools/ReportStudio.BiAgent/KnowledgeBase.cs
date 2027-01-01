@@ -101,6 +101,12 @@ public sealed class KnowledgeBase
     public string KnowledgeDirectory => _knowledgeDir;
     public string DatabasePath => _dbPath;
 
+    /// <summary>
+    /// Optional hook executed inside the sync before files are enumerated (used to regenerate the
+    /// read-only mirrors of saved definitions). Exceptions are swallowed so indexing continues.
+    /// </summary>
+    public Action? BeforeSync { get; set; }
+
     // ------------------------------------------------------------------ schema
 
     private SqliteConnection Open()
@@ -491,6 +497,14 @@ public sealed class KnowledgeBase
 
     private void SyncCore(bool force, CancellationToken cancellationToken)
     {
+        try
+        {
+            BeforeSync?.Invoke();
+        }
+        catch
+        {
+            // Mirror regeneration is best effort: existing knowledge documents must still index.
+        }
         var files = EnumerateKnowledgeFiles();
         using var connection = Open();
         var existing = new Dictionary<string, DocRow>(StringComparer.OrdinalIgnoreCase);

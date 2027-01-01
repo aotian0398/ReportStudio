@@ -77,18 +77,21 @@ public sealed class ArtifactApplier
             {
                 var metric = JsonSerializer.Deserialize<MetricDefinition>(json, StorageJson.Options)!;
                 _workspace.Store.Save(metric);
+                TryMirrorNote("metric", metric.Id);
                 return Saved("metric", metric.Id, metric.Name, "度量已保存");
             }
             case "table":
             {
                 var table = JsonSerializer.Deserialize<TableDefinition>(json, StorageJson.Options)!;
                 _workspace.Store.Save(table);
+                TryMirrorNote("table", table.Id);
                 return Saved("table", table.Id, table.Name, "表格已保存");
             }
             case "datasource":
             {
                 var datasource = JsonSerializer.Deserialize<DataSourceDefinition>(json, StorageJson.Options)!;
                 _workspace.Store.Save(datasource);
+                TryMirrorNote("datasource", datasource.Id);
                 return Saved("datasource", datasource.Id, datasource.Name, "数据源已保存");
             }
             case "dashboard":
@@ -169,6 +172,19 @@ public sealed class ArtifactApplier
         _workspace.Store.Save(definition);
         return Saved("template", definition.Id, definition.Name,
             $"模板已保存（{format.ToUpperInvariant()}，{bytes.Length} 字节）");
+    }
+
+    /// <summary>Mirrors the saved definition into the knowledge folder; a mirror failure never fails the save.</summary>
+    private void TryMirrorNote(string kind, string id)
+    {
+        try
+        {
+            _workspace.Notes.SyncOne(kind, id);
+        }
+        catch
+        {
+            // The next knowledge sync reconciles all mirrors from the definition store.
+        }
     }
 
     private static BiSavedArtifact Saved(string kind, string id, string name, string message) => new()

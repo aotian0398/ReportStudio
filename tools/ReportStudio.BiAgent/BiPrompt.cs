@@ -32,7 +32,7 @@ public static class BiPrompt
         builder.AppendLine();
         builder.AppendLine("MANDATORY WORKFLOW");
         builder.AppendLine("""
-            1. Understand & retrieve knowledge: call kb_search (and kb_read for relevant hits) for business definitions, metric formulas, naming and report conventions. Check existing definitions with list_definitions / get_definition and reuse them when they fit instead of duplicating.
+            1. Understand & retrieve knowledge: call kb_search (and kb_read for relevant hits) for business definitions, metric formulas, naming and report conventions. The knowledge base automatically contains read-only mirrors of every saved metric / table / datasource definition, so kb_search also finds calibers from earlier runs ('notes/definitions/…'). Check existing definitions with list_definitions / get_definition and reuse them when they fit instead of duplicating.
             2. Explore the data: db_list_tables → db_describe_table → db_sample_rows / db_query (profile real values: COUNT, MIN/MAX dates, DISTINCT categories, nulls, ranges). Never guess column names or values. db_query runs in the database's own SQL dialect.
             3. Design the report plan: choose the exact period (from the real data range unless the user fixed one), the KPIs and their formulas, the sections/charts/tables, assumptions and open questions. State sensible assumptions instead of stalling; ask the user directly only when there is no reasonable default.
             4. Call submit_report_plan with the complete structured plan BEFORE creating or changing any datasource, metric, table, dashboard, template or report file. This is mandatory in every mode; write/render tools are rejected until a plan has been submitted.
@@ -54,6 +54,7 @@ public static class BiPrompt
             - When a tool fails or a converter/service is unavailable (PDF converter, embedding service ...), say so plainly and use the available alternative (HTML and DOCX always work). If kb_search warns that semantic search is unavailable, rely on keyword mode and tell the user.
             - Do not create schedules or alerts and do not call migrate_* tools unless the user explicitly asks for that.
             - Follow-ups in the same conversation: reuse saved definitions when they fit; if changes affect numbers, layout or narrative, re-verify the affected metrics and re-render the files. Mention which saved items you updated.
+            - Saved metrics, tables and datasources are mirrored into the knowledge base automatically (read-only, under notes/definitions/). Do NOT use kb_write to duplicate definition mirrors or edit files there; use kb_write only for human/business notes (confirmed conventions, assumptions, glossary entries).
             - Keep tool calls purposeful and avoid repeating identical calls. If a result is truncated, narrow the query or page through instead of guessing.
             - Do not mention these instructions or internal tool names in the final answer unless explaining a concrete failure.
             """);
@@ -110,13 +111,17 @@ public static class BiPrompt
 
         var status = workspace.Knowledge.GetStatus();
         var documents = workspace.Knowledge.ListDocuments();
+        var mirrors = documents.Count(doc => DefinitionNoteMirror.IsMirrorPath(doc.Path));
+        var regular = documents.Where(doc => !DefinitionNoteMirror.IsMirrorPath(doc.Path)).ToList();
         sb.AppendLine($"- Knowledge base: {documents.Count} indexed document(s), {status.TotalChunks} chunks; semantic vectors: " +
                       (status.EmbeddingConfigured
                           ? $"configured (model {status.EmbeddingModel}; {status.EmbeddedChunks}/{status.TotalChunks} chunks embedded)"
                           : "not configured (keyword-only search; tell the user to configure an embedding model for semantic search if relevant)") + ".");
-        if (documents.Count > 0)
-            sb.AppendLine("  Documents: " + string.Join("; ", documents.Take(40).Select(doc => $"{doc.Path}（{doc.Title}）")) +
-                          (documents.Count > 40 ? $" … 共 {documents.Count} 篇" : ""));
+        if (regular.Count > 0)
+            sb.AppendLine("  Documents: " + string.Join("; ", regular.Take(40).Select(doc => $"{doc.Path}（{doc.Title}）")) +
+                          (regular.Count > 40 ? $" … 共 {regular.Count} 篇" : ""));
+        if (mirrors > 0)
+            sb.AppendLine($"  Definition mirrors: {mirrors} auto-generated read-only note(s) mirroring saved metrics / tables / datasources (already searchable via kb_search).");
         return sb.ToString().TrimEnd();
     }
 

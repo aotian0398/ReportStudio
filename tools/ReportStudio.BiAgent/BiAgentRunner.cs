@@ -325,6 +325,8 @@ public sealed class BiAgentRunner
                         request.OnArtifact?.Invoke(artifact);
                         Emit("artifact", artifact);
                     }
+                    if (applied.Any(item => item.Action == "saved" && DefinitionNoteMirror.IsMirroredKind(item.Kind)))
+                        await SyncDefinitionNotesAsync(cancellationToken);
                     var content = ArtifactApplier.AnnotateResult(toolResult.Content, applied);
                     messages.Add(AgentChatMessage.Tool(call.Id, call.Name, Clip(content, maxResultChars)));
 
@@ -369,6 +371,30 @@ public sealed class BiAgentRunner
             ElapsedMs = result.ElapsedMs
         });
         return result;
+    }
+
+    /// <summary>
+    /// Indexes freshly mirrored definition notes so a kb_search later in the same run can find them.
+    /// Indexing failures are surfaced through KnowledgeStatus and never abort the run.
+    /// </summary>
+    private async Task SyncDefinitionNotesAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            for (var attempt = 0; attempt < 20; attempt++)
+            {
+                if (await _workspace.Knowledge.SyncAsync(false, cancellationToken)) return;
+                await Task.Delay(300, cancellationToken);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch
+        {
+            // Best effort: the next knowledge sync picks the mirrors up.
+        }
     }
 
     private static string Clip(string text, int max) =>

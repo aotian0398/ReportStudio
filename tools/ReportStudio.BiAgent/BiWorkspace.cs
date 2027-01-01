@@ -38,6 +38,7 @@ public sealed class BiWorkspace
     public IEmbeddingClient? Embedding { get; }
     public AgentToolCatalog Catalog { get; }
     public KnowledgeBase Knowledge { get; }
+    public DefinitionNoteMirror Notes { get; }
 
     private BiWorkspace(string root, BiConfig config, IChatCompletionClient? chat, IEmbeddingClient? embedding)
     {
@@ -93,6 +94,8 @@ public sealed class BiWorkspace
             : null);
         Catalog = new AgentToolCatalog(Store, Xlsx, Metrics, Tables, AgentOptions, blobs: Blobs);
         Knowledge = new KnowledgeBase(Root, () => Embedding);
+        Notes = new DefinitionNoteMirror(Store, Knowledge.KnowledgeDirectory);
+        Knowledge.BeforeSync = () => Notes.ReconcileAll();
     }
 
     /// <summary>Opens (or creates the folders for) a workspace at <paramref name="root"/>.</summary>

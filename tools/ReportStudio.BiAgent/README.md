@@ -48,7 +48,7 @@ $env:BIAGENT_EMBEDDING_MODEL = "text-embedding-3-small"   # 任意 OpenAI 兼容
 <workspace>/
   biagent.json          # 模型 / Embedding / 默认自动化与输出格式 / 温度、步数等
   data/                 # ReportStudio 格式的数据目录（datasources、metrics、tables、templates、dashboards、连接定义等）
-  knowledge/            # 知识库文档（kb_write 写入 notes/）
+  knowledge/            # 知识库文档（kb_write 写入 notes/；notes/definitions/ 为已保存定义的自动镜像）
   output/<runId>/       # 每次运行的报告文件：report.html、report.docx（以及 run 记录）
   state/kb.db           # 知识库索引：SQLite FTS5（trigram）+ 向量
   state/runs/<id>.json  # 运行记录（计划、步骤、保存的定义、产物、警告）
@@ -87,7 +87,7 @@ $env:BIAGENT_EMBEDDING_MODEL = "text-embedding-3-small"   # 任意 OpenAI 兼容
 | `kb_search` | 知识库混合检索（默认 `hybrid`，可 `keyword` / `semantic`），返回文档路径、标题层级、片段与分数；Embedding 不可用时自动降级为关键词并给出警告 |
 | `kb_read` | 按行号分页读取知识库文档抽取文本 |
 | `kb_list` | 列出已索引文档、分块数、向量化状态 |
-| `kb_write` | 写入业务知识笔记（`knowledge/notes/*.md`）并立即索引 |
+| `kb_write` | 写入业务知识笔记（`knowledge/notes/*.md`）并立即索引（已保存定义会自动镜像，无需用 kb_write 重复写口径） |
 | `render_report` | `kind="dashboard"`：评估 KPI/图表/表格/文字卡片并输出自包含 HTML（内联 CSS + SVG 图表）；`kind="template"`：渲染已保存的 DOCX / HTML / PPTX 模板。PDF 仅在存在 Word/LibreOffice（DOCX）或 Chromium/Edge（HTML）时可用，否则以警告说明 |
 
 ### 自动落盘（替代 Web 的「保存卡片」）
@@ -112,6 +112,10 @@ $env:BIAGENT_EMBEDDING_MODEL = "text-embedding-3-small"   # 任意 OpenAI 兼容
 - 向量索引：调用 OpenAI 兼容 `/embeddings` 批量生成，float32 存入 `vectors` 表；按内容哈希去重、按文档记录已向量化模型，换模型/改文档后自动重新向量化。
 - 混合检索：BM25 与余弦相似度通过 RRF（Reciprocal Rank Fusion）融合；Embedding 未配置或调用失败时降级为关键词检索，并在结果 `warning` 与状态中说明原因。
 - 增量同步：应用启动 / 每次 `ask`、`chat` 前自动增量同步（按 mtime/size，内容未变不重算）；`knowledge reindex --force` 强制重建。
+- **定义自动镜像**：已保存的度量 / 表 / 数据源定义会自动渲染成只读 Markdown 笔记，写入 `knowledge/notes/definitions/{metrics,tables,datasources}/<id>.md`（名称、描述、聚合/公式/SQL、分组、过滤、格式、列清单等），随即进入关键词与向量索引，因此跨会话 `kb_search` 可以语义检索到历史口径。
+  - `data/` 中的结构化定义仍是唯一真相源；保存定义时立即更新对应镜像，并在每次知识库同步（启动、重建、手动同步）前全量对齐：重写全部镜像、清理已删除定义的孤儿文件。
+  - 仅管理 `knowledge/notes/definitions/` 目录；`notes/` 下的其他人工笔记与文档不会被改动。同一 Run 内保存定义后会立即同步索引，后续 `kb_search` 即可命中。
+  - 镜像**绝不输出** `ConnectionString`、密码、`FilePath` 等凭据或本机路径；首次启动/升级后在下次同步时自动为已有定义补齐镜像。
 
 ## 数据库探索与只读保证
 
@@ -155,7 +159,7 @@ reportstudio-biagent serve --dir <workspace> --port 0 --token <token> [--dev-cor
 dotnet test tests\ReportStudio.Tests\ReportStudio.Tests.csproj -c Release --filter "FullyQualifiedName~BiAgent"
 ```
 
-`tests/ReportStudio.Tests/BiAgent*.cs` 覆盖：知识库（抽取/分块/FTS5/向量/混合检索/更新/删除/无 Embedding 降级）、数据库工具（列表/结构/抽样/聚合查询/写操作与多语句/注入拒绝/`add_datasource` 后引擎可计算）、产物自动保存与 HTML+DOCX 渲染、脚本化模型的自动模式端到端、计划确认（反馈 → 修订 → 确认 / 取消）、计划前写工具拒绝、真实 HTTP 的 OpenAI 兼容对话与 Embedding 端到端、本地 API + SSE、CLI 参数与无模型时的提示。
+`tests/ReportStudio.Tests/BiAgent*.cs` 覆盖：知识库（抽取/分块/FTS5/向量/混合检索/更新/删除/无 Embedding 降级/定义镜像与同轮检索）、数据库工具（列表/结构/抽样/聚合查询/写操作与多语句/注入拒绝/`add_datasource` 后引擎可计算）、产物自动保存与 HTML+DOCX 渲染、脚本化模型的自动模式端到端、计划确认（反馈 → 修订 → 确认 / 取消）、计划前写工具拒绝、真实 HTTP 的 OpenAI 兼容对话与 Embedding 端到端、本地 API + SSE、CLI 参数与无模型时的提示。
 
 ## 已知限制
 
