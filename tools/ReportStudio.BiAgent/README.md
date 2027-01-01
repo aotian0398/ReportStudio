@@ -153,6 +153,29 @@ reportstudio-biagent serve --dir <workspace> --port 0 --token <token> [--dev-cor
 | GET | `/api/runs/{id}/events` | SSE 事件流（先回放已有事件再实时推送，至 `done` 结束）：`status`、`plan`、`checkpoint`、`step`、`artifact`、`output`、`reply`、`error`、`done`；约 15 秒发送注释心跳 |
 | GET | `/api/runs/{id}/files/{name}` | 读取产物文件（`?download=1` 作为附件），用于 HTML 预览与下载 |
 
+## 宿主扩展点（企业版接入用，本地行为不变）
+
+本地单机版仍使用 JSON 文件与 SQLite；下列接口把「企业宿主」会替换的部分抽了出来，默认实现保持原行为：
+
+| 扩展点 | 本地默认实现 | 说明 |
+| --- | --- | --- |
+| `IBiRunStore` / `IBiSessionStore` | `FileBiRunStore` / `FileBiSessionStore` | 运行记录与会话历史的持久化；企业宿主可改为数据库 |
+| `IBiAuditSink` | `NullBiAuditSink` | 宿主记录运行生命周期、工具调用（名称/状态/耗时，不含参数）、设置/连接/知识库变更；`Detail` 不含密钥 |
+| `IBiPrincipalAccessor` | `LocalBiPrincipalAccessor` | 本地恒为单用户；企业宿主按请求注入租户与用户 |
+| `IBiToolAuthorizer` | `AllowAllBiToolAuthorizer` | 每次工具调用前的策略检查点；企业可按角色拒绝或接入写工具审批 |
+
+通过 `new BiAgentHost(root, ..., services: new BiHostServices { ... })` 注入；不传时与单机版完全一致。`BiWorkspace.Chat` / `Embedding` 与 `BiAgentRunner` 仍使用原有循环。
+
+**Microsoft.Extensions.AI 适配层**（`Ai/BiAiAdapters.cs`，包 `Microsoft.Extensions.AI`）：
+
+- `CoreChatClientAdapter`：把现有 `IChatCompletionClient` 暴露为 `IChatClient`（含工具声明、工具调用/结果消息、图片 data URL、session id 附加属性；流式接口输出单个完整更新）。
+- `ChatClientCompletionAdapter`：反过来把任意 `IChatClient` 接回现有 `IChatCompletionClient` 循环契约，供企业 Worker 使用。
+- `CoreEmbeddingGeneratorAdapter`：`IEmbeddingClient` → `IEmbeddingGenerator<string, Embedding<float>>`。
+- `AgentToolFunction`：把 `AgentTool` 包装为 `AIFunction`，schema 沿用工具自身的 `ParametersJson`。
+- `BiAiPipeline.CreateChatClient / CreateEmbeddingGenerator`：可选地套上日志与 OpenTelemetry 中间件（数据源名 `ReportStudio.BiAgent`）。本地 Runner 默认不经过该管线。
+
+**桌面端后端抽象**（`src/lib/backend.ts`）：`resolveBackendConnection()` 返回 `BackendConnection`（`baseUrl` + `info` + `token()` + 可选 `refreshToken()`），所有请求、文件下载与 SSE 事件流统一经 `authorizedFetch`，遇到 401 时只会刷新令牌并重试一次。本地模式用 Tauri sidecar 的启动令牌（`staticTokenProvider`）；企业模式后续通过 `setBackendResolver` 注入远程地址与令牌刷新，不需要改各个页面。
+
 ## 测试
 
 ```powershell

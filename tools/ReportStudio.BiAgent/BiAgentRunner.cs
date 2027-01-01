@@ -73,11 +73,18 @@ public sealed class BiAgentRunner
 {
     private readonly BiWorkspace _workspace;
     private readonly ArtifactApplier _applier;
+    private readonly IBiToolAuthorizer _toolAuthorizer;
+    private readonly IBiAuditSink _audit;
+    private readonly IBiPrincipalAccessor _principal;
 
-    public BiAgentRunner(BiWorkspace workspace)
+    public BiAgentRunner(BiWorkspace workspace, IBiToolAuthorizer? toolAuthorizer = null,
+        IBiAuditSink? audit = null, IBiPrincipalAccessor? principal = null)
     {
         _workspace = workspace;
         _applier = new ArtifactApplier(workspace);
+        _toolAuthorizer = toolAuthorizer ?? AllowAllBiToolAuthorizer.Instance;
+        _audit = audit ?? NullBiAuditSink.Instance;
+        _principal = principal ?? LocalBiPrincipalAccessor.Instance;
     }
 
     private static readonly HashSet<string> GatedTools = new(StringComparer.OrdinalIgnoreCase)
@@ -265,6 +272,7 @@ public sealed class BiAgentRunner
                 };
                 AgentToolResult toolResult;
                 JsonDocument? document = null;
+                var toolStartedAt = Stopwatch.GetTimestamp();
                 try
                 {
                     if (tool is null)
@@ -303,7 +311,27 @@ public sealed class BiAgentRunner
                         {
                             try
                             {
-                                toolResult = await tool.Execute(argsElement, cancellationToken);
+                                // Policy checkpoint: local mode always allows; enterprise hosts can deny by
+                                // role / plan state or route write tools through an approval step.
+                                var decision = await _toolAuthorizer.AuthorizeAsync(new BiToolAuthorizationContext
+                                {
+                                    RunId = request.RunId,
+                                    SessionId = request.SessionId,
+                                    Autonomy = autonomy,
+                                    PlanSubmitted = planState.Submitted,
+                                    PlanApproved = planState.Phase == "executing",
+                                    Plan = planState.Plan
+                                }, tool, cancellationToken);
+                                if (!decision.Allowed)
+                                {
+                                    toolResult = ToolJson.Error(string.IsNullOrWhiteSpace(decision.Reason)
+                                        ? "当前用户无权调用该工具：" + tool.Name
+                                        : decision.Reason!);
+                                }
+                                else
+                                {
+                                    toolResult = await tool.Execute(argsElement, cancellationToken);
+                                }
                             }
                             catch (OperationCanceledException)
                             {
@@ -338,6 +366,7 @@ public sealed class BiAgentRunner
                     document?.Dispose();
                 }
 
+                AuditTool(request, call, stepIndex, toolResult, toolStartedAt);
                 steps.Add(step);
                 request.OnStep?.Invoke(step);
                 Emit("step", step);
@@ -371,6 +400,37 @@ public sealed class BiAgentRunner
             ElapsedMs = result.ElapsedMs
         });
         return result;
+    }
+
+    /// <summary>Records one tool invocation (name, status, duration); arguments stay out of the audit log.</summary>
+    private void AuditTool(BiTurnRequest request, AgentToolCall call, int stepIndex, AgentToolResult result,
+        long startedAt)
+    {
+        try
+        {
+            var principal = _principal.Current;
+            _audit.Record(new BiAuditEvent
+            {
+                Action = "tool.call",
+                ActorId = principal.Id,
+                ActorName = principal.Name,
+                TenantId = principal.TenantId,
+                TargetType = "tool",
+                TargetId = call.Name,
+                Outcome = result.Ok ? "ok" : "error",
+                Detail = new Dictionary<string, object?>
+                {
+                    ["runId"] = request.RunId,
+                    ["sessionId"] = request.SessionId,
+                    ["step"] = stepIndex,
+                    ["durationMs"] = (long)Stopwatch.GetElapsedTime(startedAt).TotalMilliseconds
+                }
+            });
+        }
+        catch
+        {
+            // Audit failures never abort a run.
+        }
     }
 
     /// <summary>

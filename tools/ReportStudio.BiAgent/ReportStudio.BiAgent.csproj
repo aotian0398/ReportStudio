@@ -16,4 +16,8 @@
     <ProjectReference Include="..\..\src\ReportStudio.Core\ReportStudio.Core.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.AI" Version="11.1.0" />
+  </ItemGroup>
+
 </Project>

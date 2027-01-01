@@ -41,7 +41,8 @@
 
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
-import { api, isTauri, resolveBackend } from './lib/api'
+import { api, isTauri } from './lib/api'
+import { resolveBackendConnection } from './lib/backend'
 
 const navItems = [
   { to: '/report', title: '报告', icon: 'mdi-auto-fix' },
@@ -56,10 +57,10 @@ const workspace = ref('')
 
 onMounted(async () => {
   try {
-    const info = await resolveBackend()
+    const connection = await resolveBackendConnection()
     const health = await api.health()
     connected.value = true
-    workspace.value = health.workspace || info.workspace
+    workspace.value = health.workspace || connection.info.workspace
     if (isTauri) document.title = `${health.name} ${health.version}`
   } catch (error) {
     connectionError.value = error instanceof Error ? error.message : String(error)

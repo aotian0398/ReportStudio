@@ -1,10 +1,8 @@
-import { invoke } from '@tauri-apps/api/core'
 import { open as openDialog } from '@tauri-apps/plugin-dialog'
 import { openPath as tauriOpenPath, revealItemInDir } from '@tauri-apps/plugin-opener'
+import { authorizedFetch, isTauri, resolveBackendConnection } from './backend'
 import { createSseParser } from './sse'
 import type {
-  BackendInfo,
-  BackendStatus,
   ConnectionInput,
   ConnectionTestResult,
   ConnectionView,
@@ -18,41 +16,13 @@ import type {
   SettingsView,
 } from './types'
 
-export const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
-
-let backend: BackendInfo | null = null
-
-/** Connects to the local backend: the Tauri sidecar in the desktop app, VITE_BIAGENT_* in browser dev mode. */
-export async function resolveBackend(): Promise<BackendInfo> {
-  if (backend) return backend
-  if (isTauri) {
-    for (let attempt = 0; attempt < 150; attempt++) {
-      const status = await invoke<BackendStatus>('backend_status')
-      if (status.info) {
-        backend = status.info
-        return backend
-      }
-      if (status.error) throw new Error(status.error)
-      await new Promise((resolve) => setTimeout(resolve, 200))
-    }
-    throw new Error('本地服务启动超时：请检查 ReportStudio BI Agent 后端是否可执行。')
-  }
-  const baseUrl = (import.meta.env.VITE_BIAGENT_URL as string | undefined) ?? 'http://127.0.0.1:5273'
-  const token = (import.meta.env.VITE_BIAGENT_TOKEN as string | undefined) ?? 'dev-token'
-  backend = { baseUrl, token, workspace: '', port: 0 }
-  return backend
-}
+export { isTauri }
 
 export async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const info = await resolveBackend()
-  const response = await fetch(info.baseUrl + path, {
-    ...init,
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${info.token}`,
-      ...(init?.headers ?? {}),
-    },
-  })
+  const connection = await resolveBackendConnection()
+  const headers = new Headers(init?.headers)
+  if (!headers.has('Content-Type')) headers.set('Content-Type', 'application/json')
+  const response = await authorizedFetch(connection, path, { ...init, headers })
   if (!response.ok) {
     let message = `请求失败（${response.status}）`
     try {
@@ -68,10 +38,10 @@ export async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 async function fetchFile(runId: string, name: string): Promise<Response> {
-  const info = await resolveBackend()
-  const response = await fetch(
-    `${info.baseUrl}/api/runs/${encodeURIComponent(runId)}/files/${encodeURIComponent(name)}`,
-    { headers: { Authorization: `Bearer ${info.token}` } },
+  const connection = await resolveBackendConnection()
+  const response = await authorizedFetch(
+    connection,
+    `/api/runs/${encodeURIComponent(runId)}/files/${encodeURIComponent(name)}`,
   )
   if (!response.ok) throw new Error(`读取文件失败（${response.status}）`)
   return response
@@ -122,9 +92,9 @@ export const api = {
 
   /** Streams a run's events (replay + live) with the bearer token; resolves when the stream ends. */
   streamRunEvents: async (runId: string, onEvent: (event: RunEvent) => void, signal: AbortSignal) => {
-    const info = await resolveBackend()
-    const response = await fetch(`${info.baseUrl}/api/runs/${encodeURIComponent(runId)}/events`, {
-      headers: { Authorization: `Bearer ${info.token}`, Accept: 'text/event-stream' },
+    const connection = await resolveBackendConnection()
+    const response = await authorizedFetch(connection, `/api/runs/${encodeURIComponent(runId)}/events`, {
+      headers: { Accept: 'text/event-stream' },
       signal,
     })
     if (!response.ok || !response.body) throw new Error(`事件流连接失败（${response.status}）`)

@@ -21,8 +21,11 @@ public sealed class BiAgentHost
     private readonly Func<BiConfig, IChatCompletionClient?>? _chatFactory;
     private readonly Func<BiConfig, IEmbeddingClient?>? _embeddingFactory;
     private readonly string _root;
-    private readonly string _sessionsPath;
-    private readonly string _runsDir;
+    private readonly IBiSessionStore _sessionStore;
+    private readonly IBiRunStore _runStore;
+    private readonly IBiAuditSink _audit;
+    private readonly IBiPrincipalAccessor _principal;
+    private readonly IBiToolAuthorizer _toolAuthorizer;
     private BiWorkspace _workspace;
     private BiConfig _config;
     private readonly Dictionary<string, RunEntry> _runs = new(StringComparer.OrdinalIgnoreCase);
@@ -40,7 +43,7 @@ public sealed class BiAgentHost
 
     public BiAgentHost(string workspaceRoot, Func<BiConfig, IChatCompletionClient?>? chatFactory = null,
         Func<BiConfig, IEmbeddingClient?>? embeddingFactory = null, bool indexOnStart = false,
-        BiConfig? configOverride = null)
+        BiConfig? configOverride = null, BiHostServices? services = null)
     {
         _chatFactory = chatFactory;
         _embeddingFactory = embeddingFactory;
@@ -48,15 +51,42 @@ public sealed class BiAgentHost
         Directory.CreateDirectory(_root);
         _config = (configOverride ?? BiConfig.Load(_root)).Clone().Normalize();
         _workspace = OpenWorkspace(_config);
-        _sessionsPath = Path.Combine(_workspace.StateDir, "sessions.json");
-        _runsDir = Path.Combine(_workspace.StateDir, "runs");
-        Directory.CreateDirectory(_runsDir);
+        _audit = services?.Audit ?? NullBiAuditSink.Instance;
+        _principal = services?.Principal ?? LocalBiPrincipalAccessor.Instance;
+        _toolAuthorizer = services?.ToolAuthorizer ?? AllowAllBiToolAuthorizer.Instance;
+        _sessionStore = services?.Sessions ?? new FileBiSessionStore(Path.Combine(_workspace.StateDir, "sessions.json"));
+        _runStore = services?.Runs ?? new FileBiRunStore(Path.Combine(_workspace.StateDir, "runs"));
         LoadSessions();
         LoadRuns();
         if (indexOnStart) _ = Task.Run(BackgroundSyncAsync);
     }
 
     public string Root => _root;
+
+    /// <summary>Records an audit event; sink failures never break the operation.</summary>
+    private void Audit(string action, string targetType, string targetId, string outcome = "ok",
+        IReadOnlyDictionary<string, object?>? detail = null)
+    {
+        try
+        {
+            var principal = _principal.Current;
+            _audit.Record(new BiAuditEvent
+            {
+                Action = action,
+                ActorId = principal.Id,
+                ActorName = principal.Name,
+                TenantId = principal.TenantId,
+                TargetType = targetType,
+                TargetId = targetId,
+                Outcome = outcome,
+                Detail = detail
+            });
+        }
+        catch
+        {
+            // Auditing is best-effort at this layer; enterprise sinks persist asynchronously.
+        }
+    }
 
     public BiWorkspace Workspace
     {
@@ -148,8 +178,36 @@ public sealed class BiAgentHost
             _config = config;
             _workspace = OpenWorkspace(config);
         }
+        Audit("settings.update", "settings", _root, detail: new Dictionary<string, object?>
+        {
+            ["fields"] = ChangedSettingFields(update),
+            ["embeddingChanged"] = embeddingChanged
+        });
         if (embeddingChanged) _ = Task.Run(BackgroundSyncAsync);
         return GetSettings();
+    }
+
+    /// <summary>Field names touched by a settings update; values and keys are never recorded.</summary>
+    private static List<string> ChangedSettingFields(BiSettingsUpdate update)
+    {
+        var fields = new List<string>();
+        if (update.Model is not null) fields.Add("model");
+        if (update.BaseUrl is not null) fields.Add("baseUrl");
+        if (!string.IsNullOrWhiteSpace(update.ApiKey)) fields.Add("apiKey");
+        if (update.ClearApiKey == true) fields.Add("clearApiKey");
+        if (update.EmbeddingModel is not null) fields.Add("embeddingModel");
+        if (update.EmbeddingBaseUrl is not null) fields.Add("embeddingBaseUrl");
+        if (!string.IsNullOrWhiteSpace(update.EmbeddingApiKey)) fields.Add("embeddingApiKey");
+        if (update.ClearEmbeddingApiKey == true) fields.Add("clearEmbeddingApiKey");
+        if (update.Autonomy is not null) fields.Add("autonomy");
+        if (update.Formats is not null) fields.Add("formats");
+        if (update.MaxSteps is not null) fields.Add("maxSteps");
+        if (update.MaxToolResultChars is not null) fields.Add("maxToolResultChars");
+        if (update.Temperature is not null) fields.Add("temperature");
+        if (update.TimeoutSeconds is not null) fields.Add("timeoutSeconds");
+        if (update.Language is not null) fields.Add("language");
+        if (update.Instructions is not null) fields.Add("instructions");
+        return fields;
     }
 
     public async Task<object> TestModelAsync(CancellationToken cancellationToken = default)
@@ -245,6 +303,11 @@ public sealed class BiAgentHost
             throw new InvalidOperationException($"请填写 {provider.DisplayName} 的连接字符串。");
         }
         workspace.Store.Save(connection);
+        Audit("connection.save", "connection", connection.Id, detail: new Dictionary<string, object?>
+        {
+            ["type"] = connection.Type,
+            ["project"] = connection.Project
+        });
         return ToConnectionView(connection);
     }
 
@@ -256,7 +319,9 @@ public sealed class BiAgentHost
             string.Equals(source.ConnectionId, idText, StringComparison.OrdinalIgnoreCase));
         if (users > 0)
             throw new InvalidOperationException($"仍有 {users} 个数据源引用该连接，无法删除。");
-        return workspace.Store.DeleteConnection(idText);
+        var deleted = workspace.Store.DeleteConnection(idText);
+        if (deleted) Audit("connection.delete", "connection", idText);
+        return deleted;
     }
 
     public async Task<BiConnectionTestResult> TestConnectionAsync(string? id, BiConnectionInput? input = null,
@@ -312,7 +377,15 @@ public sealed class BiAgentHost
     {
         var workspace = Workspace;
         var added = workspace.Knowledge.AddPaths(paths);
-        if (added.Count > 0) _ = Task.Run(BackgroundSyncAsync);
+        if (added.Count > 0)
+        {
+            Audit("knowledge.add", "knowledge", _root, detail: new Dictionary<string, object?>
+            {
+                ["count"] = added.Count,
+                ["paths"] = added
+            });
+            _ = Task.Run(BackgroundSyncAsync);
+        }
         return new { added, count = added.Count };
     }
 
@@ -324,10 +397,16 @@ public sealed class BiAgentHost
             try { await workspace.Knowledge.SyncAsync(force); }
             catch { /* status carries the error */ }
         });
+        Audit("knowledge.reindex", "knowledge", _root, detail: new Dictionary<string, object?> { ["force"] = force });
         return workspace.Knowledge.GetStatus();
     }
 
-    public bool DeleteKnowledgeDocument(string path) => Workspace.Knowledge.DeleteDocument(path);
+    public bool DeleteKnowledgeDocument(string path)
+    {
+        var deleted = Workspace.Knowledge.DeleteDocument(path);
+        if (deleted) Audit("knowledge.delete", "knowledge", path);
+        return deleted;
+    }
 
     // ------------------------------------------------------------------ sessions
 
@@ -335,7 +414,7 @@ public sealed class BiAgentHost
     {
         try
         {
-            _sessions = StorageJson.Read<List<BiSession>>(_sessionsPath) ?? new List<BiSession>();
+            _sessions = _sessionStore.Load().ToList();
         }
         catch
         {
@@ -345,7 +424,7 @@ public sealed class BiAgentHost
 
     private void SaveSessions()
     {
-        try { StorageJson.Write(_sessionsPath, _sessions); }
+        try { _sessionStore.Save(_sessions); }
         catch { /* session persistence is best-effort */ }
     }
 
@@ -403,27 +482,19 @@ public sealed class BiAgentHost
 
     private void LoadRuns()
     {
-        if (!Directory.Exists(_runsDir)) return;
-        foreach (var file in Directory.EnumerateFiles(_runsDir, "*.json"))
+        IReadOnlyList<BiRunRecord> records;
+        try
         {
-            try
-            {
-                var record = StorageJson.Read<BiRunRecord>(file);
-                if (record is null || string.IsNullOrWhiteSpace(record.Id)) continue;
-                if (!BiRunStatus.IsTerminal(record.Status))
-                {
-                    record.Status = BiRunStatus.Failed;
-                    record.Error = "工作区服务重启，运行已中断。请重新发起任务。";
-                    record.FinishedAt = DateTime.Now;
-                    record.UpdatedAt = DateTime.Now;
-                    try { StorageJson.Write(file, record); } catch { /* best effort */ }
-                }
-                _runs[record.Id] = new RunEntry { Record = record };
-            }
-            catch
-            {
-                // A corrupt run file must not block startup.
-            }
+            records = _runStore.Load();
+        }
+        catch
+        {
+            return;
+        }
+        foreach (var record in records)
+        {
+            if (record is null || string.IsNullOrWhiteSpace(record.Id)) continue;
+            _runs[record.Id] = new RunEntry { Record = record };
         }
     }
 
@@ -431,16 +502,17 @@ public sealed class BiAgentHost
     {
         try
         {
-            string json;
-            lock (_lock) json = JsonSerializer.Serialize(record, StorageJson.Options);
-            var path = Path.Combine(_runsDir, record.Id + ".json");
-            var tmp = path + ".tmp";
-            File.WriteAllText(tmp, json);
-            File.Move(tmp, path, true);
+            BiRunRecord snapshot;
+            lock (_lock)
+            {
+                snapshot = JsonSerializer.Deserialize<BiRunRecord>(
+                    JsonSerializer.Serialize(record, StorageJson.Options), StorageJson.Options)!;
+            }
+            _runStore.Save(snapshot);
         }
         catch
         {
-            // Run persistence is best-effort.
+            // Run persistence is best-effort at this layer.
         }
     }
 
@@ -527,6 +599,13 @@ public sealed class BiAgentHost
             SaveSessions();
         }
         SaveRun(record);
+        Audit("run.start", "run", runId, detail: new Dictionary<string, object?>
+        {
+            ["sessionId"] = session.Id,
+            ["autonomy"] = autonomy,
+            ["formats"] = formats,
+            ["model"] = record.Model
+        });
 
         var outputDir = Path.Combine(workspace.OutputDir, runId);
         Directory.CreateDirectory(outputDir);
@@ -544,7 +623,7 @@ public sealed class BiAgentHost
         SetStatus(entry, BiRunStatus.Running);
         try
         {
-            var runner = new BiAgentRunner(workspace);
+            var runner = new BiAgentRunner(workspace, _toolAuthorizer, _audit, _principal);
             var request = new BiTurnRequest
             {
                 RunId = record.Id,
@@ -588,6 +667,13 @@ public sealed class BiAgentHost
             }
             SaveRun(record);
             AppendEvent(entry, "done", new BiStatusEvent { Status = BiRunStatus.Succeeded });
+            Audit("run.finish", "run", record.Id, outcome: BiRunStatus.Succeeded, detail: new Dictionary<string, object?>
+            {
+                ["status"] = BiRunStatus.Succeeded,
+                ["modelCalls"] = record.ModelCalls,
+                ["elapsedMs"] = record.ElapsedMs,
+                ["truncated"] = record.Truncated
+            });
         }
         catch (OperationCanceledException)
         {
@@ -600,6 +686,10 @@ public sealed class BiAgentHost
             }
             SaveRun(record);
             AppendEvent(entry, "done", new BiStatusEvent { Status = BiRunStatus.Cancelled });
+            Audit("run.finish", "run", record.Id, outcome: BiRunStatus.Cancelled, detail: new Dictionary<string, object?>
+            {
+                ["status"] = BiRunStatus.Cancelled
+            });
         }
         catch (Exception ex)
         {
@@ -613,6 +703,10 @@ public sealed class BiAgentHost
             AppendEvent(entry, "error", new BiErrorEvent { Message = ex.Message });
             SaveRun(record);
             AppendEvent(entry, "done", new BiStatusEvent { Status = BiRunStatus.Failed });
+            Audit("run.finish", "run", record.Id, outcome: BiRunStatus.Failed, detail: new Dictionary<string, object?>
+            {
+                ["status"] = BiRunStatus.Failed
+            });
         }
     }
 
@@ -719,6 +813,11 @@ public sealed class BiAgentHost
             if (text is not null) entry.Record.PlanFeedback = text;
             entry.Record.UpdatedAt = DateTime.Now;
         }
+        Audit("run.confirm", "run", runId, detail: new Dictionary<string, object?>
+        {
+            ["approved"] = approved,
+            ["hasFeedback"] = text is not null
+        });
         return true;
     }
 
@@ -728,6 +827,7 @@ public sealed class BiAgentHost
         lock (_runsLock) _runs.TryGetValue(runId, out entry);
         if (entry is null) return false;
         try { entry.Cancel.Cancel(); } catch { /* already disposed */ }
+        Audit("run.cancel", "run", runId);
         return true;
     }
 
