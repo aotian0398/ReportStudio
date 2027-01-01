@@ -19,8 +19,8 @@
           size="small"
           variant="text"
           icon="mdi-folder-open-outline"
-          title="打开所在文件夹"
-          :disabled="!isTauri"
+          :title="enterprise ? '企业模式下报告保存在服务端，下载后可查看' : '打开所在文件夹'"
+          :disabled="!isTauri || enterprise"
           @click="api.revealLocalPath(file.absolutePath)"
         />
       </div>
@@ -30,10 +30,12 @@
 
 <script setup lang="ts">
 import { api, isTauri } from '../lib/api'
+import { isEnterpriseMode } from '../lib/enterprise'
 import type { RenderedFile } from '../lib/types'
 import { formatLabel, formatSize } from '../lib/format'
 
 const props = defineProps<{ runId: string; outputs: RenderedFile[] }>()
+const enterprise = isEnterpriseMode()
 defineEmits<{ (e: 'preview', file: RenderedFile): void }>()
 
 function iconFor(format: string): string {

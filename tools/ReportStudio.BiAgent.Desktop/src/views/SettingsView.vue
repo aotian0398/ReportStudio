@@ -3,13 +3,24 @@
     <div class="page-header">
       <div>
         <h1 class="page-title">设置</h1>
-        <div class="page-desc">配置对话模型与向量模型（任意 OpenAI 兼容服务）；配置保存在本地工作区，API Key 只写不读。</div>
+        <div class="page-desc">
+          {{
+            enterpriseMode
+              ? '配置个人运行偏好；对话模型与向量模型由企业管理员在服务端配置。'
+              : '配置对话模型与向量模型（任意 OpenAI 兼容服务）；配置保存在本地工作区，API Key 只写不读。'
+          }}
+        </div>
       </div>
     </div>
 
     <v-alert v-if="errorText" type="error" variant="tonal" density="compact" class="mb-3 closable" @click:close="errorText = ''">{{ errorText }}</v-alert>
     <v-alert v-if="notice" type="success" variant="tonal" density="compact" class="mb-3 closable" @click:close="notice = ''">{{ notice }}</v-alert>
 
+    <v-alert v-if="enterpriseMode" type="info" variant="tonal" density="compact" border="start" class="mb-4">
+      企业模式：对话模型、Embedding 模型和 API Key 由租户管理员在服务端管理，这里只保留个人运行偏好。保存后仅提交偏好字段。
+    </v-alert>
+
+    <template v-if="!enterpriseMode">
     <v-card variant="flat" border class="mb-4">
       <v-card-title class="d-flex align-center ga-2 text-subtitle-2">
         <v-icon icon="mdi-robot-outline" /> 对话模型
@@ -121,6 +132,7 @@
         </div>
       </v-card-text>
     </v-card>
+    </template>
 
     <v-card variant="flat" border class="mb-4">
       <v-card-title class="d-flex align-center ga-2 text-subtitle-2"><v-icon icon="mdi-tune-variant" /> 运行偏好</v-card-title>
@@ -144,7 +156,7 @@
       </v-card-actions>
     </v-card>
 
-    <v-card variant="flat" border>
+    <v-card v-if="!enterpriseMode" variant="flat" border class="mb-4">
       <v-card-title class="d-flex align-center ga-2 text-subtitle-2"><v-icon icon="mdi-folder-cog-outline" /> 工作区</v-card-title>
       <v-divider />
       <v-card-text class="pt-3 text-body-2">
@@ -156,12 +168,63 @@
         </div>
       </v-card-text>
     </v-card>
+
+    <v-card variant="flat" border>
+      <v-card-title class="d-flex align-center ga-2 text-subtitle-2">
+        <v-icon icon="mdi-monitor-edit-outline" /> 运行模式
+        <v-chip size="x-small" variant="tonal" :color="enterpriseMode ? 'primary' : 'success'">{{ enterpriseMode ? '企业服务器' : '本地工作区' }}</v-chip>
+      </v-card-title>
+      <v-divider />
+      <v-card-text class="pt-4 d-flex flex-column ga-3">
+        <v-alert v-if="modeError" type="error" variant="tonal" density="compact">{{ modeError }}</v-alert>
+        <template v-if="isTauri">
+          <template v-if="enterpriseMode">
+            <div class="text-body-2">
+              当前连接企业服务器 <span class="mono">{{ enterpriseState.serverUrl }}</span>。企业模式不会启动本地后端，也不会读写本地工作区；会话、知识库与报告保存在企业服务端。
+            </div>
+            <div class="d-flex align-center ga-2 flex-wrap">
+              <v-btn variant="tonal" color="error" prepend-icon="mdi-logout" :loading="modeSwitching" @click="logoutAndReload">退出登录</v-btn>
+              <v-btn variant="tonal" prepend-icon="mdi-laptop" :loading="modeSwitching" @click="switchToLocal">切换回本地工作区</v-btn>
+            </div>
+          </template>
+          <template v-else>
+            <div class="text-body-2 muted">
+              切换到企业模式后，桌面端不再启动本地 sidecar，而是连接企业服务器并在系统浏览器中完成企业账号登录；本地工作区数据保持不变。
+            </div>
+            <div class="two-col">
+              <v-text-field
+                v-model="enterpriseUrl"
+                label="企业服务器地址"
+                placeholder="https://bi.example.com"
+                hint="必须使用 https://；仅本机调试允许 http://localhost 或 http://127.0.0.1"
+                persistent-hint
+              />
+            </div>
+            <div>
+              <v-btn color="primary" variant="flat" prepend-icon="mdi-office-building-outline" :loading="modeSwitching" @click="switchToEnterprise">
+                保存并切换到企业模式
+              </v-btn>
+            </div>
+          </template>
+        </template>
+        <div v-else class="text-body-2 muted">
+          浏览器开发模式固定使用本地后端（VITE_BIAGENT_URL）；本地工作区 / 企业服务器的切换仅在桌面应用中可用。
+        </div>
+      </v-card-text>
+    </v-card>
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
-import { api } from '../lib/api'
+import { api, isTauri } from '../lib/api'
+import {
+  enterpriseState,
+  errorMessage,
+  logoutEnterprise,
+  normalizeServerUrl,
+  switchAppMode,
+} from '../lib/enterprise'
 import {
   CUSTOM_PROVIDER_ID,
   REUSE_PROVIDER_ID,
@@ -201,6 +264,10 @@ const settings = ref<SettingsView | null>(null)
 const errorText = ref('')
 const notice = ref('')
 const saving = ref(false)
+const enterpriseMode = computed(() => enterpriseState.mode === 'enterprise')
+const modeSwitching = ref(false)
+const modeError = ref('')
+const enterpriseUrl = ref((typeof localStorage !== 'undefined' && localStorage.getItem('biagent.enterpriseUrl')) || '')
 const testingModel = ref(false)
 const testingEmbedding = ref(false)
 const modelTestText = ref('')
@@ -311,11 +378,8 @@ async function save() {
   errorText.value = ''
   notice.value = ''
   try {
-    const update: SettingsUpdate = {
-      baseUrl: form.baseUrl.trim(),
-      model: form.model.trim(),
-      embeddingModel: form.embeddingModel.trim(),
-      embeddingBaseUrl: form.embeddingBaseUrl.trim(),
+    // Enterprise mode only submits personal preferences: model / base URL / keys are tenant-managed.
+    const preferences: SettingsUpdate = {
       autonomy: form.autonomy,
       formats: form.formats,
       maxSteps: Number(form.maxSteps),
@@ -323,8 +387,19 @@ async function save() {
       timeoutSeconds: Number(form.timeoutSeconds),
       instructions: form.instructions,
     }
-    if (form.apiKey.trim()) update.apiKey = form.apiKey.trim()
-    if (form.embeddingApiKey.trim()) update.embeddingApiKey = form.embeddingApiKey.trim()
+    const update: SettingsUpdate = enterpriseMode.value
+      ? preferences
+      : {
+          ...preferences,
+          baseUrl: form.baseUrl.trim(),
+          model: form.model.trim(),
+          embeddingModel: form.embeddingModel.trim(),
+          embeddingBaseUrl: form.embeddingBaseUrl.trim(),
+        }
+    if (!enterpriseMode.value) {
+      if (form.apiKey.trim()) update.apiKey = form.apiKey.trim()
+      if (form.embeddingApiKey.trim()) update.embeddingApiKey = form.embeddingApiKey.trim()
+    }
     const saved = await api.updateSettings(update)
     applySettings(saved)
     notice.value = '设置已保存'
@@ -364,6 +439,56 @@ async function testEmbedding() {
     embeddingTestText.value = error instanceof Error ? error.message : String(error)
   } finally {
     testingEmbedding.value = false
+  }
+}
+
+async function switchToEnterprise() {
+  modeError.value = ''
+  let url = ''
+  try {
+    url = normalizeServerUrl(enterpriseUrl.value)
+  } catch (error) {
+    modeError.value = errorMessage(error)
+    return
+  }
+  if (!window.confirm(`切换到企业服务器 ${url}？\n应用将重新加载并打开系统浏览器登录。本地工作区数据保持不变。`)) return
+  modeSwitching.value = true
+  try {
+    await switchAppMode('enterprise', url)
+    localStorage.setItem('biagent.enterpriseUrl', url)
+    window.location.reload()
+  } catch (error) {
+    modeError.value = errorMessage(error)
+  } finally {
+    modeSwitching.value = false
+  }
+}
+
+async function switchToLocal() {
+  if (!window.confirm('切换回本地工作区？将清除当前企业服务器的登录凭据，本地工作区数据不受影响。')) return
+  modeSwitching.value = true
+  modeError.value = ''
+  try {
+    await switchAppMode('local')
+    window.location.reload()
+  } catch (error) {
+    modeError.value = errorMessage(error)
+  } finally {
+    modeSwitching.value = false
+  }
+}
+
+async function logoutAndReload() {
+  if (!window.confirm('退出企业服务器登录？')) return
+  modeSwitching.value = true
+  modeError.value = ''
+  try {
+    await logoutEnterprise()
+    window.location.reload()
+  } catch (error) {
+    modeError.value = errorMessage(error)
+  } finally {
+    modeSwitching.value = false
   }
 }
 

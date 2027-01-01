@@ -23,26 +23,46 @@
         <div class="drawer-footer">
           <div class="d-flex align-center ga-2">
             <span class="status-dot" :class="connected ? 'ok' : 'off'" />
-            <span class="text-caption">{{ connected ? '本地服务已连接' : connectionError ? '连接失败' : '正在连接…' }}</span>
+            <span class="text-caption">{{ statusText }}</span>
           </div>
           <div v-if="workspace" class="text-caption muted workspace-path mono" :title="workspace">
             {{ workspace }}
           </div>
+          <div
+            v-else-if="enterpriseState.mode === 'enterprise'"
+            class="text-caption muted workspace-path mono"
+            :title="enterpriseState.serverUrl"
+          >
+            {{ enterpriseState.serverUrl }}
+          </div>
           <div v-if="connectionError" class="text-caption text-error mt-1">{{ connectionError }}</div>
+          <v-btn
+            v-if="enterpriseState.mode === 'enterprise' && enterpriseState.loggedIn"
+            size="small"
+            variant="text"
+            class="mt-1 px-0"
+            prepend-icon="mdi-logout"
+            @click="logout"
+          >
+            退出登录
+          </v-btn>
         </div>
       </template>
     </v-navigation-drawer>
 
     <v-main class="app-main">
-      <router-view />
+      <EnterpriseLogin v-if="showLogin" @logged-in="onLoggedIn" />
+      <router-view v-else :key="viewEpoch" />
     </v-main>
   </v-app>
 </template>
 
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { api, isTauri } from './lib/api'
 import { resolveBackendConnection } from './lib/backend'
+import { enterpriseState, logoutEnterprise } from './lib/enterprise'
+import EnterpriseLogin from './components/EnterpriseLogin.vue'
 
 const navItems = [
   { to: '/report', title: '报告', icon: 'mdi-auto-fix' },
@@ -54,17 +74,49 @@ const navItems = [
 const connected = ref(false)
 const connectionError = ref('')
 const workspace = ref('')
+const viewEpoch = ref(0)
 
-onMounted(async () => {
+const showLogin = computed(() => enterpriseState.mode === 'enterprise' && !enterpriseState.loggedIn)
+const statusText = computed(() => {
+  if (enterpriseState.mode === 'enterprise' && !enterpriseState.loggedIn) return '需要登录企业服务器'
+  if (connected.value) return enterpriseState.mode === 'enterprise' ? '企业服务器已连接' : '本地服务已连接'
+  return connectionError.value ? '连接失败' : '正在连接…'
+})
+
+async function connectApp() {
   try {
     const connection = await resolveBackendConnection()
     const health = await api.health()
     connected.value = true
-    workspace.value = health.workspace || connection.info.workspace
+    connectionError.value = ''
+    workspace.value = enterpriseState.mode === 'enterprise' ? '' : health.workspace || connection.info.workspace
     if (isTauri) document.title = `${health.name} ${health.version}`
   } catch (error) {
-    connectionError.value = error instanceof Error ? error.message : String(error)
+    connected.value = false
+    const message = error instanceof Error ? error.message : String(error)
+    if (enterpriseState.mode === 'enterprise') {
+      if (enterpriseState.loggedIn) enterpriseState.error = message
+    } else {
+      connectionError.value = message
+    }
   }
+}
+
+async function onLoggedIn() {
+  viewEpoch.value++
+  await connectApp()
+}
+
+async function logout() {
+  await logoutEnterprise()
+  connected.value = false
+  workspace.value = ''
+  viewEpoch.value++
+}
+
+onMounted(async () => {
+  if (showLogin.value) return
+  await connectApp()
 })
 </script>
 

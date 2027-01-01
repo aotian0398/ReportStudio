@@ -87,6 +87,28 @@ yarn tauri build
 - `src-tauri\tauri.conf.json` 的 `bundle.resources` 会把 `binaries/biagent-server/*` 一起打入安装包；`capabilities/default.json` 仅授予窗口默认权限、文件对话框与打开/定位本地文件（opener）权限。
 - 图标源文件：`src-tauri/app-icon.png`（由 `yarn tauri icon` 生成 `src-tauri/icons/*`）。
 
+## 企业模式（桌面企业模式外壳）
+
+桌面应用支持两种启动模式，保存在应用配置目录的 `mode.json`（`{ "mode": "local" | "enterprise", "serverUrl": "https://..." }`）：
+
+- **本地工作区（默认）**：启动本地 sidecar，行为与原来完全一致。
+- **企业服务器**：不启动本地 sidecar、不读写本地工作区；连接企业服务器，通过系统浏览器完成 OAuth2 Authorization Code + PKCE 登录（服务端登录页对接 OpenLDAP）。
+
+实现要点：
+
+- **登录流程**：Rust 端在 `127.0.0.1` 随机端口监听一次性回调（`oauth_callback_start` / `oauth_callback_wait` / `oauth_callback_cancel`），通过 `oauth_open_browser` 用系统浏览器打开授权页；PKCE `code_verifier` / `state` 由 Web Crypto 生成，回调校验 `state` 后用授权码换取令牌（Authorization Code + PKCE S256）。
+- **令牌存储**：access token 仅保存在 Webview 内存；refresh token 通过 Rust `secret_set/get/delete` 存入 **Windows 凭据管理器**（服务名 `ReportStudio.BiAgent.Desktop`，账户键 `enterprise:refresh_token:<服务器地址>`，Rust 仅接受 `enterprise:` 前缀的键）。刷新令牌时如服务端轮换则写回新值；`invalid_grant` 时清除并要求重新登录。启动时先尝试静默刷新，失败则显示登录页。
+- **服务端契约**（企业服务端需实现）：
+  - `GET  /oauth/authorize?response_type=code&client_id=reportstudio-desktop&redirect_uri=...&scope=openid%20profile&state=...&code_challenge=...&code_challenge_method=S256`：登录页，成功后 302 到 `redirect_uri?code=...&state=...`，失败带 `error` / `error_description`。
+  - `POST /oauth/token`（`application/x-www-form-urlencoded`）：`grant_type=authorization_code`（`code`、`redirect_uri`、`client_id`、`code_verifier`）或 `grant_type=refresh_token`（`refresh_token`、`client_id`），返回标准 `{ access_token, token_type, expires_in, refresh_token }`。
+  - `/api/**` 与本地后端返回结构一致，使用 Bearer access token 鉴权；需允许 Tauri Webview 来源的 CORS（`tauri://localhost`、`http://tauri.localhost`、`https://tauri.localhost`）。
+  - `POST /api/knowledge/files`：企业模式下桌面端以 `multipart/form-data`（字段 `files`，可多个）上传，而不是提交本机路径。
+  - 报告文件仍通过 `GET /api/runs/{runId}/files/{name}` 下载；桌面端在企业模式下不会直接打开服务端路径，而是下载为 Blob（HTML 新窗口预览，DOCX 等触发浏览器下载）。
+- **设置页瘦身**：企业模式隐藏模型 / Embedding / 工作区配置，只提交运行偏好（自动化程度、格式、步数、温度、超时、额外指令）；模型与密钥由租户管理员在服务端管理。
+- **知识库上传**：企业模式下「添加文件 / 文件夹」通过 Rust `collect_knowledge_paths` 展开（最多 200 个、单个文件 ≤ 64MB、仅支持的扩展名），`read_knowledge_file` 读取字节后由前端组装 multipart 上传。
+- **运行模式切换**：设置页「运行模式」卡片（本地模式可填企业地址切换；登录页可随时切回本地工作区）；切换后 Webview 重新加载。浏览器开发模式固定使用 `VITE_BIAGENT_URL` 本地后端。
+- **CSP**：`connect-src` 在原有 loopback 基础上允许 `https:`，以连接任意企业服务器地址（地址校验要求 `https://`，仅本机调试允许 `http://localhost` / `http://127.0.0.1`）。
+
 ## 安全说明
 
 - 后端只监听 `127.0.0.1` 的随机端口并要求每次启动随机生成的 Bearer token；CSP 仅允许连接本机地址与预览用的 `blob:` iframe。

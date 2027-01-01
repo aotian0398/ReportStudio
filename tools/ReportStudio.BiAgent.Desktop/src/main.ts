@@ -6,6 +6,7 @@ import { createVuetify } from 'vuetify'
 import * as components from 'vuetify/components'
 import * as directives from 'vuetify/directives'
 import App from './App.vue'
+import { bootstrapBackend } from './lib/enterprise'
 import router from './router'
 
 const vuetify = createVuetify({
@@ -37,4 +38,8 @@ const vuetify = createVuetify({
   },
 })
 
-createApp(App).use(router).use(vuetify).mount('#app')
+// Decide local sidecar vs enterprise server (and silently restore an enterprise session)
+// before the first view mounts, so every API call uses the right backend resolver.
+void bootstrapBackend().finally(() => {
+  createApp(App).use(router).use(vuetify).mount('#app')
+})

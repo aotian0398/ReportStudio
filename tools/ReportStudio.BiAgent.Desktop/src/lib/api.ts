@@ -1,6 +1,8 @@
+import { invoke } from '@tauri-apps/api/core'
 import { open as openDialog } from '@tauri-apps/plugin-dialog'
 import { openPath as tauriOpenPath, revealItemInDir } from '@tauri-apps/plugin-opener'
 import { authorizedFetch, isTauri, resolveBackendConnection } from './backend'
+import { isEnterpriseMode, markEnterpriseSessionExpired } from './enterprise'
 import { createSseParser } from './sse'
 import type {
   ConnectionInput,
@@ -31,6 +33,7 @@ export async function request<T>(path: string, init?: RequestInit): Promise<T> {
     } catch {
       // keep the default message
     }
+    if (response.status === 401 && isEnterpriseMode()) markEnterpriseSessionExpired()
     throw new Error(message)
   }
   const text = await response.text()
@@ -67,8 +70,37 @@ export const api = {
     request<ConnectionTestResult>('/api/connections/test', { method: 'POST', body: JSON.stringify(input) }),
 
   knowledge: () => request<KnowledgeView>('/api/knowledge'),
+  /** Local mode: the sidecar copies files from the same machine by path. */
   addKnowledgeFiles: (paths: string[]) =>
     request<{ added: string[]; count: number }>('/api/knowledge/files', { method: 'POST', body: JSON.stringify({ paths }) }),
+  /** Enterprise mode: expands a picked file / folder into supported knowledge files (Rust helper). */
+  expandKnowledgePaths: async (path: string): Promise<string[]> => {
+    if (!isTauri) return [path]
+    return invoke<string[]>('collect_knowledge_paths', { path })
+  },
+  /** Enterprise mode: reads picked files and uploads them as multipart/form-data to the server. */
+  uploadKnowledgeFiles: async (paths: string[]): Promise<{ added: string[]; count: number }> => {
+    const form = new FormData()
+    for (const path of paths) {
+      const bytes = await invoke<ArrayBuffer>('read_knowledge_file', { path })
+      const name = path.split(/[\\/]/).filter(Boolean).pop() ?? 'document'
+      form.append('files', new Blob([bytes]), name)
+    }
+    const connection = await resolveBackendConnection()
+    const response = await authorizedFetch(connection, '/api/knowledge/files', { method: 'POST', body: form })
+    if (!response.ok) {
+      let message = `上传失败（${response.status}）`
+      try {
+        const body = await response.json()
+        if (body?.error) message = body.error
+      } catch {
+        // keep the default message
+      }
+      if (response.status === 401 && isEnterpriseMode()) markEnterpriseSessionExpired()
+      throw new Error(message)
+    }
+    return (await response.json()) as { added: string[]; count: number }
+  },
   reindexKnowledge: (force = false) =>
     request<KnowledgeStatus>('/api/knowledge/reindex', { method: 'POST', body: JSON.stringify({ force }) }),
   deleteKnowledgeDocument: (path: string) =>
@@ -141,16 +173,20 @@ export const api = {
     return (input ?? '').split('\n').map((item) => item.trim()).filter(Boolean)
   },
 
-  /** Opens a generated file with the system default app (Tauri). Returns false in browser dev mode. */
+  /**
+   * Opens a generated file with the system default app. Local mode opens the workspace path
+   * directly; enterprise mode returns false so callers download the authenticated blob instead
+   * (server paths do not exist on this machine).
+   */
   openLocalPath: async (path: string): Promise<boolean> => {
-    if (!isTauri) return false
+    if (!isTauri || isEnterpriseMode()) return false
     await tauriOpenPath(path)
     return true
   },
 
-  /** Reveals a file in the system file manager (Tauri). Returns false in browser dev mode. */
+  /** Reveals a file in the system file manager. Local mode only; returns false elsewhere. */
   revealLocalPath: async (path: string): Promise<boolean> => {
-    if (!isTauri) return false
+    if (!isTauri || isEnterpriseMode()) return false
     await revealItemInDir(path)
     return true
   },

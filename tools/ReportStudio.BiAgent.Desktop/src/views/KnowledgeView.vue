@@ -3,7 +3,13 @@
     <div class="page-header">
       <div>
         <h1 class="page-title">知识库</h1>
-        <div class="page-desc">放入业务口径、指标定义、统计规范和说明文档；Agent 生成报告前会先检索这里，并结合向量语义检索理解你的业务。</div>
+        <div class="page-desc">
+          {{
+            enterprise
+              ? '企业知识库（租户共享）：上传业务口径、指标定义、统计规范和说明文档；所有成员生成报告时都会检索这里。'
+              : '放入业务口径、指标定义、统计规范和说明文档；Agent 生成报告前会先检索这里，并结合向量语义检索理解你的业务。'
+          }}
+        </div>
       </div>
       <div class="d-flex align-center ga-2 flex-wrap">
         <v-btn variant="tonal" prepend-icon="mdi-file-plus-outline" :disabled="busy" @click="addFiles">添加文件</v-btn>
@@ -69,8 +75,14 @@
     </v-alert>
 
     <v-alert type="info" variant="tonal" density="compact" border="start" class="mb-4">
-      支持 Markdown / 文本 / CSV / HTML / Word(docx) / Excel(xlsx、xlsm) / PowerPoint(pptx)，暂不支持 PDF。加入知识库的文件会复制到工作区
-      <span class="mono">knowledge/</span> 目录；Embedding 未配置或服务不可用时会自动降级为关键词检索。
+      支持 Markdown / 文本 / CSV / HTML / Word(docx) / Excel(xlsx、xlsm) / PowerPoint(pptx)，暂不支持 PDF。
+      <template v-if="enterprise">
+        选中的文件会以 multipart 形式上传到企业服务器，由服务端查重、抽取与后台索引；Embedding 未配置时会自动降级为关键词检索。
+      </template>
+      <template v-else>
+        加入知识库的文件会复制到工作区
+        <span class="mono">knowledge/</span> 目录；Embedding 未配置或服务不可用时会自动降级为关键词检索。
+      </template>
     </v-alert>
 
     <v-card variant="flat" border>
@@ -119,9 +131,11 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { api } from '../lib/api'
+import { isEnterpriseMode } from '../lib/enterprise'
 import type { KnowledgeDocument, KnowledgeStatus, KnowledgeView } from '../lib/types'
 import { formatSize, formatTime } from '../lib/format'
 
+const enterprise = computed(() => isEnterpriseMode())
 const view = ref<KnowledgeView | null>(null)
 const errorText = ref('')
 const notice = ref('')
@@ -173,15 +187,37 @@ async function addFolder() {
   await addPaths(paths)
 }
 
+async function collectEnterpriseFiles(paths: string[]): Promise<string[]> {
+  const files: string[] = []
+  for (const path of paths) {
+    files.push(...(await api.expandKnowledgePaths(path)))
+  }
+  return files
+}
+
 async function addPaths(paths: string[]) {
   busy.value = true
   errorText.value = ''
   notice.value = ''
   try {
-    const result = await api.addKnowledgeFiles(paths)
-    notice.value = result.count > 0
-      ? `已加入 ${result.count} 个文件，正在后台建立索引…`
-      : '没有复制任何受支持的文件（支持 md / txt / csv / html / docx / xlsx / pptx）。'
+    if (enterprise.value) {
+      // Enterprise mode: files cannot be referenced by server-side path; expand folders and upload.
+      const files = await collectEnterpriseFiles(paths)
+      if (files.length === 0) {
+        notice.value = '没有找到受支持的文件（支持 md / txt / csv / html / docx / xlsx / pptx）。'
+        return
+      }
+      notice.value = `正在上传 ${files.length} 个文件到企业服务器…`
+      const result = await api.uploadKnowledgeFiles(files)
+      notice.value = result.count > 0
+        ? `已上传 ${result.count} 个文件，服务端正在后台建立索引…`
+        : '没有新增任何文件（可能已存在或格式不受支持）。'
+    } else {
+      const result = await api.addKnowledgeFiles(paths)
+      notice.value = result.count > 0
+        ? `已加入 ${result.count} 个文件，正在后台建立索引…`
+        : '没有复制任何受支持的文件（支持 md / txt / csv / html / docx / xlsx / pptx）。'
+    }
     await load(true)
   } catch (error) {
     errorText.value = error instanceof Error ? error.message : String(error)
@@ -206,7 +242,8 @@ async function reindex(force: boolean) {
 }
 
 async function removeDocument(doc: KnowledgeDocument) {
-  if (!window.confirm(`从知识库移除「${doc.path}」？\n对应文件会从工作区 knowledge/ 目录删除。`)) return
+  const hint = enterprise.value ? '对应文档会从企业知识库及其索引中移除。' : '对应文件会从工作区 knowledge/ 目录删除。'
+  if (!window.confirm(`从知识库移除「${doc.path}」？\n${hint}`)) return
   errorText.value = ''
   try {
     await api.deleteKnowledgeDocument(doc.path)

@@ -21,7 +21,12 @@
     </header>
 
     <v-alert v-if="settings && !settings.configured" type="info" variant="tonal" density="compact" class="mb-3" border="start">
-      还没有配置模型：请先到 <router-link to="/settings" class="font-weight-bold">设置</router-link> 填写模型 Base URL、API Key 与模型名称。
+      <template v-if="enterprise">
+        企业服务器尚未配置模型：请联系租户管理员在服务端配置对话模型与 Embedding 模型。
+      </template>
+      <template v-else>
+        还没有配置模型：请先到 <router-link to="/settings" class="font-weight-bold">设置</router-link> 填写模型 Base URL、API Key 与模型名称。
+      </template>
     </v-alert>
     <v-alert v-if="errorText" type="error" variant="tonal" density="compact" class="mb-3 closable" @click:close="errorText = ''">
       {{ errorText }}
@@ -129,7 +134,7 @@
             ? 'Agent 会先探索数据并提交报告计划，等你确认口径后再执行生成。'
             : 'Agent 会自主完成探索、建模、核对数字与生成报告，中途不打断。'
         }}
-        数据库只读；所有文件保存在本地工作区。
+        {{ enterprise ? '数据库只读；会话与报告保存在企业服务器（租户内隔离）。' : '数据库只读；所有文件保存在本地工作区。' }}
       </div>
     </footer>
 
@@ -151,6 +156,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import MarkdownIt from 'markdown-it'
 import { api } from '../lib/api'
+import { isEnterpriseMode } from '../lib/enterprise'
 import type { ChatMessage, RenderedFile, RunEvent, RunRecord, SessionRecord, SettingsView } from '../lib/types'
 import { formatLabel, formatTime, isTerminalStatus, runStatusColor, runStatusLabel } from '../lib/format'
 import PlanCard from '../components/PlanCard.vue'
@@ -165,6 +171,7 @@ const samples = [
 const formatOptions = ['html', 'docx', 'pdf', 'pptx']
 const md = new MarkdownIt({ html: false, linkify: true, breaks: true })
 
+const enterprise = isEnterpriseMode()
 const settings = ref<SettingsView | null>(null)
 const prompt = ref('')
 const autonomy = ref<'auto' | 'confirm-plan'>('auto')
