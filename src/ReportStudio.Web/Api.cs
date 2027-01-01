@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using DocumentFormat.OpenXml.Packaging;
+using ReportStudio.Agent;
 using ReportStudio.Data;
 using ReportStudio.Parameters;
 using ReportStudio.Docx;
@@ -1257,6 +1258,32 @@ public static class ApiEndpoints
                 catch (Exception ex) { return Results.BadRequest(new { error = $"模板解析失败：{ApiError.Safe(ex)}" }); }
             }
             return Results.BadRequest(new { error = "不支持扫描该模板类型" });
+        });
+
+        api.MapPost("/templates/{id}/doctor", (string id, ReportStore store, TemplateDoctor doctor,
+            TenantAuthorization auth) =>
+        {
+            var template = store.Templates.FirstOrDefault(t => t.Id == id);
+            if (template is null) return Results.NotFound(new { error = "模板不存在" });
+            if (auth.GuardDefinition(template) is { } denied) return denied;
+            try { return Results.Ok(doctor.Inspect(template)); }
+            catch (Exception ex) { return Results.BadRequest(new { error = $"模板检查失败：{ApiError.Safe(ex)}" }); }
+        });
+
+        api.MapPost("/templates/{id}/repair", (string id, ReportStore store, TemplateDoctor doctor,
+            TenantAuthorization auth) =>
+        {
+            var template = store.Templates.FirstOrDefault(t => t.Id == id);
+            if (template is null) return Results.NotFound(new { error = "模板不存在" });
+            if (auth.GuardWrite(template, template.Project, template.Folder) is { } denied) return denied;
+            try
+            {
+                var repaired = doctor.Repair(template);
+                if (repaired is null)
+                    return Results.BadRequest(new { error = "没有可自动修复的问题（只有置信度足够的引用建议才会被自动替换）" });
+                return Results.Ok(repaired);
+            }
+            catch (Exception ex) { return Results.BadRequest(new { error = $"模板修复失败：{ApiError.Safe(ex)}" }); }
         });
 
         api.MapGet("/templates/{id}/download", (string id, ReportStore store, IBlobStore blobs,

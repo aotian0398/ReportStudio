@@ -11,6 +11,9 @@
         <v-chip v-if="status?.configured && status.model" size="small" variant="tonal" color="primary">
           {{ status.model }}
         </v-chip>
+        <v-btn variant="outlined" prepend-icon="mdi-clipboard-pulse-outline" @click="openInspections">
+          {{ $t('巡检报告') }}
+        </v-btn>
         <v-btn variant="outlined" prepend-icon="mdi-lightbulb-on-outline" @click="openSkills">
           {{ $t('技能库') }}
         </v-btn>
@@ -323,6 +326,144 @@
                     </span>
                   </div>
                 </template>
+
+                <template v-else-if="artifact.kind === 'templateHealth'">
+                  <div class="artifact-head">
+                    <v-icon icon="mdi-stethoscope" size="18" color="primary" />
+                    <div class="artifact-title">{{ artifact.title }}</div>
+                    <v-chip
+                      size="x-small"
+                      variant="tonal"
+                      :color="artifact.data?.errorCount ? 'error' : 'success'"
+                    >
+                      {{ artifact.data?.errorCount ? $t('{count} 个错误', { count: artifact.data.errorCount }) : $t('通过') }}
+                    </v-chip>
+                  </div>
+                  <div v-if="artifact.summary" class="artifact-summary">{{ artifact.summary }}</div>
+                  <div class="text-caption rs-muted">
+                    {{ $t('标签 {total} 个 · 有效 {resolved} 个 · 可自动修复 {fixable} 项', {
+                      total: artifact.data?.tagCount ?? 0,
+                      resolved: artifact.data?.resolvedCount ?? 0,
+                      fixable: artifact.data?.fixableCount ?? 0,
+                    }) }}
+                  </div>
+                  <div v-if="artifact.data?.issues?.length" class="health-issues">
+                    <div
+                      v-for="(issue, index) in artifact.data.issues"
+                      :key="index"
+                      class="health-issue"
+                      :class="'health-' + (issue.severity || 'error')"
+                    >
+                      <div class="health-issue-head">
+                        <v-chip size="x-small" variant="tonal" :color="issue.severity === 'warning' ? 'warning' : 'error'">
+                          {{ issue.severity === 'warning' ? $t('提醒') : $t('错误') }}
+                        </v-chip>
+                        <code v-if="issue.raw">{{ issue.raw }}</code>
+                        <span v-if="issue.location" class="rs-muted">· {{ issue.location }}</span>
+                      </div>
+                      <div class="health-issue-body">{{ issue.message }}</div>
+                      <div v-if="issue.suggestedRaw" class="health-suggestion">
+                        → <code>{{ issue.suggestedRaw }}</code>
+                        <span v-if="issue.suggestionLabel" class="rs-muted"> {{ issue.suggestionLabel }}</span>
+                      </div>
+                    </div>
+                  </div>
+                  <div v-else class="text-caption rs-muted">{{ $t('模板中的占位符全部有效。') }}</div>
+                  <details v-if="artifact.data?.warnings?.length" class="artifact-details">
+                    <summary>{{ $t('查看扫描提示') }}</summary>
+                    <pre>{{ artifact.data.warnings.join('\n') }}</pre>
+                  </details>
+                  <div class="artifact-actions">
+                    <v-btn
+                      v-if="artifact.data?.canAutoFix"
+                      size="small"
+                      color="primary"
+                      variant="flat"
+                      :loading="!!artifactState[artifact.id]?.busy"
+                      :disabled="!!artifactState[artifact.id]?.ok"
+                      @click="repairTemplate(artifact)"
+                    >
+                      {{ $t('修复并另存为模板') }}
+                    </v-btn>
+                    <span v-if="artifactState[artifact.id]?.ok" class="artifact-ok">
+                      <v-icon icon="mdi-check-circle-outline" size="16" />
+                      {{ artifactState[artifact.id]?.message }}
+                      <router-link to="/templates">{{ $t('去模板列表') }}</router-link>
+                    </span>
+                    <span v-else-if="artifactState[artifact.id]?.ok === false" class="artifact-fail">
+                      {{ artifactState[artifact.id]?.message }}
+                    </span>
+                  </div>
+                </template>
+
+                <template v-else-if="artifact.kind === 'reportReview'">
+                  <div class="artifact-head">
+                    <v-icon icon="mdi-chart-timeline-variant" size="18" color="primary" />
+                    <div class="artifact-title">{{ artifact.title }}</div>
+                  </div>
+                  <div v-if="artifact.summary" class="artifact-summary">{{ artifact.summary }}</div>
+                  <div v-if="artifact.data?.templates?.length" class="review-section">
+                    <div class="review-section-title">{{ $t('模板检查') }}</div>
+                    <div v-for="tpl in artifact.data.templates" :key="tpl.templateId" class="review-row">
+                      <div class="review-row-head">
+                        <span class="font-weight-medium">{{ tpl.name }}</span>
+                        <v-chip
+                          size="x-small"
+                          variant="tonal"
+                          :color="tpl.errorCount ? 'error' : tpl.warningCount ? 'warning' : 'success'"
+                        >
+                          {{ $t('{errors} 个错误 · {warnings} 个提醒', { errors: tpl.errorCount, warnings: tpl.warningCount }) }}
+                        </v-chip>
+                      </div>
+                      <ul v-if="tpl.issues?.length" class="review-list">
+                        <li v-for="(issue, index) in tpl.issues" :key="index">
+                          {{ issue.message }} <code v-if="issue.raw">{{ issue.raw }}</code>
+                        </li>
+                      </ul>
+                    </div>
+                  </div>
+                  <div v-if="artifact.data?.metrics?.length" class="review-section">
+                    <div class="review-section-title">{{ $t('指标变化') }}</div>
+                    <div v-for="metric in artifact.data.metrics" :key="metric.metricId" class="review-row">
+                      <div class="review-row-head">
+                        <span class="font-weight-medium">{{ metric.metricName }}</span>
+                        <template v-if="metric.summary?.lastValue !== null && metric.summary?.lastValue !== undefined">
+                          <span class="text-caption">{{ $t('最新 {value}', { value: formatReviewNumber(metric.summary.lastValue) }) }}</span>
+                          <v-chip
+                            v-if="metric.summary?.delta !== null && metric.summary?.delta !== undefined"
+                            size="x-small"
+                            variant="tonal"
+                            :color="metric.summary.delta > 0 ? 'success' : metric.summary.delta < 0 ? 'error' : 'default'"
+                          >
+                            {{ formatReviewDelta(metric.summary.delta, metric.summary.deltaPct) }}
+                          </v-chip>
+                          <span v-if="metric.summary?.lastSnapshotName" class="text-caption rs-muted">
+                            {{ metric.summary.lastSnapshotName }}
+                          </span>
+                        </template>
+                        <span v-else class="text-caption rs-muted">{{ $t('暂无有效快照数据') }}</span>
+                      </div>
+                      <div v-if="metric.quality?.warnings?.length" class="review-note">
+                        {{ metric.quality.warnings.join('；') }}
+                      </div>
+                    </div>
+                  </div>
+                  <div v-if="artifact.data?.alerts?.items?.length" class="review-section">
+                    <div class="review-section-title">{{ $t('需关注告警') }}</div>
+                    <div v-for="alert in artifact.data.alerts.items" :key="alert.id" class="review-row">
+                      <div class="review-row-head">
+                        <v-chip size="x-small" variant="tonal" :color="alert.severity === 'critical' ? 'error' : 'warning'">
+                          {{ $t(alertStatusLabel(alert.status)) }}
+                        </v-chip>
+                        <span class="font-weight-medium">{{ alert.name }}</span>
+                        <span v-if="alert.lastMessage" class="text-caption rs-muted">{{ alert.lastMessage }}</span>
+                      </div>
+                    </div>
+                  </div>
+                  <div v-if="artifact.data?.notes?.length" class="review-note">
+                    {{ artifact.data.notes.join(' ') }}
+                  </div>
+                </template>
               </div>
 
               <div v-if="msg.truncated" class="agent-truncated text-caption">
@@ -527,6 +668,92 @@
         </v-card-actions>
       </v-card>
     </v-dialog>
+
+    <v-dialog v-model="inspectionsDialog" max-width="820" scrollable>
+      <v-card>
+        <v-card-title class="dialog-title-row">
+          <span>{{ $t('工作区巡检') }}</span>
+          <v-btn icon="mdi-close" variant="text" size="small" @click="inspectionsDialog = false" />
+        </v-card-title>
+        <v-card-text>
+          <p class="text-body-2 rs-muted mb-3">
+            {{ $t('后台会定期检查模板引用、告警、定时任务和指标快照；这里显示最近结果。巡检只给出建议，不会修改任何定义。') }}
+          </p>
+          <div class="d-flex align-center ga-2 mb-3">
+            <v-btn
+              size="small"
+              color="primary"
+              variant="flat"
+              prepend-icon="mdi-play-outline"
+              :loading="inspectionsRunning"
+              :disabled="inspectionsLoading || inspectionsRunning"
+              @click="runInspection"
+            >
+              {{ $t('立即巡检') }}
+            </v-btn>
+            <v-btn
+              size="small"
+              variant="text"
+              prepend-icon="mdi-refresh"
+              :disabled="inspectionsLoading || inspectionsRunning"
+              @click="loadInspections"
+            >
+              {{ $t('刷新') }}
+            </v-btn>
+          </div>
+          <v-alert v-if="inspectionsError" type="error" variant="tonal" density="compact" class="mb-3">
+            {{ inspectionsError }}
+          </v-alert>
+          <div v-if="inspectionsLoading && !inspections.length" class="py-6 text-center">
+            <v-progress-circular indeterminate color="primary" />
+          </div>
+          <div v-else-if="!inspections.length" class="rs-empty py-6">
+            <div class="rs-empty-title">{{ $t('暂无巡检记录') }}</div>
+            <div class="rs-empty-text">{{ $t('点击「立即巡检」运行一次，或等待后台定时巡检。') }}</div>
+          </div>
+          <div v-else class="inspection-list">
+            <div v-for="report in inspections" :key="report.id" class="inspection-card">
+              <div class="inspection-head">
+                <div class="font-weight-medium">{{ formatInspectionTime(report.generatedAt) }}</div>
+                <v-chip size="x-small" variant="tonal" :color="report.criticalCount ? 'error' : 'success'">
+                  {{ $t('严重 {count}', { count: report.criticalCount || 0 }) }}
+                </v-chip>
+                <v-chip size="x-small" variant="tonal" :color="report.warningCount ? 'warning' : 'default'">
+                  {{ $t('提醒 {count}', { count: report.warningCount || 0 }) }}
+                </v-chip>
+                <span class="text-caption rs-muted">{{ $t('{ms} ms', { ms: report.elapsedMs || 0 }) }}</span>
+              </div>
+              <div v-if="!report.findings?.length" class="text-caption rs-muted">
+                {{ $t('本次巡检未发现问题。') }}
+              </div>
+              <div v-for="(finding, index) in report.findings || []" :key="index" class="inspection-finding">
+                <div class="inspection-finding-head">
+                  <v-chip
+                    size="x-small"
+                    variant="tonal"
+                    :color="finding.severity === 'critical' ? 'error' : finding.severity === 'warning' ? 'warning' : 'default'"
+                  >
+                    {{ $t(inspectionCategoryLabel(finding.category)) }}
+                  </v-chip>
+                  <span class="font-weight-medium">{{ finding.title }}</span>
+                  <router-link v-if="finding.link" :to="finding.link" class="text-caption" @click="inspectionsDialog = false">
+                    {{ $t('去查看') }}
+                  </router-link>
+                </div>
+                <div v-if="finding.detail" class="inspection-finding-detail">{{ finding.detail }}</div>
+                <ul v-if="finding.items?.length" class="review-list">
+                  <li v-for="(line, lineIndex) in finding.items" :key="lineIndex">{{ line }}</li>
+                </ul>
+              </div>
+            </div>
+          </div>
+        </v-card-text>
+        <v-card-actions>
+          <v-spacer />
+          <v-btn variant="text" @click="inspectionsDialog = false">{{ $t('关闭') }}</v-btn>
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
   </div>
 </template>
 
@@ -694,6 +921,11 @@ const pendingAttachment = ref<ChatAttachment | null>(null)
 const attachError = ref('')
 const visionReady = computed(() => !!status.value?.visionConfigured)
 const artifactState = reactive<Record<string, ArtifactState>>({})
+const inspectionsDialog = ref(false)
+const inspectionsLoading = ref(false)
+const inspectionsRunning = ref(false)
+const inspectionsError = ref('')
+const inspections = ref<any[]>([])
 let nextMessageId = 1
 
 /// Stable per-conversation id sent as the provider's session header (e.g. x-opencode-session).
@@ -740,6 +972,36 @@ const suggestions = [
     title: '生成一个 DOCX 报告模板初稿',
     prompt: '请根据我工作区现有的指标和表格，生成一个结构清晰、可直接使用的 DOCX 月度报告模板初稿。',
   },
+  {
+    icon: 'mdi-stethoscope',
+    title: '模板体检：检查失效占位符并给出修复建议',
+    prompt: '请对当前项目的模板做一次模板体检，列出失效的标签、位置和修复建议；如果有可自动修复的，请生成修复卡片。',
+  },
+  {
+    icon: 'mdi-chart-timeline-variant',
+    title: '报告自动点评：指标变化、风险与建议',
+    prompt: '请对当前项目最近一期报告做自动点评：结合模板检查、指标快照变化和告警状态，给出结论、证据、风险与建议。',
+  },
+  {
+    icon: 'mdi-bell-alert-outline',
+    title: '告警分诊：哪些告警需要先处理？',
+    prompt: '请对当前项目的告警做分诊摘要，按优先级列出需要处理的告警、依据和建议动作。',
+  },
+  {
+    icon: 'mdi-shield-search',
+    title: '敏感字段扫描与行级安全建议',
+    prompt: '请扫描当前项目数据源中的敏感字段，说明风险等级并给出脱敏或行级安全建议；不要直接修改定义。',
+  },
+  {
+    icon: 'mdi-calendar-clock-outline',
+    title: '用自然语言配置定时任务与告警',
+    prompt: '请帮我为当前项目的报告配置一个每周一 09:00 发送的定时任务，并为关键指标配置阈值告警；先查看现有模板和指标，再给出可保存的草稿。',
+  },
+  {
+    icon: 'mdi-package-variant-closed',
+    title: '一句话生成完整报告包',
+    prompt: '请用一句话生成一个完整的月度经营报告包：先查看当前项目的数据源和指标，再生成指标、表格、HTML 模板、定时发送和告警的可保存草稿。',
+  },
 ]
 
 const canSend = computed(
@@ -751,6 +1013,8 @@ const definitionEndpoints: Record<string, string> = {
   table: '/api/tables',
   datasource: '/api/datasources',
   dashboard: '/api/dashboards',
+  schedule: '/api/schedules',
+  alert: '/api/alerts',
 }
 
 const definitionLinks: Record<string, string> = {
@@ -758,6 +1022,8 @@ const definitionLinks: Record<string, string> = {
   table: '/tables',
   datasource: '/datasources',
   dashboard: '/dashboards',
+  schedule: '/schedules',
+  alert: '/alerts',
 }
 
 function definitionKindLabel(kind?: string) {
@@ -765,6 +1031,8 @@ function definitionKindLabel(kind?: string) {
   if (kind === 'table') return '表格'
   if (kind === 'datasource') return '数据源'
   if (kind === 'dashboard') return '看板'
+  if (kind === 'schedule') return '定时任务'
+  if (kind === 'alert') return '告警'
   return kind || ''
 }
 
@@ -1279,6 +1547,92 @@ async function saveTemplateDraft(artifact: AgentArtifact) {
     setArtifact(artifact.id, { busy: false, ok: true, message: t('已保存为模板'), link: '/templates' })
   } catch (e: any) {
     setArtifact(artifact.id, { busy: false, ok: false, message: e?.message || t('保存失败') })
+  }
+}
+
+async function repairTemplate(artifact: AgentArtifact) {
+  const templateId = artifact.data?.templateId
+  if (!templateId) return
+  setArtifact(artifact.id, { busy: true, message: '' })
+  try {
+    const result = await apiFetch<any>(`/api/templates/${encodeURIComponent(templateId)}/repair`, { method: 'POST' })
+    const name = result?.newTemplate?.name || ''
+    setArtifact(artifact.id, {
+      busy: false,
+      ok: true,
+      message: t('已修复并另存为新模板「{name}」', { name }),
+      link: '/templates',
+    })
+  } catch (e: any) {
+    setArtifact(artifact.id, { busy: false, ok: false, message: e?.message || t('修复失败') })
+  }
+}
+
+function formatReviewNumber(value: any) {
+  const number = Number(value)
+  if (!Number.isFinite(number)) return String(value ?? '')
+  return number.toLocaleString(undefined, { maximumFractionDigits: 2 })
+}
+
+function formatReviewDelta(delta: any, pct: any) {
+  const change = Number(delta)
+  const percent = Number(pct)
+  const sign = change > 0 ? '+' : ''
+  if (Number.isFinite(percent)) return `${sign}${percent.toFixed(1)}%`
+  return Number.isFinite(change) ? `${sign}${formatReviewNumber(change)}` : '—'
+}
+
+function alertStatusLabel(status?: string) {
+  if (status === 'firing') return '触发'
+  if (status === 'failed') return '失败'
+  if (status === 'never') return '未运行'
+  if (status === 'ok') return '正常'
+  return status || ''
+}
+
+function inspectionCategoryLabel(category?: string) {
+  if (category === 'template') return '模板'
+  if (category === 'alert') return '告警'
+  if (category === 'schedule') return '定时任务'
+  if (category === 'metricSnapshot') return '指标快照'
+  return category || ''
+}
+
+function formatInspectionTime(value?: string) {
+  if (!value) return ''
+  const date = new Date(value)
+  return Number.isNaN(date.getTime()) ? String(value) : date.toLocaleString()
+}
+
+async function openInspections() {
+  inspectionsDialog.value = true
+  await loadInspections()
+}
+
+async function loadInspections() {
+  inspectionsLoading.value = true
+  inspectionsError.value = ''
+  try {
+    const response = await apiFetch<{ items?: any[] }>('/api/agent/inspections?limit=10')
+    inspections.value = response.items || []
+  } catch (e: any) {
+    inspectionsError.value = e?.message || t('加载巡检报告失败')
+  } finally {
+    inspectionsLoading.value = false
+  }
+}
+
+async function runInspection() {
+  if (inspectionsRunning.value) return
+  inspectionsRunning.value = true
+  inspectionsError.value = ''
+  try {
+    await apiFetch('/api/agent/inspections/run', { method: 'POST' })
+    await loadInspections()
+  } catch (e: any) {
+    inspectionsError.value = e?.message || t('巡检失败')
+  } finally {
+    inspectionsRunning.value = false
   }
 }
 
@@ -1910,6 +2264,134 @@ onMounted(async () => {
   border: 1px solid var(--rs-border-light);
   border-radius: 10px;
   background: var(--rs-bg-light);
+}
+
+.health-issues {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.health-issue {
+  padding: 8px 10px;
+  border: 1px solid var(--rs-border-light);
+  border-left: 3px solid var(--rs-danger);
+  border-radius: 8px;
+  background: var(--rs-bg-light);
+}
+
+.health-issue.health-warning {
+  border-left-color: var(--rs-warning);
+}
+
+.health-issue-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 0.82rem;
+}
+
+.health-issue-head code,
+.health-suggestion code,
+.review-list code {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--rs-surface);
+  font-size: 0.8rem;
+  overflow-wrap: anywhere;
+}
+
+.health-issue-body {
+  margin-top: 4px;
+  font-size: 0.86rem;
+  color: var(--rs-text-regular);
+}
+
+.health-suggestion {
+  margin-top: 4px;
+  font-size: 0.82rem;
+  color: var(--rs-text-regular);
+}
+
+.review-section {
+  margin-top: 10px;
+}
+
+.review-section-title {
+  margin-bottom: 6px;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--rs-text-secondary);
+}
+
+.review-row {
+  padding: 6px 0;
+  border-top: 1px dashed var(--rs-border-light);
+}
+
+.review-row-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.review-list {
+  margin: 4px 0 0 18px;
+  padding: 0;
+  font-size: 0.82rem;
+  color: var(--rs-text-regular);
+  line-height: 1.55;
+}
+
+.review-note {
+  margin-top: 4px;
+  font-size: 0.8rem;
+  color: var(--rs-text-secondary);
+}
+
+.inspection-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.inspection-card {
+  padding: 12px;
+  border: 1px solid var(--rs-border-light);
+  border-radius: 10px;
+  background: var(--rs-surface);
+}
+
+.inspection-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+}
+
+.inspection-finding {
+  padding: 8px 0;
+  border-top: 1px dashed var(--rs-border-light);
+}
+
+.inspection-finding-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 0.88rem;
+}
+
+.inspection-finding-detail {
+  margin-top: 3px;
+  font-size: 0.82rem;
+  color: var(--rs-text-regular);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 @media (max-width: 700px) {

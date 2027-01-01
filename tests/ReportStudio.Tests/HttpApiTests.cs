@@ -53,6 +53,7 @@ public sealed class HttpApiTests : IDisposable
             ["Storage__Provider"] = "json",
             ["Schedules__WorkerEnabled"] = "false",
             ["Alerts__WorkerEnabled"] = "false",
+            ["Agent__Inspection__WorkerEnabled"] = "false",
             ["Extracts__PrewarmIntervalMinutes"] = "0",
             ["Agent__Enabled"] = "false",
             ["Tenancy__SelfSignupCreatesTenant"] = "true",
@@ -969,12 +970,51 @@ public sealed class HttpApiTests : IDisposable
         await CreateAsync(member, "/api/parameters", ParameterBody("p_member", "项目B"));
     }
 
+    [Fact]
+    public async Task Template_doctor_and_inspection_endpoints_work_over_http()
+    {
+        var (owner, member) = await SetupAsync(_factory);
+        using var form = new MultipartFormDataContent();
+        var file = new ByteArrayContent(Encoding.UTF8.GetBytes("<h1>{{metric.m_missing}}</h1>"));
+        file.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("text/html");
+        form.Add(file, "file", "broken.html");
+        form.Add(new StringContent("待体检模板"), "name");
+        var upload = await owner.PostAsync("/api/templates/upload", form);
+        Assert.Equal(HttpStatusCode.OK, upload.StatusCode);
+        var template = await ReadJsonAsync(upload);
+        var templateId = template.GetProperty("id").GetString();
+
+        var doctor = await owner.PostAsync($"/api/templates/{templateId}/doctor", Json("{}"));
+        Assert.Equal(HttpStatusCode.OK, doctor.StatusCode);
+        var report = await ReadJsonAsync(doctor);
+        Assert.True(report.GetProperty("errorCount").GetInt32() >= 1);
+        Assert.Contains("missingMetric", await doctor.Content.ReadAsStringAsync());
+        // With no candidate metric the issue is not auto-fixable, so repair is rejected without side effects.
+        var repair = await owner.PostAsync($"/api/templates/{templateId}/repair", Json("{}"));
+        Assert.Equal(HttpStatusCode.BadRequest, repair.StatusCode);
+        var templates = await GetJsonAsync(owner, "/api/templates");
+        Assert.Single(templates.EnumerateArray());
+
+        var initial = await GetJsonAsync(owner, "/api/agent/inspections");
+        Assert.True(initial.TryGetProperty("items", out _));
+        var forbidden = await member.PostAsync("/api/agent/inspections/run", Json("{}"));
+        Assert.Equal(HttpStatusCode.Forbidden, forbidden.StatusCode);
+        var run = await owner.PostAsync("/api/agent/inspections/run", Json("{}"));
+        Assert.Equal(HttpStatusCode.OK, run.StatusCode);
+        var inspection = await ReadJsonAsync(run);
+        Assert.StartsWith("insp_", inspection.GetProperty("id").GetString());
+        Assert.True(inspection.GetProperty("criticalCount").GetInt32() >= 1);
+        var latest = await GetJsonAsync(owner, "/api/agent/inspections?limit=5");
+        Assert.Equal(inspection.GetProperty("id").GetString(), latest.GetProperty("latest").GetProperty("id").GetString());
+    }
+
     public void Dispose()
     {
         _factory.Dispose();
         foreach (var key in new[]
                  {
                      "DataDir", "Storage__Provider", "Schedules__WorkerEnabled", "Alerts__WorkerEnabled",
+                     "Agent__Inspection__WorkerEnabled",
                      "Extracts__PrewarmIntervalMinutes", "Agent__Enabled", "Tenancy__SelfSignupCreatesTenant",
                      "Tenancy__SeedNewTenants", "Tenancy__MembersCanManageDatasources"
                  })

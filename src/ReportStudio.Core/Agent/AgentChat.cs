@@ -151,6 +151,8 @@ public sealed class AgentToolResult
     /// <summary>Optional structured view for the UI; defaults to the parsed Content.</summary>
     public JsonNode? View { get; init; }
     public AgentArtifact? Artifact { get; init; }
+    /// <summary>Several interactive artifacts produced by one tool call (for example a report package).</summary>
+    public List<AgentArtifact>? Artifacts { get; init; }
 
     public static AgentToolResult Error(string message) => new()
     {

@@ -247,6 +247,29 @@ public static class AgentApi
             }
         }).RequireRateLimiting("agent");
 
+        // ------------------------------------------------------------ background inspections
+        // Deterministic workspace inspection reports produced by AgentInspectionWorker (or an
+        // explicit run). Findings are advisory; running a new inspection never changes data.
+        api.MapGet("/inspections", (TenantContext context, int? limit) =>
+        {
+            var store = new AgentInspectionStore(context.Paths);
+            var items = store.List(Math.Clamp(limit ?? 10, 1, 50));
+            return Results.Ok(new { latest = items.FirstOrDefault(), items });
+        });
+
+        api.MapPost("/inspections/run", (TenantContext context, TenantRegistry tenants,
+            RowSecurityContext security, HttpContext http, AgentInspectionService inspections) =>
+        {
+            var tenant = context.Tenant;
+            if (tenant is null)
+                return Results.Json(new { error = Loc.T("未绑定租户") }, statusCode: StatusCodes.Status401Unauthorized);
+            var role = string.IsNullOrWhiteSpace(security.UserId) ? null : tenants.RoleOf(tenant.Id, security.UserId!);
+            if (!TenantAccess.CanManage(http, role))
+                return Results.Json(new { error = Loc.T("需要租户所有者或平台管理员权限") },
+                    statusCode: StatusCodes.Status403Forbidden);
+            return Results.Ok(inspections.RunInspection(DateTime.Now));
+        });
+
         // ------------------------------------------------------------ skills (business terminology)
         // Workspace-configured skills are injected into the system prompt of every chat turn.
         // Every tenant member can read them (the assistant uses them); only tenant owners /

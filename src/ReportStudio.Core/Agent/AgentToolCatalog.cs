@@ -9,6 +9,7 @@ using ReportStudio.Docx;
 using ReportStudio.Localization;
 using ReportStudio.Metrics;
 using ReportStudio.Models;
+using ReportStudio.Schedules;
 using ReportStudio.Security;
 using ReportStudio.Storage;
 using ReportStudio.Tables;
@@ -36,6 +37,13 @@ public sealed class AgentToolCatalog
     private readonly MetricSnapshotStore? _metricSnapshots;
     private readonly MetricHistoryService? _metricHistory;
     private readonly RowSecurityContext? _security;
+    private readonly IBlobStore? _blobs;
+    private readonly SnapshotStore? _snapshots;
+    private readonly TemplateDoctor? _templateDoctor;
+    private readonly MetricAttributionService _attribution;
+    private readonly AlertTriageService _alertTriage;
+    private readonly ReportReviewService? _reportReview;
+    private readonly SensitiveFieldScanner _sensitiveFields;
     private readonly int _toolResultChars;
     private string? _currentProject;
     private static readonly Regex DashboardIdPattern = new("^[A-Za-z0-9_-]{1,64}$", RegexOptions.Compiled);
@@ -67,7 +75,8 @@ public sealed class AgentToolCatalog
 
     public AgentToolCatalog(ReportStore store, XlsxService xlsx, MetricEngine metrics, TableEngine tables,
         AgentOptions? options = null, AgentVisionClient? vision = null, AgentUploadStore? uploads = null,
-        MetricSnapshotStore? metricSnapshots = null, RowSecurityContext? security = null)
+        MetricSnapshotStore? metricSnapshots = null, RowSecurityContext? security = null,
+        IBlobStore? blobs = null, SnapshotStore? snapshots = null)
     {
         _store = store;
         _xlsx = xlsx;
@@ -79,6 +88,13 @@ public sealed class AgentToolCatalog
         _metricSnapshots = metricSnapshots;
         _metricHistory = metricSnapshots is null ? null : new MetricHistoryService(metricSnapshots);
         _security = security;
+        _blobs = blobs;
+        _snapshots = snapshots;
+        _templateDoctor = blobs is null ? null : new TemplateDoctor(store, xlsx, blobs);
+        _attribution = new MetricAttributionService(store, xlsx, metrics, metricSnapshots);
+        _alertTriage = new AlertTriageService(store);
+        _reportReview = blobs is null ? null : new ReportReviewService(store, blobs, xlsx, metricSnapshots, snapshots, security);
+        _sensitiveFields = new SensitiveFieldScanner(store, xlsx);
         _toolResultChars = options?.MaxToolResultChars ?? 6000;
         _tools = BuildTools();
         _byName = _tools.ToDictionary(tool => tool.Name, StringComparer.OrdinalIgnoreCase);
@@ -431,6 +447,137 @@ public sealed class AgentToolCatalog
             }
             """,
             Execute = (args, _) => Task.FromResult(CreateTemplateDraft(args))
+        },
+        new AgentTool
+        {
+            Name = "inspect_template",
+            Title = "模板体检",
+            Description = "Check a saved DOCX / HTML / PPTX template against the real workspace definitions (metrics, tables/datasources, fields, layouts, parameters). Returns every unresolved tag with its location, a deterministic fuzzy suggestion when a confident workspace match exists, and a `templateHealth` artifact card with an Auto-fix button (repair saves a NEW template; the original is untouched). Call this when the user asks whether a template is valid, why tags are missing, or to doctor/fix a template. Never claim a template was fixed or saved unless the user clicks the button.",
+            ParametersJson = """
+            {
+              "type": "object",
+              "properties": {
+                "id": {"type": "string", "description": "Template id or exact name."}
+              },
+              "required": ["id"]
+            }
+            """,
+            Execute = (args, _) => Task.FromResult(InspectTemplate(args))
+        },
+        new AgentTool
+        {
+            Name = "review_report",
+            Title = "报告自动点评",
+            Description = "Collect deterministic review facts for a report template (or a project): template reference health, metric snapshot history and deltas for the metrics used by the template, firing/failed/overdue alerts, and recent report renders. Use these facts to write an executive commentary: key changes, risks, data-quality caveats and suggested follow-ups. Every number/date must come from this result; never invent values or causes. Returns a `reportReview` artifact card as well.",
+            ParametersJson = """
+            {
+              "type": "object",
+              "properties": {
+                "templateId": {"type": "string", "description": "Template id or exact name; omit to review every template/metric in the project."},
+                "project": {"type": "string", "description": "Optional exact project name."},
+                "from": {"type": "string", "description": "Optional start business date (yyyy-MM-dd) for metric history."},
+                "to": {"type": "string", "description": "Optional end business date (yyyy-MM-dd) for metric history."}
+              }
+            }
+            """,
+            Execute = (args, _) => Task.FromResult(ReviewReport(args))
+        },
+        new AgentTool
+        {
+            Name = "analyze_metric_changes",
+            Title = "指标变化归因",
+            Description = "Deterministically analyze one or more metrics: snapshot history summary (latest value, delta, max rise/drop, trend, quality warnings, series category changes) plus optional dimension attribution for a scalar base metric. For dimension attribution pass `dimension` (a datasource field) and either explicit `currentParameters` + `previousParameters` (e.g. two `period` values), or omit them to use the two latest visible metric snapshots' parameters. Contribution rows show current/previous/delta and share of total change. Returns a note instead of guessing when the metric is SQL/derived/series or comparison parameters are missing.",
+            ParametersJson = """
+            {
+              "type": "object",
+              "properties": {
+                "metrics": {"type": "array", "items": {"type": "string"}, "description": "Metric ids or exact names, 1-8."},
+                "project": {"type": "string", "description": "Optional exact project name."},
+                "from": {"type": "string", "description": "Optional start business date (yyyy-MM-dd)."},
+                "to": {"type": "string", "description": "Optional end business date (yyyy-MM-dd)."},
+                "dimension": {"type": "string", "description": "Optional datasource field to break the change down by (scalar base metrics only)."},
+                "currentParameters": {"type": "object", "description": "Optional current-period parameter values.", "additionalProperties": {"type": "string"}},
+                "previousParameters": {"type": "object", "description": "Optional previous-period parameter values.", "additionalProperties": {"type": "string"}},
+                "limit": {"type": "integer", "description": "Max contribution rows per metric, 1-50 (default 20)."}
+              },
+              "required": ["metrics"]
+            }
+            """,
+            Execute = (args, _) => Task.FromResult(AnalyzeMetricChanges(args))
+        },
+        new AgentTool
+        {
+            Name = "triage_alerts",
+            Title = "告警分诊摘要",
+            Description = "Summarize metric alerts visible to the caller: firing / failed / never-run / overdue / ok counts, each alert's last value, threshold, last message, next run time and a deterministic suggested action. Use this for 'which alerts need attention', alert triage or daily operations summaries. Do not invent alert IDs or statuses.",
+            ParametersJson = """
+            {
+              "type": "object",
+              "properties": {
+                "project": {"type": "string", "description": "Optional exact project name."},
+                "includeOk": {"type": "boolean", "description": "Include healthy alerts too (default false)."}
+              }
+            }
+            """,
+            Execute = (args, _) => Task.FromResult(TriageAlerts(args))
+        },
+        new AgentTool
+        {
+            Name = "scan_sensitive_fields",
+            Title = "发现敏感字段",
+            Description = "Heuristically scan datasource columns for sensitive data (ID card, bank card, phone, email, salary, health, biometrics, credentials, address, person name, IP) and suggest access-control / row-level-security actions. Returns findings only and never changes definitions. With includeSamples=true, reads up to 50 sample rows and returns masked samples only. When applying rules, first get_definition(kind=\"datasource\") and update the datasource via draft_definition with RowSecurity rules after confirming the role names and scope values with the user.",
+            ParametersJson = """
+            {
+              "type": "object",
+              "properties": {
+                "sourceId": {"type": "string", "description": "Optional datasource id or exact name; omit to scan all datasources (max 30)."},
+                "project": {"type": "string", "description": "Optional exact project name filter."},
+                "includeSamples": {"type": "boolean", "description": "Read up to 50 rows per source and return masked samples to confirm the classification (default false)."}
+              }
+            }
+            """,
+            Execute = (args, _) => Task.FromResult(ScanSensitiveFields(args))
+        },
+        new AgentTool {
+            Name = "draft_report_package",
+            Title = "生成完整报告包草稿",
+            Description = "Create a complete report package as MULTIPLE reviewable draft cards in one call (not saved): definitions (metric / table / dashboard / datasource / schedule / alert), an optional template draft, and their summaries. Use this for a one-sentence report package request after discovering real datasource fields and ids. Validation is deterministic: metric/table definitions are evaluated with the real engines, dashboards are structurally validated, schedule/alert are normalized (template/metric ids, frequencies, emails, webhooks). Each item becomes its own Save/Cancel card; nothing is saved until the user confirms every card. The result lists every artifact id/kind/title so you can tell the user what the package contains.",
+            ParametersJson = """
+            {
+              "type": "object",
+              "properties": {
+                "items": {
+                  "type": "array",
+                  "description": "Definitions to validate and propose (max 12).",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "kind": {"type": "string", "enum": ["metric", "table", "datasource", "dashboard", "schedule", "alert"]},
+                      "definition": {"type": "object", "description": "Complete definition JSON for the kind."},
+                      "summary": {"type": "string", "description": "Optional short explanation shown on the draft card."}
+                    },
+                    "required": ["kind", "definition"]
+                  }
+                },
+                "template": {
+                  "type": "object",
+                  "description": "Optional template draft (same fields as create_template_draft).",
+                  "properties": {
+                    "title": {"type": "string"},
+                    "format": {"type": "string", "enum": ["html", "docx"]},
+                    "content": {"type": "string"},
+                    "style": {"type": "string", "enum": ["default", "business", "tech", "warm"]},
+                    "project": {"type": "string"},
+                    "summary": {"type": "string"}
+                  },
+                  "required": ["title", "format", "content"]
+                },
+                "parameters": {"type": "object", "description": "Optional report parameter values used while validating metrics/tables.", "additionalProperties": {"type": "string"}},
+                "summary": {"type": "string", "description": "Short overall package summary."}
+              }
+            }
+            """,
+            Execute = (args, _) => Task.FromResult(DraftReportPackage(args))
         }
     };
 
@@ -1289,8 +1436,8 @@ public sealed class AgentToolCatalog
     private AgentToolResult DraftDefinition(JsonElement args)
     {
         var kind = (ArgString(args, "kind") ?? "").Trim().ToLowerInvariant();
-        if (kind is not ("metric" or "table" or "datasource" or "dashboard"))
-            throw new InvalidOperationException(Loc.T("draft_definition 的 kind 只支持 metric / table / datasource / dashboard"));
+        if (kind is not ("metric" or "table" or "datasource" or "dashboard" or "schedule" or "alert"))
+            throw new InvalidOperationException(Loc.T("draft_definition 的 kind 只支持 metric / table / datasource / dashboard / schedule / alert"));
         if (!TryArg(args, "definition", out var definitionElement) || definitionElement.ValueKind != JsonValueKind.Object)
             throw new InvalidOperationException(Loc.T("draft_definition 需要 definition 对象"));
         var definition = JsonNode.Parse(definitionElement.GetRawText()) as JsonObject
@@ -1300,6 +1447,8 @@ public sealed class AgentToolCatalog
         if (string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(id))
             throw new InvalidOperationException(Loc.T("定义草稿必须包含非空的 id 和 name"));
         var summary = (ArgString(args, "summary") ?? "").Trim();
+        if (kind == "schedule") definition = NormalizeScheduleDraft(definition);
+        else if (kind == "alert") definition = NormalizeAlertDraft(definition);
 
         var artifact = BuildDefinitionDraft(kind, definition, summary.Length > 0 ? summary : null)!;
         var content = new
@@ -1319,6 +1468,141 @@ public sealed class AgentToolCatalog
             Summary = Loc.T("生成草稿「{0}」", name!),
             Artifact = artifact
         };
+    }
+
+    private JsonObject NormalizeScheduleDraft(JsonObject draft)
+    {
+        var schedule = JsonSerializer.Deserialize<ScheduleDefinition>(draft.ToJsonString(), AgentJson.Options)
+                       ?? throw new InvalidOperationException(Loc.T("无法解析定时任务草稿"));
+        schedule.Id = (schedule.Id ?? "").Trim();
+        schedule.Name = (schedule.Name ?? "").Trim();
+        if (schedule.Id.Length == 0 || schedule.Name.Length == 0)
+            throw new InvalidOperationException(Loc.T("定时任务草稿必须包含非空的 id 和 name"));
+        if (schedule.Name.Length > 60) throw new InvalidOperationException(Loc.T("定时任务名称最多 60 个字符"));
+        if (string.IsNullOrWhiteSpace(schedule.TemplateId))
+            throw new InvalidOperationException(Loc.T("定时任务必须指定 templateId"));
+        var template = FindTemplateOrThrow(schedule.TemplateId);
+        schedule.TemplateId = template.Id;
+        schedule.Project = draft["project"] is null
+            ? ProjectDefaults.Normalize(template.Project)
+            : ProjectDefaults.Normalize(schedule.Project);
+
+        var frequency = (schedule.Frequency ?? "").Trim().ToLowerInvariant();
+        if (frequency is not ("daily" or "weekly" or "monthly"))
+            throw new InvalidOperationException(Loc.T("定时任务频率只支持 daily / weekly / monthly"));
+        schedule.Frequency = frequency;
+        if (!ScheduleClock.TryParseTime(schedule.Time, out _))
+            throw new InvalidOperationException(Loc.T("执行时间格式应为 HH:mm"));
+        schedule.Time = (schedule.Time ?? "").Trim();
+        schedule.DayOfWeek = Math.Clamp(schedule.DayOfWeek, 1, 7);
+        schedule.DayOfMonth = Math.Clamp(schedule.DayOfMonth, 1, 31);
+
+        var allowedFormats = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "docx", "pdf", "html", "pptx" };
+        var formats = (schedule.Formats ?? new List<string>())
+            .Select(format => (format ?? "").Trim().TrimStart('.').ToLowerInvariant())
+            .Where(format => allowedFormats.Contains(format))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        schedule.Formats = formats.Count > 0 ? formats : new List<string> { "docx" };
+
+        var period = (schedule.PeriodMode ?? "").Trim().ToLowerInvariant();
+        schedule.PeriodMode = AllowedPeriodModes.Contains(period) ? period : "none";
+        schedule.Emails = NormalizeDraftEmails(schedule.Emails);
+        schedule.WeComWebhooks = NormalizeDraftWebhooks(schedule.WeComWebhooks);
+        schedule.SubscriptionIds = (schedule.SubscriptionIds ?? new List<string>())
+            .Select(item => (item ?? "").Trim()).Where(item => item.Length > 0)
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        schedule.Params = new Dictionary<string, string>(schedule.Params ?? new Dictionary<string, string>(),
+            StringComparer.OrdinalIgnoreCase);
+        var existing = _store.Schedules.FirstOrDefault(item =>
+            string.Equals(item.Id, schedule.Id, StringComparison.OrdinalIgnoreCase));
+        if (existing is not null && draft["version"] is null) schedule.Version = existing.Version;
+        return JsonSerializer.SerializeToNode(schedule, AgentJson.Options) as JsonObject
+               ?? throw new InvalidOperationException(Loc.T("无法序列化定时任务草稿"));
+    }
+
+    private JsonObject NormalizeAlertDraft(JsonObject draft)
+    {
+        var alert = JsonSerializer.Deserialize<AlertDefinition>(draft.ToJsonString(), AgentJson.Options)
+                    ?? throw new InvalidOperationException(Loc.T("无法解析告警草稿"));
+        alert.Id = (alert.Id ?? "").Trim();
+        alert.Name = (alert.Name ?? "").Trim();
+        if (alert.Id.Length == 0 || alert.Name.Length == 0)
+            throw new InvalidOperationException(Loc.T("告警草稿必须包含非空的 id 和 name"));
+        if (alert.Name.Length > 60) throw new InvalidOperationException(Loc.T("告警名称最多 60 个字符"));
+        if (string.IsNullOrWhiteSpace(alert.MetricId))
+            throw new InvalidOperationException(Loc.T("告警必须指定 metricId"));
+        var metric = FindMetric(alert.MetricId) ?? throw new InvalidOperationException(Loc.T("度量值不存在：{0}", alert.MetricId));
+        if (!string.IsNullOrWhiteSpace(metric.GroupBy))
+            throw new InvalidOperationException(Loc.T("序列度量（带分组字段）不能用于告警，请选择一个标量指标"));
+        alert.MetricId = metric.Id;
+        alert.Project = draft["project"] is null
+            ? ProjectDefaults.Normalize(metric.Project)
+            : ProjectDefaults.Normalize(alert.Project);
+
+        var op = (alert.Operator ?? ">").Trim();
+        alert.Operator = AlertOperators.Contains(op) ? op : ">";
+        if (!double.IsFinite(alert.Threshold)) alert.Threshold = 0;
+        var frequency = (alert.Frequency ?? "daily").Trim().ToLowerInvariant();
+        if (frequency is not ("daily" or "weekly" or "monthly"))
+            throw new InvalidOperationException(Loc.T("告警频率只支持 daily / weekly / monthly"));
+        alert.Frequency = frequency;
+        if (!ScheduleClock.TryParseTime(alert.Time, out _))
+            throw new InvalidOperationException(Loc.T("执行时间格式应为 HH:mm"));
+        alert.Time = (alert.Time ?? "").Trim();
+        alert.DayOfWeek = Math.Clamp(alert.DayOfWeek, 1, 7);
+        alert.DayOfMonth = Math.Clamp(alert.DayOfMonth, 1, 31);
+        var period = (alert.PeriodMode ?? "none").Trim().ToLowerInvariant();
+        alert.PeriodMode = AllowedPeriodModes.Contains(period) ? period : "none";
+        var compare = (alert.CompareMode ?? "none").Trim().ToLowerInvariant();
+        alert.CompareMode = compare is "prev" or "yoy" ? compare : "none";
+        alert.Emails = NormalizeDraftEmails(alert.Emails);
+        alert.WeComWebhooks = NormalizeDraftWebhooks(alert.WeComWebhooks);
+        alert.SubscriptionIds = (alert.SubscriptionIds ?? new List<string>())
+            .Select(item => (item ?? "").Trim()).Where(item => item.Length > 0)
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        alert.Params = new Dictionary<string, string>(alert.Params ?? new Dictionary<string, string>(),
+            StringComparer.OrdinalIgnoreCase);
+        var existing = _store.Alerts.FirstOrDefault(item =>
+            string.Equals(item.Id, alert.Id, StringComparison.OrdinalIgnoreCase));
+        if (existing is not null && draft["version"] is null) alert.Version = existing.Version;
+        return JsonSerializer.SerializeToNode(alert, AgentJson.Options) as JsonObject
+               ?? throw new InvalidOperationException(Loc.T("无法序列化告警草稿"));
+    }
+
+    private static readonly string[] AlertOperators = { ">", ">=", "<", "<=", "=", "!=" };
+
+    private static readonly HashSet<string> AllowedPeriodModes = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "none", "current-day", "previous-day", "current-week", "previous-week", "current-month", "previous-month"
+    };
+
+    private static List<string> NormalizeDraftEmails(IEnumerable<string>? emails)
+    {
+        var list = (emails ?? Array.Empty<string>())
+            .Select(email => (email ?? "").Trim())
+            .Where(email => email.Length > 0)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Take(20)
+            .ToList();
+        if (list.Any(email => email.Length > 200 || !email.Contains('@')))
+            throw new InvalidOperationException(Loc.T("收件人邮箱格式不正确"));
+        return list;
+    }
+
+    private static List<string> NormalizeDraftWebhooks(IEnumerable<string>? webhooks)
+    {
+        var list = (webhooks ?? Array.Empty<string>())
+            .Select(url => (url ?? "").Trim())
+            .Where(url => url.Length > 0)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Take(10)
+            .ToList();
+        if (list.Any(url => url.Length > 500 ||
+                            !url.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ||
+                            !url.Contains("qyapi.weixin.qq.com", StringComparison.OrdinalIgnoreCase)))
+            throw new InvalidOperationException(Loc.T("企业微信 Webhook 必须是 qyapi.weixin.qq.com 的 https 地址"));
+        return list;
     }
 
     /// <summary>
@@ -2153,6 +2437,374 @@ public sealed class AgentToolCatalog
         };
     }
 
+    // ---------------------------------------------------------------- template doctor / analysis
+
+    private TemplateDefinition FindTemplateOrThrow(string? key)
+    {
+        var text = (key ?? "").Trim();
+        if (text.Length == 0) throw new InvalidOperationException(Loc.T("请提供模板 id 或名称"));
+        return _store.Templates.FirstOrDefault(item =>
+                   string.Equals(item.Id, text, StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(item.Name, text, StringComparison.OrdinalIgnoreCase))
+               ?? throw new InvalidOperationException(Loc.T("模板不存在：{0}", text));
+    }
+
+    private AgentToolResult InspectTemplate(JsonElement args)
+    {
+        var doctor = _templateDoctor ?? throw new InvalidOperationException(Loc.T("当前环境未启用模板体检。"));
+        var template = FindTemplateOrThrow(ArgString(args, "id"));
+        var health = doctor.Inspect(template);
+        var payload = TemplateHealthPayload(health);
+        var summary = health.ErrorCount > 0
+            ? Loc.T("模板体检：{0} 个错误、{1} 个提醒，可自动修复 {2} 项", health.ErrorCount, health.WarningCount, health.FixableCount)
+            : Loc.T("模板体检通过：{0} 个标签全部有效（{1} 个提醒）", health.TagCount, health.WarningCount);
+        var node = AgentJson.Node(payload)!;
+        var artifact = new AgentArtifact
+        {
+            Id = NewId("health"),
+            Kind = "templateHealth",
+            Title = Loc.T("模板体检：{0}", template.Name),
+            Summary = summary,
+            Data = node
+        };
+        return new AgentToolResult
+        {
+            Content = node.ToJsonString(AgentJson.Options),
+            Ok = true,
+            Summary = summary,
+            View = node,
+            Artifact = artifact
+        };
+    }
+
+    private static Dictionary<string, object?> TemplateHealthPayload(TemplateHealthReport health) =>
+        new()
+        {
+            ["ok"] = health.ErrorCount == 0,
+            ["templateId"] = health.TemplateId,
+            ["templateName"] = health.TemplateName,
+            ["templateType"] = health.TemplateType,
+            ["version"] = health.Version,
+            ["tagCount"] = health.TagCount,
+            ["resolvedCount"] = health.ResolvedCount,
+            ["errorCount"] = health.ErrorCount,
+            ["warningCount"] = health.WarningCount,
+            ["fixableCount"] = health.FixableCount,
+            ["canAutoFix"] = health.CanAutoFix,
+            ["chartCount"] = health.ChartCount,
+            ["issues"] = health.Issues.Select(issue => new
+            {
+                severity = issue.Severity,
+                code = issue.Code,
+                message = issue.Message,
+                raw = issue.Raw,
+                location = issue.Location,
+                targetKind = issue.TargetKind,
+                targetKey = issue.TargetKey,
+                suggestion = issue.Suggestion,
+                suggestionLabel = issue.SuggestionLabel,
+                suggestedRaw = issue.SuggestedRaw,
+                autoFixable = issue.AutoFixable
+            }).ToList(),
+            ["warnings"] = health.Warnings.Distinct().Take(30).ToList()
+        };
+
+    private AgentToolResult ReviewReport(JsonElement args)
+    {
+        var service = _reportReview ?? throw new InvalidOperationException(Loc.T("当前环境未启用报告点评。"));
+        var request = new ReportReviewRequest
+        {
+            TemplateId = ArgString(args, "templateId"),
+            Project = (ArgString(args, "project") ?? "").Trim() is { Length: > 0 } project ? project : _currentProject,
+            From = ArgDate(args, "from"),
+            To = ArgDate(args, "to")
+        };
+        var review = service.Review(request);
+        var payload = new Dictionary<string, object?>
+        {
+            ["generatedAt"] = review.GeneratedAt,
+            ["templateId"] = review.TemplateId,
+            ["templateName"] = review.TemplateName,
+            ["project"] = review.Project,
+            ["templates"] = review.Templates.Select(item => new
+            {
+                templateId = item.TemplateId,
+                name = item.Name,
+                errorCount = item.ErrorCount,
+                warningCount = item.WarningCount,
+                issues = item.Issues.Take(20).Select(issue => new
+                {
+                    severity = issue.Severity,
+                    code = issue.Code,
+                    message = issue.Message,
+                    raw = issue.Raw,
+                    location = issue.Location,
+                    suggestion = issue.Suggestion,
+                    suggestedRaw = issue.SuggestedRaw
+                }).ToList()
+            }).ToList(),
+            ["metrics"] = review.Metrics.Select(MetricHistoryPayload).ToList(),
+            ["alerts"] = review.Alerts,
+            ["recentSnapshots"] = review.RecentSnapshots,
+            ["notes"] = review.Notes
+        };
+        var node = AgentJson.Node(payload)!;
+        var summary = Loc.T("报告点评素材：{0} 个模板、{1} 个指标、{2} 个需关注告警",
+            review.Templates.Count, review.Metrics.Count, review.Alerts?.Items.Count ?? 0);
+        var artifact = new AgentArtifact
+        {
+            Id = NewId("review"),
+            Kind = "reportReview",
+            Title = review.TemplateName is { Length: > 0 } name
+                ? Loc.T("报告点评：{0}", name)
+                : Loc.T("报告点评：{0}", review.Project ?? Loc.T("工作区")),
+            Summary = summary,
+            Data = node
+        };
+        return new AgentToolResult
+        {
+            Content = node.ToJsonString(AgentJson.Options),
+            Ok = true,
+            Summary = summary,
+            View = node,
+            Artifact = artifact
+        };
+    }
+
+    private static object MetricHistoryPayload(MetricHistory history) => new
+    {
+        metricId = history.MetricId,
+        metricName = history.MetricName,
+        project = history.Project,
+        isSeries = history.IsSeries,
+        summary = history.Summary,
+        quality = history.Quality,
+        series = history.Series.Take(20).ToList(),
+        recentPoints = history.Points.TakeLast(15).Select(point => new
+        {
+            snapshotName = point.SnapshotName,
+            asOf = point.AsOf,
+            display = point.Display,
+            numeric = point.Numeric,
+            delta = point.Delta,
+            deltaPct = point.DeltaPct,
+            error = point.Error
+        }).ToList()
+    };
+
+    private AgentToolResult AnalyzeMetricChanges(JsonElement args)
+    {
+        var metrics = ArgStringList(args, "metrics");
+        if (metrics.Count == 0) throw new InvalidOperationException(Loc.T("analyze_metric_changes 需要 metrics（至少一个度量值）"));
+        if (metrics.Count > 8) throw new InvalidOperationException(Loc.T("analyze_metric_changes 一次最多分析 8 个度量值"));
+        var current = ArgParameters(args, "currentParameters");
+        var previous = ArgParameters(args, "previousParameters");
+        var request = new MetricAttributionRequest
+        {
+            MetricIds = metrics,
+            Project = (ArgString(args, "project") ?? "").Trim() is { Length: > 0 } project ? project : _currentProject,
+            From = ArgDate(args, "from"),
+            To = ArgDate(args, "to"),
+            Dimension = (ArgString(args, "dimension") ?? "").Trim() is { Length: > 0 } dimension ? dimension : null,
+            CurrentParameters = current.Count > 0 ? current : null,
+            PreviousParameters = previous.Count > 0 ? previous : null,
+            Limit = Math.Clamp(ArgInt(args, "limit", 20), 1, 50)
+        };
+        var result = _attribution.Analyze(request,
+            entry => _security?.CanSeeScope(entry.RowSecurityRole) ?? true);
+        var payload = new Dictionary<string, object?>
+        {
+            ["generatedAt"] = result.GeneratedAt,
+            ["metrics"] = result.Metrics.Select(item => new
+            {
+                metricId = item.MetricId,
+                metricName = item.MetricName,
+                isSeries = item.IsSeries,
+                history = item.History is null ? null : MetricHistoryPayload(item.History),
+                dimension = item.Dimension,
+                basis = item.Basis,
+                attributionNote = item.AttributionNote,
+                currentParameters = item.CurrentParameters,
+                previousParameters = item.PreviousParameters,
+                totalCurrent = item.TotalCurrent,
+                totalPrevious = item.TotalPrevious,
+                totalDelta = item.TotalDelta,
+                rows = item.Rows
+            }).ToList(),
+            ["warnings"] = result.Warnings
+        };
+        var node = AgentJson.Node(payload)!;
+        var withRows = result.Metrics.Count(item => item.Rows.Count > 0);
+        var summary = Loc.T("完成 {0} 个度量值的变化分析", result.Metrics.Count) +
+                      (withRows > 0 ? Loc.T("（{0} 个含维度贡献）", withRows) : "");
+        return new AgentToolResult
+        {
+            Content = node.ToJsonString(AgentJson.Options),
+            Ok = true,
+            Summary = summary,
+            View = node
+        };
+    }
+
+    private AgentToolResult TriageAlerts(JsonElement args)
+    {
+        var project = (ArgString(args, "project") ?? "").Trim() is { Length: > 0 } value ? value : _currentProject;
+        var report = _alertTriage.Build(DateTime.Now, project, ArgBool(args, "includeOk", false),
+            alert => _security?.CanSeeScope(alert.RowSecurityRole) ?? true);
+        var payload = new Dictionary<string, object?>
+        {
+            ["generatedAt"] = report.GeneratedAt,
+            ["total"] = report.Total,
+            ["firing"] = report.Firing,
+            ["failed"] = report.Failed,
+            ["overdue"] = report.Overdue,
+            ["neverRun"] = report.NeverRun,
+            ["ok"] = report.Ok,
+            ["items"] = report.Items
+        };
+        var node = AgentJson.Node(payload)!;
+        var summary = Loc.T("告警分诊：触发 {0}、失败 {1}、超时 {2}、未运行 {3}（共 {4} 条）",
+            report.Firing, report.Failed, report.Overdue, report.NeverRun, report.Total);
+        return new AgentToolResult
+        {
+            Content = node.ToJsonString(AgentJson.Options),
+            Ok = true,
+            Summary = summary,
+            View = node
+        };
+    }
+
+    private AgentToolResult ScanSensitiveFields(JsonElement args)
+    {
+        var sourceId = ArgString(args, "sourceId");
+        var project = (ArgString(args, "project") ?? "").Trim() is { Length: > 0 } value ? value : _currentProject;
+        var result = _sensitiveFields.Scan(sourceId, project, ArgBool(args, "includeSamples", false));
+        var node = AgentJson.Node(result)!;
+        var summary = Loc.T("敏感字段扫描：{0} 个数据源，发现 {1} 个候选字段", result.SourcesScanned, result.Findings.Count);
+        return new AgentToolResult
+        {
+            Content = node.ToJsonString(AgentJson.Options),
+            Ok = true,
+            Summary = summary,
+            View = node
+        };
+    }
+
+    private AgentToolResult DraftReportPackage(JsonElement args)
+    {
+        var artifacts = new List<AgentArtifact>();
+        var manifest = new List<object>();
+        var parameters = ArgParameters(args);
+        var items = new List<JsonElement>();
+        if (TryArg(args, "items", out var itemsElement) && itemsElement.ValueKind == JsonValueKind.Array)
+            items.AddRange(itemsElement.EnumerateArray().Where(item => item.ValueKind == JsonValueKind.Object));
+        var hasTemplate = TryArg(args, "template", out var templateElement) && templateElement.ValueKind == JsonValueKind.Object;
+        if (items.Count == 0 && !hasTemplate)
+            throw new InvalidOperationException(Loc.T("报告包至少需要一个定义或一个模板草稿。"));
+        if (items.Count > 12)
+            throw new InvalidOperationException(Loc.T("报告包一次最多包含 12 个定义草稿。"));
+
+        using var db = new DuckDbSession();
+        foreach (var item in items)
+        {
+            var kind = (ArgString(item, "kind") ?? "").Trim().ToLowerInvariant();
+            if (kind is not ("metric" or "table" or "datasource" or "dashboard" or "schedule" or "alert"))
+                throw new InvalidOperationException(Loc.T("报告包条目的 kind 不支持：{0}", kind));
+            if (!TryArg(item, "definition", out var definitionElement) || definitionElement.ValueKind != JsonValueKind.Object)
+                throw new InvalidOperationException(Loc.T("报告包条目缺少 definition 对象（{0}）", kind));
+            var itemName = ArgString(definitionElement, "name") ?? ArgString(definitionElement, "id") ?? kind;
+            var summary = (ArgString(item, "summary") ?? "").Trim();
+            try
+            {
+                switch (kind)
+                {
+                    case "metric":
+                    {
+                        var metric = JsonSerializer.Deserialize<MetricDefinition>(definitionElement.GetRawText(), AgentJson.Options)
+                                     ?? throw new InvalidOperationException(Loc.T("无法解析度量值定义"));
+                        _metrics.EvaluateDefinition(metric, db, parameters);
+                        break;
+                    }
+                    case "table":
+                    {
+                        var table = JsonSerializer.Deserialize<TableDefinition>(definitionElement.GetRawText(), AgentJson.Options)
+                                    ?? throw new InvalidOperationException(Loc.T("无法解析表格定义"));
+                        _tables.Build(table, db, parameters);
+                        break;
+                    }
+                    case "dashboard":
+                    {
+                        var dashboard = JsonSerializer.Deserialize<DashboardDefinition>(definitionElement.GetRawText(), AgentJson.Options)
+                                        ?? throw new InvalidOperationException(Loc.T("无法解析看板定义"));
+                        var check = ValidateDashboardDraft(dashboard);
+                        if (check.Error is not null) throw new InvalidOperationException(check.Error);
+                        break;
+                    }
+                }
+
+                var call = new JsonObject
+                {
+                    ["kind"] = kind,
+                    ["definition"] = JsonNode.Parse(definitionElement.GetRawText()),
+                    ["summary"] = summary
+                };
+                using var callDocument = JsonDocument.Parse(call.ToJsonString(AgentJson.Options));
+                var draft = DraftDefinition(callDocument.RootElement);
+                if (draft.Artifact is null) throw new InvalidOperationException(Loc.T("未生成草稿卡片"));
+                artifacts.Add(draft.Artifact);
+                manifest.Add(new
+                {
+                    artifactId = draft.Artifact.Id,
+                    artifactKind = draft.Artifact.Kind,
+                    kind,
+                    id = draft.Artifact.Data?["definition"]?["id"]?.GetValue<string>(),
+                    name = draft.Artifact.Data?["definition"]?["name"]?.GetValue<string>(),
+                    title = draft.Artifact.Title
+                });
+            }
+            catch (Exception ex)
+            {
+                throw new InvalidOperationException(Loc.T("报告包条目「{0}」校验失败：{1}", itemName, ex.Message));
+            }
+        }
+
+        if (hasTemplate)
+        {
+            using var templateDocument = JsonDocument.Parse(templateElement.GetRawText());
+            var templateResult = CreateTemplateDraft(templateDocument.RootElement);
+            if (templateResult.Artifact is null) throw new InvalidOperationException(Loc.T("模板初稿生成失败"));
+            artifacts.Add(templateResult.Artifact);
+            manifest.Add(new
+            {
+                artifactId = templateResult.Artifact.Id,
+                artifactKind = templateResult.Artifact.Kind,
+                kind = "template",
+                id = "",
+                name = templateResult.Artifact.Title,
+                title = templateResult.Artifact.Title
+            });
+        }
+
+        var payload = new Dictionary<string, object?>
+        {
+            ["ok"] = true,
+            ["count"] = artifacts.Count,
+            ["artifacts"] = manifest,
+            ["saved"] = false,
+            ["note"] = "Package draft created for user review. Nothing is saved; the user must confirm each card in the UI."
+        };
+        var node = AgentJson.Node(payload)!;
+        var summaryText = Loc.T("已生成报告包草稿：{0} 个组件（均未保存）", artifacts.Count);
+        return new AgentToolResult
+        {
+            Content = node.ToJsonString(AgentJson.Options),
+            Ok = true,
+            Summary = summaryText,
+            View = node,
+            Artifacts = artifacts
+        };
+    }
+
     // ---------------------------------------------------------------- helpers
 
     private DataSourceDefinition? FindSource(string key) =>
@@ -2303,6 +2955,19 @@ public sealed class AgentToolCatalog
             int.TryParse(value.GetString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed))
             return parsed;
         return fallback;
+    }
+
+    private static bool ArgBool(JsonElement args, string name, bool fallback)
+    {
+        if (!TryArg(args, name, out var value)) return fallback;
+        return value.ValueKind switch
+        {
+            JsonValueKind.True => true,
+            JsonValueKind.False => false,
+            JsonValueKind.String => bool.TryParse(value.GetString(), out var parsed) ? parsed : fallback,
+            JsonValueKind.Number => value.TryGetInt32(out var number) ? number != 0 : fallback,
+            _ => fallback
+        };
     }
 
     private static List<string> ArgStringList(JsonElement args, string name)

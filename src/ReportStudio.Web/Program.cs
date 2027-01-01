@@ -135,6 +135,7 @@ builder.Services.AddHostedService<QueueMonitorService>();
 builder.Services.AddHostedService<ReportStudio.Scheduling.ScheduleWorker>();
 builder.Services.AddHostedService<ReportStudio.Scheduling.AlertWorker>();
 builder.Services.AddHostedService<ReportStudio.Scheduling.MetricSnapshotWorker>();
+builder.Services.AddHostedService<ReportStudio.Scheduling.AgentInspectionWorker>();
 
 var extractOptions = new ReportStudio.Data.ExtractStoreOptions
 {
@@ -180,6 +181,7 @@ builder.Services.AddScoped<ReportStudio.Parameters.ParameterOptionsResolver>();
 builder.Services.AddScoped<DatabaseSourceReader>();
 builder.Services.AddScoped<MetricEngine>();
 builder.Services.AddScoped(sp => sp.GetRequiredService<TenantContext>().MetricSnapshots);
+builder.Services.AddScoped(sp => sp.GetRequiredService<TenantContext>().Snapshots);
 builder.Services.AddScoped<MetricSnapshotService>();
 builder.Services.AddScoped<MetricHistoryService>();
 builder.Services.AddScoped<TableEngine>();
@@ -237,6 +239,9 @@ builder.Services.AddScoped<AgentVisionClient>(sp =>
 });
 builder.Services.AddScoped<AgentUploadStore>(sp =>
     new AgentUploadStore(sp.GetRequiredService<TenantContext>().Paths.TempDir));
+builder.Services.AddScoped<TemplateDoctor>();
+builder.Services.AddScoped<ReportReviewService>();
+builder.Services.AddScoped<AgentInspectionService>();
 builder.Services.AddScoped<AgentToolCatalog>();
 builder.Services.AddScoped<IAgentSkillStore>(sp =>
 {

@@ -183,7 +183,14 @@ public sealed class AgentRunner
                     Arguments = argumentsNode,
                     Result = toolResult.View ?? ParseNode(toolResult.Content)
                 });
-                if (toolResult.Artifact is not null) AddArtifact(result, toolResult.Artifact);
+                if (toolResult.Artifacts is { Count: > 0 })
+                {
+                    foreach (var artifact in toolResult.Artifacts) AddArtifact(result, artifact);
+                }
+                else if (toolResult.Artifact is not null)
+                {
+                    AddArtifact(result, toolResult.Artifact);
+                }
             }
         }
 
