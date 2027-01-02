@@ -125,6 +125,31 @@ public sealed record BiStatusPayload(string Status);
 /// <summary>Payload of a "checkpoint" event shown while a confirm-plan run waits for the user.</summary>
 public sealed record BiCheckpointPayload(ReportPlan Plan, string Message);
 
+/// <summary>A tool call that needs an explicit human decision before it may execute.</summary>
+public sealed class BiToolApprovalRequest
+{
+    public string RunId { get; init; } = "";
+    public string SessionId { get; init; } = "";
+    public string ToolName { get; init; } = "";
+    public string ToolTitle { get; init; } = "";
+    public string ArgumentsJson { get; init; } = "{}";
+    public string Reason { get; init; } = "";
+}
+
+public sealed class BiToolApprovalDecision
+{
+    public bool Approved { get; set; }
+    public string? Feedback { get; set; }
+}
+
+/// <summary>
+/// Raised by an approval callback when the run must park (release its worker lease) and wait for
+/// the user's decision to be recorded and the run re-queued. The turn engine lets it propagate.
+/// </summary>
+public sealed class BiAgentToolApprovalPendingException : Exception
+{
+}
+
 /// <summary>Host-neutral turn settings shared by the local sidecar and the enterprise server.</summary>
 public sealed class BiAgentTurnOptions
 {
@@ -138,6 +163,8 @@ public sealed class BiAgentTurnOptions
     public int MaxTotalTokens { get; init; }
     public IReadOnlyList<BiHistoryMessage> History { get; init; } = Array.Empty<BiHistoryMessage>();
     public Func<ReportPlan, CancellationToken, Task<BiPlanDecision>>? ConfirmPlan { get; init; }
+    /// <summary>Resolves a tool call that the authorizer marked as requiring approval.</summary>
+    public Func<BiToolApprovalRequest, CancellationToken, Task<BiToolApprovalDecision>>? RequestToolApproval { get; init; }
     /// <summary>Lets a host pre-seed the plan gate (e.g. resuming an approved plan after confirmation).</summary>
     public Action<BiAgentPlanFlow>? ConfigurePlan { get; init; }
     public Action<string, object?>? Emit { get; init; }

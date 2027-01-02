@@ -173,7 +173,38 @@ public static class BiAgentTurnEngine
                                     PlanApproved = planState.Phase == "executing",
                                     Plan = planState.Plan
                                 }, tool, cancellationToken);
-                                if (!decision.Allowed)
+                                if (decision.RequiresApproval)
+                                {
+                                    if (options.RequestToolApproval is null)
+                                    {
+                                        toolResult = ToolJson.Error(string.IsNullOrWhiteSpace(decision.Reason)
+                                            ? "该工具需要人工审批，但当前运行不支持审批。"
+                                            : decision.Reason!);
+                                    }
+                                    else
+                                    {
+                                        var approval = await options.RequestToolApproval(new BiToolApprovalRequest
+                                        {
+                                            RunId = options.RunId,
+                                            SessionId = options.SessionId,
+                                            ToolName = tool.Name,
+                                            ToolTitle = tool.Title,
+                                            ArgumentsJson = rawArguments.Value.GetRawText(),
+                                            Reason = decision.Reason ?? ""
+                                        }, cancellationToken);
+                                        if (approval.Approved)
+                                        {
+                                            toolResult = await tool.Execute(argsElement, cancellationToken);
+                                        }
+                                        else
+                                        {
+                                            toolResult = ToolJson.Error(string.IsNullOrWhiteSpace(approval.Feedback)
+                                                ? $"用户拒绝了工具「{tool.Name}」的调用，请调整方案后继续。"
+                                                : $"用户拒绝了工具「{tool.Name}」的调用：{approval.Feedback}");
+                                        }
+                                    }
+                                }
+                                else if (!decision.Allowed)
                                 {
                                     toolResult = ToolJson.Error(string.IsNullOrWhiteSpace(decision.Reason)
                                         ? "当前用户无权调用该工具：" + tool.Name
@@ -189,6 +220,10 @@ public static class BiAgentTurnEngine
                                 throw;
                             }
                             catch (BiAgentAwaitingConfirmationException)
+                            {
+                                throw;
+                            }
+                            catch (BiAgentToolApprovalPendingException)
                             {
                                 throw;
                             }

@@ -76,10 +76,11 @@ public sealed class BiToolAuthorizationContext
     public ReportPlan? Plan { get; init; }
 }
 
-public sealed record BiToolDecision(bool Allowed, string? Reason = null)
+public sealed record BiToolDecision(bool Allowed, string? Reason = null, bool RequiresApproval = false)
 {
     public static BiToolDecision Allow { get; } = new(true);
     public static BiToolDecision Deny(string? reason = null) => new(false, reason);
+    public static BiToolDecision NeedsApproval(string? reason = null) => new(false, reason, RequiresApproval: true);
 }
 
 /// <summary>
