@@ -136,6 +136,8 @@ public sealed class BiAgentTurnOptions
     public int MaxToolResultChars { get; init; } = 10_000;
     public IReadOnlyList<BiHistoryMessage> History { get; init; } = Array.Empty<BiHistoryMessage>();
     public Func<ReportPlan, CancellationToken, Task<BiPlanDecision>>? ConfirmPlan { get; init; }
+    /// <summary>Lets a host pre-seed the plan gate (e.g. resuming an approved plan after confirmation).</summary>
+    public Action<BiAgentPlanFlow>? ConfigurePlan { get; init; }
     public Action<string, object?>? Emit { get; init; }
     public Action<BiAgentStep>? OnStep { get; init; }
     public Action<ReportPlan>? OnPlan { get; init; }

@@ -199,27 +199,6 @@ public sealed class ArtifactApplier
     }
 
     /// <summary>Adds a machine-readable note about auto-saved artifacts to the tool result sent to the model.</summary>
-    public static string AnnotateResult(string content, IReadOnlyList<BiSavedArtifact> applied)
-    {
-        if (applied.Count == 0) return content;
-        try
-        {
-            if (JsonNode.Parse(content) is JsonObject node)
-            {
-                var array = new JsonArray();
-                foreach (var item in applied)
-                    array.Add(JsonSerializer.SerializeToNode(item, ToolJson.Options));
-                node["savedToWorkspace"] = array;
-                return node.ToJsonString();
-            }
-        }
-        catch
-        {
-            // Not JSON: fall back to a trailing note below.
-        }
-        var notes = applied.Select(item => item.Action == "saved"
-            ? $"saved {item.Kind} \"{item.Name}\" (id={item.Id})"
-            : $"failed {item.Kind} \"{item.Name}\": {item.Message}");
-        return content + "\n\n[shell] " + string.Join("; ", notes);
-    }
+    public static string AnnotateResult(string content, IReadOnlyList<BiSavedArtifact> applied) =>
+        BiArtifactAnnotations.Annotate(content, applied);
 }

@@ -120,6 +120,37 @@ public sealed class BiKbSearchResult
 public sealed record BiKbSearchHit(
     string Path, string Title, string Heading, string Snippet, string? Content, double Score);
 
+/// <summary>Adds a machine-readable note about auto-saved artifacts to the tool result sent to the model.</summary>
+public static class BiArtifactAnnotations
+{
+    public static string Annotate(string content, IReadOnlyList<BiSavedArtifact> applied)
+    {
+        var persisted = applied
+            .Where(item => item.Action is "saved" or "failed")
+            .ToList();
+        if (persisted.Count == 0) return content;
+        try
+        {
+            if (System.Text.Json.Nodes.JsonNode.Parse(content) is System.Text.Json.Nodes.JsonObject node)
+            {
+                var array = new System.Text.Json.Nodes.JsonArray();
+                foreach (var item in persisted)
+                    array.Add(System.Text.Json.JsonSerializer.SerializeToNode(item, ToolJson.Options));
+                node["savedToWorkspace"] = array;
+                return node.ToJsonString();
+            }
+        }
+        catch
+        {
+            // Not JSON: fall back to a trailing note below.
+        }
+        var notes = persisted.Select(item => item.Action == "saved"
+            ? $"saved {item.Kind} \"{item.Name}\" (id={item.Id})"
+            : $"failed {item.Kind} \"{item.Name}\": {item.Message}");
+        return content + "\n\n[shell] " + string.Join("; ", notes);
+    }
+}
+
 public static class BiAgentToolFactory
 {
     public static AgentTool CreateKbSearch(

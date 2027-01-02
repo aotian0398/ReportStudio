@@ -67,6 +67,7 @@ public static class BiAgentTurnEngine
                 options.OnPlan?.Invoke(plan);
             }
         };
+        options.ConfigurePlan?.Invoke(flow);
         var tools = new List<AgentTool> { flow.CreateTool() };
         tools.AddRange(host.CreateTools(flow));
         var byName = tools.ToDictionary(tool => tool.Name, StringComparer.OrdinalIgnoreCase);
