@@ -262,6 +262,19 @@ public sealed class OpenAiCompatibleChatClient : IChatCompletionClient
                 ? reason
                 : ""
         };
+        if (root["usage"] is JsonObject usage)
+        {
+            var promptTokens = ReadUsageInt(usage["prompt_tokens"]);
+            var completionTokens = ReadUsageInt(usage["completion_tokens"]);
+            var totalTokens = ReadUsageInt(usage["total_tokens"]);
+            if (totalTokens <= 0) totalTokens = promptTokens + completionTokens;
+            completion.Usage = new AgentUsage
+            {
+                PromptTokens = promptTokens,
+                CompletionTokens = completionTokens,
+                TotalTokens = totalTokens
+            };
+        }
 
         if (message["tool_calls"] is JsonArray calls)
         {
@@ -287,6 +300,15 @@ public sealed class OpenAiCompatibleChatClient : IChatCompletionClient
             }
         }
         return completion;
+    }
+
+    private static int ReadUsageInt(JsonNode? node)
+    {
+        if (node is not JsonValue value) return 0;
+        if (value.TryGetValue<int>(out var number)) return Math.Max(0, number);
+        if (value.TryGetValue<long>(out var wide)) return (int)Math.Clamp(wide, 0, int.MaxValue);
+        if (value.TryGetValue<double>(out var real)) return (int)Math.Clamp(real, 0, int.MaxValue);
+        return 0;
     }
 
     private static string? ReadContent(JsonNode? content)

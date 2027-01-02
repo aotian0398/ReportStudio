@@ -134,6 +134,8 @@ public sealed class BiAgentTurnOptions
     public string Autonomy { get; init; } = BiAutonomy.Auto;
     public int MaxSteps { get; init; } = 28;
     public int MaxToolResultChars { get; init; } = 10_000;
+    /// <summary>Optional token budget for this turn (0 = unlimited). When reached the turn stops before running more tools.</summary>
+    public int MaxTotalTokens { get; init; }
     public IReadOnlyList<BiHistoryMessage> History { get; init; } = Array.Empty<BiHistoryMessage>();
     public Func<ReportPlan, CancellationToken, Task<BiPlanDecision>>? ConfirmPlan { get; init; }
     /// <summary>Lets a host pre-seed the plan gate (e.g. resuming an approved plan after confirmation).</summary>
@@ -153,4 +155,8 @@ public sealed class BiAgentTurnOutcome
     public bool Truncated { get; set; }
     public int ModelCalls { get; set; }
     public long ElapsedMs { get; set; }
+    public int PromptTokens { get; set; }
+    public int CompletionTokens { get; set; }
+    public int TotalTokens { get; set; }
+    public bool TokenBudgetExceeded { get; set; }
 }

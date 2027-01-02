@@ -842,6 +842,29 @@ public class AgentTests
     }
 
     [Fact]
+    public async Task OpenAi_compatible_client_parses_token_usage_and_meai_adapter_round_trips_it()
+    {
+        var handler = new StubHandler("""{"choices":[{"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":12,"completion_tokens":5,"total_tokens":17}}""");
+        var client = new OpenAiCompatibleChatClient(new HttpClient(handler),
+            new AgentOptions { BaseUrl = "http://localhost:1234/v1", Model = "usage-model" });
+
+        var completion = await client.CompleteAsync(new[] { AgentChatMessage.User("hi") }, Array.Empty<AgentToolSpec>());
+        Assert.NotNull(completion.Usage);
+        Assert.Equal(12, completion.Usage!.PromptTokens);
+        Assert.Equal(5, completion.Usage.CompletionTokens);
+        Assert.Equal(17, completion.Usage.TotalTokens);
+
+        var adapter = new ReportStudio.BiAgent.CoreChatClientAdapter(client);
+        var response = await adapter.GetResponseAsync(new[]
+        {
+            new Microsoft.Extensions.AI.ChatMessage(Microsoft.Extensions.AI.ChatRole.User, "hi")
+        });
+        Assert.Equal(12, response.Usage?.InputTokenCount);
+        Assert.Equal(5, response.Usage?.OutputTokenCount);
+        Assert.Equal(17, response.Usage?.TotalTokenCount);
+    }
+
+    [Fact]
     public async Task Create_dashboard_from_image_builds_a_draft_with_theme_layout_and_real_bindings()
     {
         using var env = new TestEnv();

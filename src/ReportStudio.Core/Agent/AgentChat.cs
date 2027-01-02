@@ -67,11 +67,21 @@ public sealed class AgentChatMessage
 }
 
 /// <summary>One completion returned by a chat model.</summary>
+/// <summary>Token counts reported by the model provider for one completion (all 0 when unknown).</summary>
+public sealed class AgentUsage
+{
+    public int PromptTokens { get; set; }
+    public int CompletionTokens { get; set; }
+    public int TotalTokens { get; set; }
+}
+
 public sealed class AgentCompletion
 {
     public string? Content { get; set; }
     public List<AgentToolCall> ToolCalls { get; set; } = new();
     public string FinishReason { get; set; } = "";
+    /// <summary>Provider-reported token usage; null when the provider did not return a usage block.</summary>
+    public AgentUsage? Usage { get; set; }
 }
 
 /// <summary>Chat-completions client abstraction (implemented by the OpenAI-compatible client and test fakes).</summary>

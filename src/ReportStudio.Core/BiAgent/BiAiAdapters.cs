@@ -308,7 +308,13 @@ internal static class BiAiMapper
             FinishReason = string.IsNullOrWhiteSpace(completion.FinishReason)
                 ? null
                 : new ChatFinishReason(completion.FinishReason),
-            ModelId = string.IsNullOrWhiteSpace(model) ? null : model
+            ModelId = string.IsNullOrWhiteSpace(model) ? null : model,
+            Usage = completion.Usage is null ? null : new UsageDetails
+            {
+                InputTokenCount = completion.Usage.PromptTokens,
+                OutputTokenCount = completion.Usage.CompletionTokens,
+                TotalTokenCount = completion.Usage.TotalTokens
+            }
         };
     }
 
@@ -338,6 +344,13 @@ internal static class BiAiMapper
         }
         if (text.Length == 0 && !string.IsNullOrEmpty(response.Text)) text.Append(response.Text);
         completion.Content = text.Length > 0 ? text.ToString() : null;
+        if (response.Usage is { } usage)
+        {
+            var prompt = (int)Math.Clamp(usage.InputTokenCount ?? 0, 0, int.MaxValue);
+            var output = (int)Math.Clamp(usage.OutputTokenCount ?? 0, 0, int.MaxValue);
+            var total = (int)Math.Clamp(usage.TotalTokenCount ?? (long)prompt + output, 0, int.MaxValue);
+            completion.Usage = new AgentUsage { PromptTokens = prompt, CompletionTokens = output, TotalTokens = total };
+        }
         return completion;
     }
 

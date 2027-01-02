@@ -91,6 +91,15 @@ public static class BiAgentTurnEngine
             cancellationToken.ThrowIfCancellationRequested();
             var completion = await host.Chat.CompleteAsync(messages, specs, cancellationToken, options.SessionId);
             outcome.ModelCalls++;
+            AddUsage(outcome, completion.Usage);
+            if (options.MaxTotalTokens > 0 && outcome.TotalTokens >= options.MaxTotalTokens)
+            {
+                outcome.Truncated = true;
+                outcome.TokenBudgetExceeded = true;
+                outcome.Reply = $"已达到单次运行的令牌预算上限（{options.MaxTotalTokens} tokens），任务已停止；请缩小分析范围或联系管理员调整限额。";
+                replied = true;
+                break;
+            }
             if (completion.ToolCalls.Count == 0)
             {
                 outcome.Reply = (completion.Content ?? "").Trim();
@@ -230,6 +239,7 @@ public static class BiAgentTurnEngine
             cancellationToken.ThrowIfCancellationRequested();
             var final = await host.Chat.CompleteAsync(messages, Array.Empty<AgentToolSpec>(), cancellationToken, options.SessionId);
             outcome.ModelCalls++;
+            AddUsage(outcome, final.Usage);
             outcome.Reply = (final.Content ?? "").Trim();
             if (outcome.Reply.Length == 0) outcome.Reply = "已达到最大工具调用轮数，模型没有给出最终回答。";
             outcome.Truncated = true;
@@ -238,6 +248,17 @@ public static class BiAgentTurnEngine
         outcome.ElapsedMs = watch.ElapsedMilliseconds;
         Emit("reply", new BiReplyPayload(outcome.Reply, outcome.Truncated, outcome.ModelCalls, outcome.ElapsedMs));
         return outcome;
+    }
+
+    private static void AddUsage(BiAgentTurnOutcome outcome, AgentUsage? usage)
+    {
+        if (usage is null) return;
+        var prompt = Math.Max(0, usage.PromptTokens);
+        var completion = Math.Max(0, usage.CompletionTokens);
+        var total = usage.TotalTokens > 0 ? usage.TotalTokens : prompt + completion;
+        outcome.PromptTokens += prompt;
+        outcome.CompletionTokens += completion;
+        outcome.TotalTokens += Math.Max(0, total);
     }
 
     /// <summary>Records one tool invocation (name, status, duration); arguments stay out of the audit log.</summary>
