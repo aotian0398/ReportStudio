@@ -9,16 +9,6 @@ using ReportStudio.Storage;
 
 namespace ReportStudio.BiAgent;
 
-public sealed class RenderedFile
-{
-    public string Kind { get; set; } = "";
-    public string Format { get; set; } = "";
-    public string Name { get; set; } = "";
-    public string AbsolutePath { get; set; } = "";
-    public string RelativePath { get; set; } = "";
-    public long Size { get; set; }
-}
-
 public sealed class RenderOutcome
 {
     public List<RenderedFile> Files { get; } = new();

@@ -8,17 +8,6 @@ using StorageJson = ReportStudio.Storage.Json;
 
 namespace ReportStudio.BiAgent;
 
-public sealed class BiSavedArtifact
-{
-    /// <summary>metric | table | datasource | dashboard | schedule | alert | template</summary>
-    public string Kind { get; set; } = "";
-    /// <summary>saved | failed</summary>
-    public string Action { get; set; } = "saved";
-    public string Id { get; set; } = "";
-    public string Name { get; set; } = "";
-    public string? Message { get; set; }
-}
-
 /// <summary>
 /// Persists the draft artifacts returned by the shared <see cref="AgentToolCatalog"/> (which in the
 /// web UI are Save/Cancel cards) directly into the standalone workspace: definitions go through

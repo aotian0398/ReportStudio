@@ -1,13 +1,39 @@
 using System.Globalization;
 using System.Text;
 using ReportStudio.Agent;
+using ReportStudio.Models;
 
 namespace ReportStudio.BiAgent;
 
-/// <summary>System prompt for the standalone ReportStudio BI analyst.</summary>
+/// <summary>
+/// Host-neutral facts about the caller's workspace that shape the BI Agent system prompt. The local
+/// sidecar fills it from the file workspace; the enterprise server fills it from the tenant stores.
+/// </summary>
+public sealed class BiPromptContext
+{
+    public IReadOnlyList<DatabaseConnection> Connections { get; init; } = Array.Empty<DatabaseConnection>();
+    public IReadOnlyList<string> DataSources { get; init; } = Array.Empty<string>();
+    public IReadOnlyList<string> Metrics { get; init; } = Array.Empty<string>();
+    public IReadOnlyList<string> Tables { get; init; } = Array.Empty<string>();
+    public IReadOnlyList<string> Templates { get; init; } = Array.Empty<string>();
+    public IReadOnlyList<string> Dashboards { get; init; } = Array.Empty<string>();
+    public int KnowledgeDocuments { get; init; }
+    public int KnowledgeChunks { get; init; }
+    public int KnowledgeEmbeddedChunks { get; init; }
+    public bool KnowledgeEmbeddingConfigured { get; init; }
+    public string KnowledgeEmbeddingModel { get; init; } = "";
+    public IReadOnlyList<BiPromptKnowledgeDocument> KnowledgeDocumentsPreview { get; init; } =
+        Array.Empty<BiPromptKnowledgeDocument>();
+    public int KnowledgeMirrorDocuments { get; init; }
+    public string Instructions { get; init; } = "";
+}
+
+public sealed record BiPromptKnowledgeDocument(string Path, string Title);
+
+/// <summary>System prompt for the ReportStudio BI analyst (shared by the desktop sidecar and enterprise server).</summary>
 public static class BiPrompt
 {
-    public static string Build(BiWorkspace workspace, string autonomy, IReadOnlyList<string> formats,
+    public static string Build(BiPromptContext context, string autonomy, IReadOnlyList<string> formats,
         IReadOnlyList<AgentSkill>? skills = null, DateTime? now = null)
     {
         var moment = now ?? DateTime.Now;
@@ -28,7 +54,7 @@ public static class BiPrompt
         builder.AppendLine("- Answer in the same language as the user's latest message (default Simplified Chinese).");
         builder.AppendLine();
         builder.AppendLine("WORKSPACE SNAPSHOT");
-        builder.AppendLine(BuildSnapshot(workspace));
+        builder.AppendLine(BuildSnapshot(context));
         builder.AppendLine();
         builder.AppendLine("MANDATORY WORKFLOW");
         builder.AppendLine("""
@@ -81,19 +107,19 @@ public static class BiPrompt
             """);
         builder.AppendLine();
         builder.Append(BuildSkills(skills));
-        if (!string.IsNullOrWhiteSpace(workspace.Config.Instructions))
+        if (!string.IsNullOrWhiteSpace(context.Instructions))
         {
             builder.AppendLine();
             builder.AppendLine("ADDITIONAL WORKSPACE INSTRUCTIONS");
-            builder.AppendLine(workspace.Config.Instructions.Trim());
+            builder.AppendLine(context.Instructions.Trim());
         }
         return builder.ToString().Trim();
     }
 
-    private static string BuildSnapshot(BiWorkspace workspace)
+    private static string BuildSnapshot(BiPromptContext context)
     {
         var sb = new StringBuilder();
-        var connections = workspace.Store.DatabaseConnections;
+        var connections = context.Connections;
         sb.Append("- Databases: ");
         sb.AppendLine(connections.Count == 0
             ? "none registered yet. The user must add a database connection in the app's 数据源 page; if the request needs data and no connection exists, stop and tell the user what is missing."
@@ -102,26 +128,23 @@ public static class BiPrompt
 
         sb.AppendLine("- Saved definitions: " + string.Join(" | ", new[]
         {
-            Names("datasources", workspace.Store.DataSources.Select(item => item.Id)),
-            Names("metrics", workspace.Store.Metrics.Select(item => item.Id)),
-            Names("tables", workspace.Store.Tables.Select(item => item.Id)),
-            Names("templates", workspace.Store.Templates.Select(item => $"{item.Name}[{item.Type}]")),
-            Names("dashboards", workspace.Store.Dashboards.Select(item => item.Id))
+            Names("datasources", context.DataSources),
+            Names("metrics", context.Metrics),
+            Names("tables", context.Tables),
+            Names("templates", context.Templates),
+            Names("dashboards", context.Dashboards)
         }));
 
-        var status = workspace.Knowledge.GetStatus();
-        var documents = workspace.Knowledge.ListDocuments();
-        var mirrors = documents.Count(doc => DefinitionNoteMirror.IsMirrorPath(doc.Path));
-        var regular = documents.Where(doc => !DefinitionNoteMirror.IsMirrorPath(doc.Path)).ToList();
-        sb.AppendLine($"- Knowledge base: {documents.Count} indexed document(s), {status.TotalChunks} chunks; semantic vectors: " +
-                      (status.EmbeddingConfigured
-                          ? $"configured (model {status.EmbeddingModel}; {status.EmbeddedChunks}/{status.TotalChunks} chunks embedded)"
+        var regular = context.KnowledgeDocumentsPreview;
+        sb.AppendLine($"- Knowledge base: {context.KnowledgeDocuments} indexed document(s), {context.KnowledgeChunks} chunks; semantic vectors: " +
+                      (context.KnowledgeEmbeddingConfigured
+                          ? $"configured (model {context.KnowledgeEmbeddingModel}; {context.KnowledgeEmbeddedChunks}/{context.KnowledgeChunks} chunks embedded)"
                           : "not configured (keyword-only search; tell the user to configure an embedding model for semantic search if relevant)") + ".");
         if (regular.Count > 0)
             sb.AppendLine("  Documents: " + string.Join("; ", regular.Take(40).Select(doc => $"{doc.Path}（{doc.Title}）")) +
-                          (regular.Count > 40 ? $" … 共 {regular.Count} 篇" : ""));
-        if (mirrors > 0)
-            sb.AppendLine($"  Definition mirrors: {mirrors} auto-generated read-only note(s) mirroring saved metrics / tables / datasources (already searchable via kb_search).");
+                          (context.KnowledgeDocuments > 40 && regular.Count > 40 ? $" … 共 {context.KnowledgeDocuments} 篇" : ""));
+        if (context.KnowledgeMirrorDocuments > 0)
+            sb.AppendLine($"  Definition mirrors: {context.KnowledgeMirrorDocuments} auto-generated read-only note(s) mirroring saved metrics / tables / datasources (already searchable via kb_search).");
         return sb.ToString().TrimEnd();
     }
 

@@ -7,57 +7,19 @@ public static class KnowledgeTools
 {
     public static IReadOnlyList<AgentTool> Create(BiWorkspace workspace) => new List<AgentTool>
     {
-        new()
+        BiAgentToolFactory.CreateKbSearch(async (query, limit, mode, ct) =>
         {
-            Name = "kb_search",
-            Title = "检索知识库",
-            Description = "Search the workspace knowledge base (business glossary, metric definitions, conventions, past reports and docs). Uses hybrid semantic + keyword retrieval when an embedding model is configured, and falls back to keyword search otherwise. Call this before designing a report or defining metrics so you follow the organization's vocabulary, formulas and reporting conventions; cite the returned document paths in your plan/assumptions. Returns the most relevant chunks with their document path, heading and content.",
-            ParametersJson = """
-            {"type":"object","properties":{
-              "query":{"type":"string","description":"What you want to know, e.g. 'GMV 口径' or '月报结构规范'."},
-              "limit":{"type":"integer","description":"Maximum hits to return, 1-12 (default 6)."},
-              "mode":{"type":"string","enum":["hybrid","keyword","semantic"],"description":"Retrieval mode; default hybrid."}
-            },"required":["query"]}
-            """,
-            Execute = async (args, ct) =>
+            var result = await workspace.Knowledge.SearchAsync(query, limit, mode, ct);
+            return new BiKbSearchResult
             {
-                try
-                {
-                    var query = (ToolJson.Str(args, "query") ?? "").Trim();
-                    if (query.Length == 0) return ToolJson.Error("请提供 query。");
-                    var limit = Math.Clamp(ToolJson.Int(args, "limit") ?? 6, 1, 12);
-                    var mode = ToolJson.Str(args, "mode");
-                    var result = await workspace.Knowledge.SearchAsync(query, limit, mode, ct);
-                    return ToolJson.Ok(new
-                    {
-                        query = result.Query,
-                        mode = result.Mode,
-                        embeddingUsed = result.EmbeddingUsed,
-                        warning = result.Warning,
-                        hits = result.Hits.Select(hit => new
-                        {
-                            path = hit.Path,
-                            title = hit.Title,
-                            heading = hit.Heading,
-                            snippet = hit.Snippet,
-                            content = hit.Content.Length > 1400 ? hit.Content[..1400] + "…" : hit.Content,
-                            score = hit.Score
-                        }),
-                        note = result.Hits.Count == 0
-                            ? "没有找到相关知识。可以换一个关键词或 mode=keyword 再试；不要编造知识库内容。"
-                            : "Use kb_read(path) to read a full document."
-                    }, $"知识库检索「{query}」：{result.Hits.Count} 条结果" + (result.Warning is null ? "" : "（" + result.Warning + "）"));
-                }
-                catch (OperationCanceledException)
-                {
-                    throw;
-                }
-                catch (Exception ex)
-                {
-                    return ToolJson.Error(ex.Message);
-                }
-            }
-        },
+                Query = result.Query,
+                Mode = result.Mode,
+                EmbeddingUsed = result.EmbeddingUsed,
+                Warning = result.Warning,
+                Hits = result.Hits.Select(hit => new BiKbSearchHit(
+                    hit.Path, hit.Title, hit.Heading, hit.Snippet, hit.Content, hit.Score)).ToList()
+            };
+        }),
         new()
         {
             Name = "kb_read",
