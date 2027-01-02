@@ -8,7 +8,7 @@
 4. 注册数据源、定义度量/表格/看板，用确定性引擎核对真实数字；
 5. 渲染并输出报告文件：默认 **HTML**（看板式可视化报告）+ **DOCX**（叙述式 Word 报告，含原生图表）。
 
-桌面壳见 [`../ReportStudio.BiAgent.Desktop`](../ReportStudio.BiAgent.Desktop/README.md)（Tauri 2 + Vue 3 / Vuetify）。
+桌面端已迁至独立仓库 [`aotian0398/biagent`](https://github.com/aotian0398/biagent)（BiAgent：Tauri 2 + Vue 3 / Vuetify 桌面壳 + sidecar 源码，`ReportStudio.Core` 以 NuGet 包引用）。本仓库 `tools/ReportStudio.BiAgent` 为 sidecar 的上游源码。
 
 ## 快速开始（CLI）
 

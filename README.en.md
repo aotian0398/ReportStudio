@@ -55,7 +55,7 @@ A reporting delivery automation platform for enterprises: model Excel/database m
 - AI dashboard auto-layout / styling / generation from a reference image, plus professionally styled DOCX template drafts (cover, table of contents, headings, lists, tables, callouts, native charts and four style presets)
 - Numbers, filters and validation always come from the deterministic engine; the model only calls tools and never saves definitions automatically
 - Standalone engineering agent: `tools/ReportStudio.DevAgent` (`reportstudio-devagent`) searches, reads and edits the repository and runs build/test commands independently (manual approval by default, or `--read-only`); see its README
-- Standalone BI analysis agent: `tools/ReportStudio.BiAgent` (backend + CLI) and `tools/ReportStudio.BiAgent.Desktop` (Tauri desktop shell) — one sentence produces a complete report: it explores the knowledge base (keyword + vector semantic search) and databases read-only, models and verifies numbers, then delivers HTML (dashboard-style) + DOCX (narrative) reports; supports fully automatic and plan-confirmation modes; see each folder's README
+- Standalone BI analysis agent: `tools/ReportStudio.BiAgent` (backend + CLI) and the separate desktop repository [`biagent`](https://github.com/aotian0398/biagent) (BiAgent, Tauri desktop shell + sidecar source) — one sentence produces a complete report: it explores the knowledge base (keyword + vector semantic search) and databases read-only, models and verifies numbers, then delivers HTML (dashboard-style) + DOCX (narrative) reports; supports fully automatic and plan-confirmation modes; see each folder's README
 
 ## Deployment
 
