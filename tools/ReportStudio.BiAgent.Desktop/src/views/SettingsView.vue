@@ -160,11 +160,61 @@
       <v-card-title class="d-flex align-center ga-2 text-subtitle-2"><v-icon icon="mdi-folder-cog-outline" /> 工作区</v-card-title>
       <v-divider />
       <v-card-text class="pt-3 text-body-2">
-        <div class="kv-row"><span class="muted">工作区目录</span><span class="mono">{{ settings?.workspace || '—' }}</span></div>
-        <div class="kv-row"><span class="muted">配置文件</span><span class="mono">{{ settings ? settings.workspace + '\\biagent.json' : '—' }}</span></div>
+        <div class="kv-row"><span class="muted">工作区目录</span><span class="mono">{{ currentWorkspace || '—' }}</span></div>
+        <div class="kv-row"><span class="muted">配置文件</span><span class="mono">{{ currentWorkspace ? currentWorkspace + '\\biagent.json' : '—' }}</span></div>
         <div class="kv-row"><span class="muted">目录结构</span><span class="mono">data/（定义与模板） · knowledge/（知识库） · output/（报告） · state/（运行记录与索引）</span></div>
         <div class="mt-2 muted text-caption">
           数据库连接串与 API Key 都保存在本机工作区中，不会发送给模型。环境变量 BIAGENT_MODEL、BIAGENT_API_KEY、BIAGENT_EMBEDDING_MODEL 等会覆盖这里的配置。
+        </div>
+        <v-alert v-if="workspaceError" type="error" variant="tonal" density="compact" class="mt-3">{{ workspaceError }}</v-alert>
+        <v-alert v-if="workspaceInfo?.envOverride" type="info" variant="tonal" density="compact" class="mt-3">
+          当前工作区由环境变量 <span class="mono">BIAGENT_WORKSPACE</span> 指定为
+          <span class="mono">{{ workspaceInfo.envOverride }}</span>，界面中的目录设置暂不生效；移除该环境变量后可使用下方设置。
+        </v-alert>
+        <template v-if="isTauri">
+          <div class="workspace-edit mt-3">
+            <v-text-field
+              v-model="workspaceDraft"
+              label="工作区目录"
+              placeholder="例如 D:\bi-workspace"
+              density="compact"
+              hide-details
+              :disabled="workspaceBusy || !!workspaceInfo?.envOverride"
+            />
+            <v-btn
+              variant="tonal"
+              prepend-icon="mdi-folder-open-outline"
+              :loading="workspacePicking"
+              :disabled="workspaceBusy || !!workspaceInfo?.envOverride"
+              @click="pickWorkspace"
+            >
+              选择目录…
+            </v-btn>
+            <v-btn
+              color="primary"
+              variant="flat"
+              prepend-icon="mdi-check"
+              :loading="workspaceApplying"
+              :disabled="!canApplyWorkspace"
+              @click="applyWorkspace"
+            >
+              应用
+            </v-btn>
+            <v-btn
+              variant="text"
+              :disabled="workspaceBusy || !!workspaceInfo?.envOverride || !workspaceInfo?.configuredPath"
+              @click="resetWorkspace"
+            >
+              恢复默认
+            </v-btn>
+          </div>
+          <div class="mt-2 muted text-caption">
+            应用后会重启本地服务并重新加载应用；不同工作区的数据源、知识库、报告与会话相互独立，当前运行中的任务会中断。可直接输入一个尚不存在的目录，应用时会自动创建；默认目录为
+            <span class="mono">{{ workspaceInfo?.defaultPath || '—' }}</span>。
+          </div>
+        </template>
+        <div v-else class="mt-2 muted text-caption">
+          工作区目录设置仅在桌面应用中可用；浏览器开发模式可通过后端参数 <span class="mono">--dir</span> 指定。
         </div>
       </v-card-text>
     </v-card>
@@ -236,7 +286,7 @@ import {
   resolveChatSelection,
   resolveEmbeddingSelection,
 } from '../lib/providers'
-import type { SettingsUpdate, SettingsView } from '../lib/types'
+import type { SettingsUpdate, SettingsView, WorkspaceInfo } from '../lib/types'
 
 const autonomyItems = [
   { title: '全自动：不打断，直接执行到出报告', value: 'auto' },
@@ -276,6 +326,22 @@ const embeddingTestText = ref('')
 const embeddingTestOk = ref(false)
 const selectedChatProvider = ref(CUSTOM_PROVIDER_ID)
 const selectedEmbeddingProvider = ref(REUSE_PROVIDER_ID)
+const workspaceInfo = ref<WorkspaceInfo | null>(null)
+const workspaceDraft = ref('')
+const workspaceError = ref('')
+const workspacePicking = ref(false)
+const workspaceApplying = ref(false)
+const workspaceBusy = computed(() => workspacePicking.value || workspaceApplying.value)
+const currentWorkspace = computed(() => workspaceInfo.value?.path || settings.value?.workspace || '')
+const canApplyWorkspace = computed(() => {
+  const target = workspaceDraft.value.trim()
+  return (
+    !workspaceBusy.value &&
+    !workspaceInfo.value?.envOverride &&
+    target.length > 0 &&
+    target !== currentWorkspace.value
+  )
+})
 
 const selectedChatProviderPreset = computed(() => findChatProvider(selectedChatProvider.value))
 const selectedEmbeddingProviderPreset = computed(() => findEmbeddingProvider(selectedEmbeddingProvider.value))
@@ -370,6 +436,74 @@ async function load() {
     applySettings(await api.settings())
   } catch (error) {
     errorText.value = error instanceof Error ? error.message : String(error)
+  }
+}
+
+async function loadWorkspace() {
+  if (!isTauri || enterpriseMode.value) return
+  workspaceError.value = ''
+  try {
+    const info = await api.workspaceInfo()
+    workspaceInfo.value = info
+    workspaceDraft.value = info.path
+  } catch (error) {
+    workspaceError.value = errorMessage(error)
+  }
+}
+
+async function pickWorkspace() {
+  workspaceError.value = ''
+  workspacePicking.value = true
+  try {
+    const selected = await api.pickWorkspaceDirectory(workspaceDraft.value.trim() || currentWorkspace.value)
+    if (selected) workspaceDraft.value = selected
+  } catch (error) {
+    workspaceError.value = errorMessage(error)
+  } finally {
+    workspacePicking.value = false
+  }
+}
+
+async function applyWorkspace() {
+  const target = workspaceDraft.value.trim()
+  if (!target) return
+  if (
+    !window.confirm(
+      `将本地工作区设置为：\n${target}\n\n本地服务会重启并重新加载应用，当前运行中的任务会中断；不同工作区的数据源、知识库、报告与会话相互独立。继续吗？`,
+    )
+  ) {
+    return
+  }
+  workspaceApplying.value = true
+  workspaceError.value = ''
+  try {
+    await api.setWorkspaceDirectory(target)
+    window.location.reload()
+  } catch (error) {
+    workspaceError.value = errorMessage(error)
+  } finally {
+    workspaceApplying.value = false
+  }
+}
+
+async function resetWorkspace() {
+  const target = workspaceInfo.value?.defaultPath || '默认目录'
+  if (
+    !window.confirm(
+      `恢复默认工作区目录？\n${target}\n\n本地服务会重启并重新加载应用，当前运行中的任务会中断。继续吗？`,
+    )
+  ) {
+    return
+  }
+  workspaceApplying.value = true
+  workspaceError.value = ''
+  try {
+    await api.setWorkspaceDirectory('')
+    window.location.reload()
+  } catch (error) {
+    workspaceError.value = errorMessage(error)
+  } finally {
+    workspaceApplying.value = false
   }
 }
 
@@ -492,7 +626,10 @@ async function logoutAndReload() {
   }
 }
 
-onMounted(load)
+onMounted(() => {
+  void load()
+  void loadWorkspace()
+})
 </script>
 
 <style scoped>
@@ -504,6 +641,19 @@ onMounted(load)
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
   gap: 16px;
+}
+
+.workspace-edit {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto auto;
+  gap: 8px;
+  align-items: center;
+}
+
+@media (max-width: 760px) {
+  .workspace-edit {
+    grid-template-columns: 1fr;
+  }
 }
 
 .three-col {

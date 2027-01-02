@@ -625,18 +625,171 @@ fn random_token() -> String {
     format!("{:016x}{:016x}", hasher.finish(), nanos as u64)
 }
 
-fn resolve_workspace(app: &tauri::AppHandle) -> PathBuf {
-    if let Ok(path) = std::env::var("BIAGENT_WORKSPACE") {
-        if !path.trim().is_empty() {
-            return PathBuf::from(path);
-        }
+const WORKSPACE_CONFIG_FILE: &str = "workspace.json";
+
+#[derive(Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+struct WorkspaceConfig {
+    #[serde(default)]
+    workspace: String,
+}
+
+/// Effective workspace plus the pieces the settings page needs to explain where it came from.
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct WorkspaceInfo {
+    path: String,
+    default_path: String,
+    configured_path: String,
+    env_override: String,
+}
+
+fn workspace_config_path(app: &AppHandle) -> Result<PathBuf, String> {
+    app.path()
+        .app_config_dir()
+        .map(|dir| dir.join(WORKSPACE_CONFIG_FILE))
+        .map_err(|err| format!("无法定位应用配置目录：{err}"))
+}
+
+fn env_workspace() -> String {
+    std::env::var("BIAGENT_WORKSPACE")
+        .map(|value| value.trim().to_string())
+        .unwrap_or_default()
+}
+
+fn load_workspace_config(app: &AppHandle) -> WorkspaceConfig {
+    let Ok(path) = workspace_config_path(app) else {
+        return WorkspaceConfig::default();
+    };
+    let Ok(text) = std::fs::read_to_string(&path) else {
+        return WorkspaceConfig::default();
+    };
+    let mut config: WorkspaceConfig = serde_json::from_str(&text).unwrap_or_default();
+    config.workspace = config.workspace.trim().to_string();
+    config
+}
+
+fn save_workspace_config(app: &AppHandle, workspace: &str) -> Result<(), String> {
+    let path = workspace_config_path(app)?;
+    let target = workspace.trim();
+    if target.is_empty() {
+        return match std::fs::remove_file(&path) {
+            Ok(()) => Ok(()),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(err) => Err(format!("无法重置工作区配置：{err}")),
+        };
     }
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|err| format!("无法创建配置目录：{err}"))?;
+    }
+    let config = WorkspaceConfig {
+        workspace: target.to_string(),
+    };
+    let json = serde_json::to_string_pretty(&config).map_err(|err| format!("无法序列化工作区配置：{err}"))?;
+    std::fs::write(&path, json).map_err(|err| format!("无法保存工作区配置：{err}"))
+}
+
+fn default_workspace_path(app: &AppHandle) -> PathBuf {
     let base = app
         .path()
         .document_dir()
         .or_else(|_| app.path().app_data_dir())
         .unwrap_or_else(|_| std::env::temp_dir());
     base.join("ReportStudioBiAgent")
+}
+
+/// Workspace precedence: BIAGENT_WORKSPACE env override, then workspace.json, then the default
+/// Documents\ReportStudioBiAgent directory.
+fn resolve_workspace(app: &AppHandle) -> PathBuf {
+    let env = env_workspace();
+    if !env.is_empty() {
+        return PathBuf::from(env);
+    }
+    let configured = load_workspace_config(app).workspace;
+    if !configured.is_empty() {
+        return PathBuf::from(configured);
+    }
+    default_workspace_path(app)
+}
+
+fn workspace_info(app: &AppHandle) -> WorkspaceInfo {
+    WorkspaceInfo {
+        path: resolve_workspace(app).to_string_lossy().to_string(),
+        default_path: default_workspace_path(app).to_string_lossy().to_string(),
+        configured_path: load_workspace_config(app).workspace,
+        env_override: env_workspace(),
+    }
+}
+
+fn validate_workspace_input(value: &str) -> Result<PathBuf, String> {
+    let trimmed = value.trim().trim_matches('"').trim();
+    if trimmed.is_empty() {
+        return Err("请填写工作区目录。".to_string());
+    }
+    if trimmed.chars().any(|ch| ch.is_control()) {
+        return Err("工作区目录包含非法字符。".to_string());
+    }
+    let path = PathBuf::from(trimmed);
+    if !path.is_absolute() {
+        return Err("工作区目录必须是绝对路径（例如 D:\\bi-workspace）。".to_string());
+    }
+    if path.parent().is_none() {
+        return Err("不能选择磁盘根目录，请选择或新建一个子目录。".to_string());
+    }
+    let cleaned = trimmed.trim_end_matches(['\\', '/']);
+    if cleaned.is_empty() {
+        return Err("工作区目录不合法。".to_string());
+    }
+    Ok(PathBuf::from(cleaned))
+}
+
+fn prepare_workspace_dir(path: &Path) -> Result<(), String> {
+    if path.exists() && !path.is_dir() {
+        return Err(format!("路径不是文件夹：{}", path.display()));
+    }
+    std::fs::create_dir_all(path)
+        .map_err(|err| format!("无法创建或访问工作区目录 {}：{err}", path.display()))?;
+    let probe = path.join(format!(".reportstudio-write-probe-{}", random_token()));
+    let result = std::fs::write(&probe, b"");
+    let _ = std::fs::remove_file(&probe);
+    result.map_err(|err| format!("工作区目录不可写 {}：{err}", path.display()))
+}
+
+#[tauri::command]
+fn get_workspace_info(app: AppHandle) -> WorkspaceInfo {
+    workspace_info(&app)
+}
+
+/// Persists the selected workspace directory (empty path resets to the default), validates that it
+/// is a writable directory, then restarts the local sidecar with the new `--dir`. The webview
+/// reloads after this command returns so it reconnects to the new backend instance.
+#[tauri::command]
+fn set_workspace_directory(app: AppHandle, state: State<BackendState>, path: String) -> Result<WorkspaceInfo, String> {
+    let mode = state
+        .mode
+        .lock()
+        .unwrap()
+        .clone()
+        .unwrap_or_else(|| load_mode_config(&app));
+    if mode.mode == "enterprise" {
+        return Err("企业模式下不读写本地工作区，请先切换回本地工作区。".to_string());
+    }
+    let env = env_workspace();
+    if !env.is_empty() {
+        return Err(format!(
+            "当前工作区由环境变量 BIAGENT_WORKSPACE 指定（{env}），请先移除该环境变量再在界面中设置。"
+        ));
+    }
+    if path.trim().is_empty() {
+        save_workspace_config(&app, "")?;
+    } else {
+        let normalized = validate_workspace_input(&path)?;
+        prepare_workspace_dir(&normalized)?;
+        save_workspace_config(&app, &normalized.to_string_lossy())?;
+    }
+    stop_backend(&state);
+    spawn_backend(&app, &state);
+    Ok(workspace_info(&app))
 }
 
 fn stop_backend(state: &BackendState) {
@@ -667,7 +820,13 @@ fn spawn_backend(app: &tauri::AppHandle, state: &BackendState) {
         return;
     };
     let workspace = resolve_workspace(app);
-    let _ = std::fs::create_dir_all(&workspace);
+    if let Err(err) = std::fs::create_dir_all(&workspace) {
+        *state.error.lock().unwrap() = Some(format!(
+            "无法创建或访问工作区目录 {}：{err}。请到「设置 → 工作区」重新选择目录。",
+            workspace.display()
+        ));
+        return;
+    }
     let token = random_token();
 
     let mut command = Command::new(&exe);
@@ -776,6 +935,8 @@ fn main() {
             backend_status,
             get_app_mode,
             set_app_mode,
+            get_workspace_info,
+            set_workspace_directory,
             secret_set,
             secret_get,
             secret_delete,
@@ -806,4 +967,46 @@ fn main() {
                 stop_backend(&state);
             }
         });
+}
+
+#[cfg(test)]
+mod workspace_tests {
+    use super::*;
+
+    #[test]
+    fn validate_workspace_input_requires_an_absolute_non_root_directory() {
+        assert!(validate_workspace_input("").is_err());
+        assert!(validate_workspace_input("   ").is_err());
+        assert!(validate_workspace_input("relative/path").is_err());
+        assert!(validate_workspace_input("bad\npath").is_err());
+        #[cfg(windows)]
+        {
+            assert!(validate_workspace_input("C:\\").is_err());
+            assert_eq!(
+                validate_workspace_input(" \"D:\\bi-workspace\\\" ").unwrap(),
+                PathBuf::from("D:\\bi-workspace")
+            );
+        }
+        #[cfg(not(windows))]
+        {
+            assert!(validate_workspace_input("/").is_err());
+            assert_eq!(
+                validate_workspace_input(" \"/tmp/bi-workspace/\" ").unwrap(),
+                PathBuf::from("/tmp/bi-workspace")
+            );
+        }
+    }
+
+    #[test]
+    fn prepare_workspace_dir_creates_directories_and_rejects_files() {
+        let root = std::env::temp_dir().join(format!("rs-biagent-ws-test-{}", random_token()));
+        let nested = root.join("nested").join("workspace");
+        prepare_workspace_dir(&nested).unwrap();
+        assert!(nested.is_dir());
+        let file = root.join("not-a-dir");
+        std::fs::write(&file, b"x").unwrap();
+        let error = prepare_workspace_dir(&file).unwrap_err();
+        assert!(error.contains("不是文件夹"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

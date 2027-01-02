@@ -11,6 +11,15 @@ export interface BackendStatus {
   info: BackendInfo | null
 }
 
+export interface WorkspaceInfo {
+  /** Effective workspace directory (environment override > saved setting > default). */
+  path: string
+  defaultPath: string
+  configuredPath: string
+  /** Non-empty when BIAGENT_WORKSPACE overrides the in-app setting. */
+  envOverride: string
+}
+
 export interface SettingsView {
   workspace: string
   model: string

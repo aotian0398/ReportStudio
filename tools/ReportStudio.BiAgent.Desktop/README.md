@@ -63,7 +63,8 @@ Rust 宿主会在启动时：
 ## 工作区位置
 
 - 默认：`文档\ReportStudioBiAgent`（例如 `C:\Users\<你>\Documents\ReportStudioBiAgent`）
-- 可用环境变量 `BIAGENT_WORKSPACE` 指定其他目录（与 CLI 的 `--dir` 指向同一目录即可互通）。
+- **界面设置**：本地模式「设置 → 工作区」可点击「选择目录…」或直接输入绝对路径，点击「应用」后保存到应用配置目录的 `workspace.json`（与 `mode.json` 同目录），桌面宿主会结束旧 sidecar、以新的 `--dir` 重启并重新加载页面；「恢复默认」清除该配置。切换工作区不会复制或删除数据，不同工作区的数据源、知识库、报告与会话相互独立。也可点击「应用」创建尚不存在的新目录（要求可写，不允许磁盘根目录）。
+- 优先级：环境变量 `BIAGENT_WORKSPACE`（最高，设置后界面中的目录设置显示为不可用）→ `workspace.json` → 默认目录。仍可用环境变量 `BIAGENT_WORKSPACE` 或 CLI 的 `--dir` 指向同一目录互通。
 - sidecar 可执行文件查找顺序：`BIAGENT_SERVER_EXE` → 应用资源目录 `binaries/biagent-server/reportstudio-biagent.exe`（安装包内）→ 可执行文件同目录 → 开发目录 `tools/ReportStudio.BiAgent/bin/{Release,Debug}/net11.0`。
 
 ## 打包

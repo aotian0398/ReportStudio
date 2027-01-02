@@ -17,6 +17,7 @@ import type {
   SessionRecord,
   SettingsUpdate,
   SettingsView,
+  WorkspaceInfo,
 } from './types'
 
 export { isTauri }
@@ -61,6 +62,22 @@ export const api = {
     request<{ ok: boolean; model?: string; reply?: string; error?: string }>('/api/settings/test-model', { method: 'POST' }),
   testEmbedding: () =>
     request<{ ok: boolean; model?: string; dimensions?: number; error?: string }>('/api/settings/test-embedding', { method: 'POST' }),
+
+  /** Desktop only: current / default / persisted local workspace directory. */
+  workspaceInfo: () => invoke<WorkspaceInfo>('get_workspace_info'),
+  /** Desktop only: persists the workspace and restarts the local sidecar ('' resets to default). */
+  setWorkspaceDirectory: (path: string) => invoke<WorkspaceInfo>('set_workspace_directory', { path }),
+  /** Desktop only: native folder picker for the workspace directory. */
+  pickWorkspaceDirectory: async (defaultPath?: string): Promise<string | null> => {
+    if (!isTauri) return null
+    const selected = await openDialog({
+      directory: true,
+      multiple: false,
+      title: '选择工作区目录',
+      defaultPath: defaultPath || undefined,
+    })
+    return selected ? String(selected) : null
+  },
 
   connections: () => request<ConnectionView[]>('/api/connections'),
   saveConnection: (input: ConnectionInput) =>
