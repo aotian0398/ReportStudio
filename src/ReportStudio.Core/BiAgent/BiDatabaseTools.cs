@@ -11,6 +11,18 @@ using ReportStudio.Storage;
 
 namespace ReportStudio.BiAgent;
 
+/// <summary>
+/// What the read-only database exploration tools need from a host: the definition store, the
+/// datasource input-file store and a connection lookup. Implemented by the local file workspace
+/// and by the enterprise tenant scope.
+/// </summary>
+public interface IBiDatabaseWorkspace
+{
+    ReportStore Store { get; }
+    IDataFileStore Files { get; }
+    DatabaseConnection FindConnection(string? key);
+}
+
 public sealed class RawColumn
 {
     public string Name { get; set; } = "";
@@ -202,7 +214,7 @@ public static class RawDatabase
 /// <summary>Tools that let the agent explore registered databases and register datasources.</summary>
 public static class DatabaseTools
 {
-    public static IReadOnlyList<AgentTool> Create(BiWorkspace workspace) => new List<AgentTool>
+    public static IReadOnlyList<AgentTool> Create(IBiDatabaseWorkspace workspace) => new List<AgentTool>
     {
         new()
         {
@@ -278,7 +290,7 @@ public static class DatabaseTools
         }
     };
 
-    private static AgentToolResult ListTables(BiWorkspace workspace, JsonElement args)
+    private static AgentToolResult ListTables(IBiDatabaseWorkspace workspace, JsonElement args)
     {
         try
         {
@@ -311,7 +323,7 @@ public static class DatabaseTools
         }
     }
 
-    private static async Task<AgentToolResult> DescribeTable(BiWorkspace workspace, JsonElement args, CancellationToken ct)
+    private static async Task<AgentToolResult> DescribeTable(IBiDatabaseWorkspace workspace, JsonElement args, CancellationToken ct)
     {
         try
         {
@@ -348,7 +360,7 @@ public static class DatabaseTools
         }
     }
 
-    private static async Task<AgentToolResult> SampleRows(BiWorkspace workspace, JsonElement args, CancellationToken ct)
+    private static async Task<AgentToolResult> SampleRows(IBiDatabaseWorkspace workspace, JsonElement args, CancellationToken ct)
     {
         try
         {
@@ -374,7 +386,7 @@ public static class DatabaseTools
         }
     }
 
-    private static async Task<AgentToolResult> Query(BiWorkspace workspace, JsonElement args, CancellationToken ct)
+    private static async Task<AgentToolResult> Query(IBiDatabaseWorkspace workspace, JsonElement args, CancellationToken ct)
     {
         try
         {
@@ -429,7 +441,7 @@ public static class DatabaseTools
 
     private static readonly Regex IdPattern = new("^[A-Za-z0-9_-]{1,64}$", RegexOptions.Compiled);
 
-    private static async Task<AgentToolResult> AddDatasource(BiWorkspace workspace, JsonElement args, CancellationToken ct)
+    private static async Task<AgentToolResult> AddDatasource(IBiDatabaseWorkspace workspace, JsonElement args, CancellationToken ct)
     {
         try
         {

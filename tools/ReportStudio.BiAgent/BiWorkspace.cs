@@ -13,7 +13,7 @@ namespace ReportStudio.BiAgent;
 /// A standalone BI workspace: ReportStudio definitions, knowledge documents, generated reports and
 /// run state in one folder. All engines come from ReportStudio.Core; no web host or tenant is involved.
 /// </summary>
-public sealed class BiWorkspace
+public sealed class BiWorkspace : IBiDatabaseWorkspace
 {
     public string Root { get; }
     public string OutputDir { get; }
@@ -23,7 +23,7 @@ public sealed class BiWorkspace
 
     public BiConfig Config { get; }
     public AppPaths Paths { get; }
-    public BiWorkspaceFileStore Files { get; }
+    public IDataFileStore Files { get; }
     public ReportStore Store { get; }
     public FileBlobStore Blobs { get; }
     public XlsxService Xlsx { get; }
