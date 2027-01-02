@@ -44,6 +44,31 @@
         </div>
       </div>
 
+      <v-card v-if="enterprise && pendingApprovals.length > 0" variant="outlined" class="mb-3 pending-card">
+        <v-card-title class="text-subtitle-2 d-flex align-center ga-2">
+          <v-icon size="18" color="warning" icon="mdi-shield-alert-outline" />
+          待审批工具调用（{{ pendingApprovals.length }}）
+          <v-spacer />
+          <v-btn size="x-small" variant="text" :loading="approvalsLoading" @click="loadPendingApprovals">刷新</v-btn>
+        </v-card-title>
+        <v-card-text class="pt-0">
+          <div v-for="item in pendingApprovals" :key="item.id" class="pending-row">
+            <div class="pending-info">
+              <div class="text-body-2">
+                {{ item.pendingToolTitle || item.pendingToolName }}
+                <span class="muted mono text-caption">{{ item.pendingToolName }}</span>
+              </div>
+              <div class="text-caption muted">{{ item.prompt }}</div>
+              <div v-if="item.pendingToolArguments" class="text-caption mono pending-args">{{ item.pendingToolArguments }}</div>
+            </div>
+            <div class="d-flex ga-1 align-center">
+              <v-btn size="small" color="primary" variant="tonal" :loading="approvalBusy === item.id" @click="decideApproval(item, true)">批准</v-btn>
+              <v-btn size="small" color="error" variant="text" :disabled="approvalBusy === item.id" @click="decideApproval(item, false)">拒绝</v-btn>
+            </div>
+          </div>
+        </v-card-text>
+      </v-card>
+
       <div v-for="message in messages" :key="message.key" class="message-row" :class="message.role">
         <template v-if="message.role === 'user'">
           <div class="user-bubble">{{ message.content }}</div>
@@ -57,7 +82,7 @@
                 <span class="text-caption muted">{{ formatTime(message.run.createdAt) }}</span>
                 <span v-if="message.run.truncated" class="text-caption text-warning">达到工具调用上限</span>
                 <v-btn
-                  v-if="message.run.status === 'running' || message.run.status === 'queued'"
+                  v-if="message.run.status === 'running' || message.run.status === 'queued' || message.run.status === 'awaiting_approval'"
                   size="x-small"
                   variant="text"
                   color="error"
@@ -68,6 +93,24 @@
               </div>
 
               <RunTrace v-if="message.run" :run="message.run" class="mb-3" />
+
+              <v-alert
+                v-if="message.run && message.run.status === 'awaiting_approval'"
+                type="warning"
+                variant="tonal"
+                density="compact"
+                class="mb-3"
+                border="start"
+              >
+                <div class="font-weight-medium">
+                  等待管理员审批工具调用：{{ message.run.pendingToolTitle || message.run.pendingToolName || '写工具' }}
+                </div>
+                <div v-if="message.run.pendingToolReason" class="text-caption">{{ message.run.pendingToolReason }}</div>
+                <div v-if="message.run.pendingToolArguments" class="text-caption mono pending-args">{{ message.run.pendingToolArguments }}</div>
+                <div class="text-caption mt-1">
+                  请通知租户所有者或数据管理员批准；管理员可在上方「待审批工具调用」区域处理，审批后任务会自动继续。
+                </div>
+              </v-alert>
 
               <PlanCard
                 v-if="message.run && message.run.status === 'awaiting_confirmation' && message.run.plan"
@@ -83,7 +126,13 @@
 
               <div v-if="message.content" class="assistant-bubble markdown-body" v-html="renderMarkdown(message.content)" />
               <div v-else-if="message.run && !isTerminalStatus(message.run.status)" class="thinking muted">
-                {{ message.run.status === 'awaiting_confirmation' ? '等待你确认报告计划…' : '正在分析数据并生成报告…' }}
+                {{
+                  message.run.status === 'awaiting_confirmation'
+                    ? '等待你确认报告计划…'
+                    : message.run.status === 'awaiting_approval'
+                      ? '等待管理员审批工具调用…'
+                      : '正在分析数据并生成报告…'
+                }}
               </div>
 
               <template v-if="message.run && message.run.outputs.length > 0">
@@ -157,7 +206,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } 
 import MarkdownIt from 'markdown-it'
 import { api } from '../lib/api'
 import { isEnterpriseMode } from '../lib/enterprise'
-import type { ChatMessage, RenderedFile, RunEvent, RunRecord, SessionRecord, SettingsView } from '../lib/types'
+import type { ChatMessage, PendingToolApproval, RenderedFile, RunEvent, RunRecord, SessionRecord, SettingsView } from '../lib/types'
 import { formatLabel, formatTime, isTerminalStatus, runStatusColor, runStatusLabel } from '../lib/format'
 import PlanCard from '../components/PlanCard.vue'
 import RunTrace from '../components/RunTrace.vue'
@@ -188,8 +237,13 @@ const previewUrl = ref('')
 const previewName = ref('')
 const planBusyKey = ref<string | null>(null)
 const planBusy = ref<'confirm' | 'revise' | ''>('')
+const pendingApprovals = ref<PendingToolApproval[]>([])
+const approvalsLoading = ref(false)
+const approvalBusy = ref<string | null>(null)
 let currentAbort: AbortController | null = null
 let currentRunId: string | null = null
+let approvalTimer: number | null = null
+const defaultTitle = typeof document !== 'undefined' ? document.title : 'ReportStudio BI Agent'
 
 const sessionItems = computed(() =>
   sessions.value.map((session) => ({
@@ -226,6 +280,16 @@ function applyEvent(assistant: ChatMessage, event: RunEvent) {
   switch (event.type) {
     case 'status':
       run.status = event.data?.status ?? run.status
+      refreshApprovalTitle()
+      if (run.status === 'awaiting_approval' && enterprise) void loadPendingApprovals()
+      break
+    case 'approval':
+      run.pendingToolName = event.data?.toolName ?? run.pendingToolName
+      run.pendingToolTitle = event.data?.toolTitle ?? run.pendingToolTitle
+      run.pendingToolArguments = event.data?.arguments ?? run.pendingToolArguments
+      run.pendingToolReason = event.data?.reason ?? run.pendingToolReason
+      refreshApprovalTitle()
+      if (enterprise) void loadPendingApprovals()
       break
     case 'plan':
       run.plan = event.data
@@ -356,6 +420,54 @@ async function cancelRun(run: RunRecord) {
   }
 }
 
+/** Reminder in the window title whenever a run waits for a tool approval. */
+function refreshApprovalTitle() {
+  if (typeof document === 'undefined') return
+  const localPending = messages.value.some((message) => message.run?.status === 'awaiting_approval')
+  const count = Math.max(pendingApprovals.value.length, localPending ? 1 : 0)
+  document.title = count > 0 ? `(${count}) 待审批 · ${defaultTitle}` : defaultTitle
+}
+
+async function loadPendingApprovals() {
+  if (!enterprise) return
+  approvalsLoading.value = true
+  try {
+    pendingApprovals.value = await api.pendingApprovals()
+  } catch {
+    // Non-managers get 403 and local setups have no queue: keep the section hidden.
+    pendingApprovals.value = []
+  } finally {
+    approvalsLoading.value = false
+    refreshApprovalTitle()
+  }
+}
+
+async function decideApproval(item: PendingToolApproval, approved: boolean) {
+  let feedback = ''
+  if (!approved) {
+    const input = window.prompt('拒绝意见（可选，会反馈给模型继续调整方案）：', '')
+    if (input === null) return
+    feedback = input
+  }
+  approvalBusy.value = item.id
+  try {
+    await api.approveTool(item.id, approved, feedback || null)
+    await loadPendingApprovals()
+    for (const message of messages.value) {
+      if (!message.run || message.run.id !== item.id) continue
+      try {
+        Object.assign(message.run, await api.run(item.id))
+      } catch {
+        // keep the last known state
+      }
+    }
+  } catch (error) {
+    errorText.value = errorMessage(error)
+  } finally {
+    approvalBusy.value = null
+  }
+}
+
 async function cancelCurrent() {
   if (!currentRunId) return
   try {
@@ -472,6 +584,10 @@ watch(previewOpen, (open) => {
 })
 
 onMounted(async () => {
+  if (enterprise) {
+    void loadPendingApprovals()
+    approvalTimer = window.setInterval(() => void loadPendingApprovals(), 15000)
+  }
   try {
     const [loadedSettings, sessionList] = await Promise.all([api.settings(), api.sessions()])
     settings.value = loadedSettings
@@ -485,6 +601,8 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   currentAbort?.abort()
+  if (approvalTimer !== null) window.clearInterval(approvalTimer)
+  if (typeof document !== 'undefined') document.title = defaultTitle
   revokePreview()
 })
 </script>
@@ -639,5 +757,29 @@ onBeforeUnmount(() => {
   height: 74vh;
   border: 0;
   background: #fff;
+}
+.pending-card {
+  background: #fffbeb;
+}
+.pending-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 8px 0;
+  border-top: 1px solid #e2e8f0;
+}
+.pending-row:first-child {
+  border-top: none;
+}
+.pending-info {
+  min-width: 0;
+  flex: 1;
+}
+.pending-args {
+  white-space: normal;
+  word-break: break-all;
+  max-height: 80px;
+  overflow: auto;
 }
 </style>

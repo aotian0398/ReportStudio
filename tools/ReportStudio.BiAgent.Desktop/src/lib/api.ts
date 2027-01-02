@@ -12,6 +12,7 @@ import type {
   HealthInfo,
   KnowledgeStatus,
   KnowledgeView,
+  PendingToolApproval,
   RunEvent,
   RunRecord,
   SessionRecord,
@@ -135,6 +136,14 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ approved, feedback: feedback || null }),
     }),
+  /** Enterprise per-call tool approval (owner / data manager). */
+  approveTool: (runId: string, approved: boolean, feedback?: string | null) =>
+    request<{ ok: boolean }>(`/api/runs/${encodeURIComponent(runId)}/approve-tool`, {
+      method: 'POST',
+      body: JSON.stringify({ approved, feedback: feedback || null }),
+    }),
+  /** Enterprise tenant-wide queue of runs waiting for tool approval (403 for non-managers). */
+  pendingApprovals: () => request<PendingToolApproval[]>('/api/approvals/pending'),
   cancelRun: (runId: string) =>
     request<{ ok: boolean }>(`/api/runs/${encodeURIComponent(runId)}/cancel`, { method: 'POST' }),
   runFileText: async (runId: string, name: string) => (await fetchFile(runId, name)).text(),

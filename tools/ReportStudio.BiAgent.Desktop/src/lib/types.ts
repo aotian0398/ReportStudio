@@ -183,6 +183,22 @@ export interface RunRecord {
   outputs: RenderedFile[]
   error?: string | null
   outputDir: string
+  /** Enterprise per-call tool approval (status awaiting_approval). */
+  pendingToolName?: string | null
+  pendingToolTitle?: string | null
+  pendingToolArguments?: string | null
+  pendingToolReason?: string | null
+}
+
+export interface PendingToolApproval {
+  id: string
+  userId: string
+  prompt: string
+  pendingToolName: string
+  pendingToolTitle?: string | null
+  pendingToolArguments?: string | null
+  pendingToolReason?: string | null
+  updatedAt: string
 }
 
 export interface SessionMessage {

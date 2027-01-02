@@ -32,6 +32,7 @@ export function runStatusLabel(status?: string | null): string {
     case 'queued': return '排队中'
     case 'running': return '执行中'
     case 'awaiting_confirmation': return '等待确认计划'
+    case 'awaiting_approval': return '等待管理员审批'
     case 'succeeded': return '已完成'
     case 'failed': return '失败'
     case 'cancelled': return '已取消'
@@ -45,6 +46,7 @@ export function runStatusColor(status?: string | null): string {
     case 'failed': return 'error'
     case 'cancelled': return 'grey'
     case 'awaiting_confirmation': return 'warning'
+    case 'awaiting_approval': return 'warning'
     case 'running': return 'primary'
     default: return 'grey'
   }
