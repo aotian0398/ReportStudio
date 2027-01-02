@@ -45,6 +45,22 @@ public class PdfServiceTests
     }
 
     [Fact]
+    public void Configured_install_directory_resolves_to_the_executable()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "ReportStudio.Tests", Guid.NewGuid().ToString("N"));
+        var exe = OperatingSystem.IsWindows()
+            ? Path.Combine(root, "program", "soffice.exe")
+            : Path.Combine(root, "program", "soffice");
+        Directory.CreateDirectory(Path.GetDirectoryName(exe)!);
+        File.WriteAllText(exe, "");
+        try
+        {
+            Assert.Equal(exe, PdfService.FindLibreOffice(root));
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
+    [Fact]
     public void Missing_configured_path_falls_back_to_detection()
     {
         var missing = Path.Combine(Path.GetTempPath(), "ReportStudio.Tests", Guid.NewGuid().ToString("N"), "soffice");

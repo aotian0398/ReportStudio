@@ -44,14 +44,18 @@ public sealed class PdfService
     public static bool LibreOfficeAvailable => FindLibreOffice() is not null;
 
     /// <summary>
-    /// Finds the LibreOffice executable: an explicit path wins when it exists, otherwise
-    /// PATH and the usual install locations are probed.
+    /// Finds the LibreOffice executable: an explicit path wins when it exists (either the
+    /// executable itself or the LibreOffice install directory), otherwise PATH and the usual
+    /// install locations are probed.
     /// </summary>
     public static string? FindLibreOffice(string? configuredPath = null)
     {
         var configured = configuredPath ?? _configuredLibreOfficePath;
-        if (!string.IsNullOrWhiteSpace(configured) && File.Exists(configured))
-            return configured;
+        if (!string.IsNullOrWhiteSpace(configured))
+        {
+            var resolved = ResolveConfigured(configured.Trim());
+            if (resolved is not null) return resolved;
+        }
 
         var names = OperatingSystem.IsWindows() ? new[] { "soffice.exe" } : new[] { "soffice", "libreoffice" };
         var pathVariable = Environment.GetEnvironmentVariable("PATH") ?? "";
@@ -74,6 +78,38 @@ public sealed class PdfService
         foreach (var candidate in KnownLocations())
         {
             if (File.Exists(candidate)) return candidate;
+        }
+        return null;
+    }
+
+    private static string? ResolveConfigured(string configured)
+    {
+        try
+        {
+            if (File.Exists(configured)) return configured;
+            if (!Directory.Exists(configured)) return null;
+            var candidates = OperatingSystem.IsWindows()
+                ? new[] { Path.Combine("program", "soffice.exe"), "soffice.exe" }
+                : OperatingSystem.IsMacOS()
+                    ? new[]
+                    {
+                        Path.Combine("Contents", "MacOS", "soffice"), Path.Combine("program", "soffice"),
+                        "soffice", "libreoffice"
+                    }
+                    : new[]
+                    {
+                        Path.Combine("program", "soffice"), Path.Combine("program", "libreoffice"),
+                        "soffice", "libreoffice"
+                    };
+            foreach (var relative in candidates)
+            {
+                var candidate = Path.Combine(configured, relative);
+                if (File.Exists(candidate)) return candidate;
+            }
+        }
+        catch
+        {
+            // Malformed configured path: fall back to PATH / known locations.
         }
         return null;
     }
